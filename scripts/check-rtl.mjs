@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { readFileSync, readdirSync } from "node:fs";
 import { join, relative } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const cssFiles = [
   ...readdirSync(join(root, "src/styles"))
     .filter((name) => name.endsWith(".css"))

@@ -209,7 +209,7 @@ export default function DebloatPage() {
   const desktop = isTauri();
   const overviewQuery = useQuery({
     ...debloatOverviewQuery,
-    queryFn: api.debloatOverview,
+    queryFn: () => api.debloatOverview(),
     enabled: desktop,
   });
   const data = overviewQuery.data;
@@ -518,6 +518,21 @@ export default function DebloatPage() {
    * A fast run would flash its progress; once it has shown, fill the bar and
    * keep it up long enough to be read before the result replaces it.
    */
+  /** Re-reads only the tweaks a run touched; a full read if that fails. */
+  const refreshOverview = async (ids: string[]) => {
+    try {
+      const next = await api.debloatOverview(ids);
+      await queryClient.cancelQueries({
+        queryKey: debloatOverviewQuery.queryKey,
+      });
+      queryClient.setQueryData(debloatOverviewQuery.queryKey, next);
+    } catch {
+      await queryClient.invalidateQueries({
+        queryKey: debloatOverviewQuery.queryKey,
+      });
+    }
+  };
+
   const settleProgress = async () => {
     if (!progressSeen.current) return;
     setProgress((current) =>
@@ -605,13 +620,16 @@ export default function DebloatPage() {
       const record = createRestorePoint
         ? await api.debloatApply(plan.token, consent, false, true)
         : await api.debloatApply(plan.token, consent, false);
-      await settleProgress();
+      await Promise.all([
+        settleProgress(),
+        refreshOverview(plan.changes.map((change) => change.tweak.id)),
+      ]);
+      setProgress(null);
       setReviewOpen(false);
       setPlan(null);
       setConsent(false);
       setCreateRestorePoint(false);
       setSelection({});
-      await queryClient.invalidateQueries({ queryKey: ["debloat"] });
       showRecordResult(record, "apply");
     } catch (error) {
       setApplyError(errorMessage(error));
@@ -702,7 +720,10 @@ export default function DebloatPage() {
   };
 
   const finishBatchRestore = async (record: DebloatHistoryRecord) => {
-    await queryClient.invalidateQueries({ queryKey: ["debloat"] });
+    await Promise.all([
+      settleProgress(),
+      refreshOverview(record.items.map((item) => item.tweak_id)),
+    ]);
     setHistoryOpen(false);
     showRecordResult(record, "restore");
   };
@@ -722,7 +743,6 @@ export default function DebloatPage() {
     beginRun();
     try {
       const record = await api.debloatRestoreAll(true);
-      await settleProgress();
       await finishBatchRestore(record);
     } catch (error) {
       reportRestoreError(error);
@@ -749,7 +769,6 @@ export default function DebloatPage() {
     beginRun();
     try {
       const restored = await api.debloatRestore(record.id, tweakIds, true);
-      await settleProgress();
       await finishBatchRestore(restored);
     } catch (error) {
       reportRestoreError(error);
@@ -825,7 +844,7 @@ export default function DebloatPage() {
     setRestoringKey(rowKey);
     try {
       const restored = await api.debloatRestore(record.id, [tweakId], true);
-      await queryClient.invalidateQueries({ queryKey: ["debloat"] });
+      await refreshOverview([tweakId]);
       historyRows.report(rowKey, itemRestoreNotice(restored, tweakId));
       signalIfInBackground(t("debloat.restoreComplete"));
     } catch (error) {

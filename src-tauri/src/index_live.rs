@@ -708,7 +708,7 @@ mod tests {
         fs::write(root.join("keep.txt"), b"keep").unwrap();
         fs::write(root.join("drop.txt"), b"drop").unwrap();
         fs::write(root.join("nested/gone.txt"), b"gone").unwrap();
-        let root = fs::canonicalize(&root).unwrap();
+        let root = dustbunny_core::paths::strip_verbatim(&fs::canonicalize(&root).unwrap());
 
         let prepared = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();
         run_scan(&prepared, |_| {}).unwrap();

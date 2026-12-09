@@ -6,8 +6,8 @@
 use crate::commands::{ApiError, ApiResult, off_thread};
 use crate::state::AppState;
 use dustbunny_core::debloat::{
-    self, ChangeRequest, DebloatOverview, DebloatPlan, DebloatStore, HistoryRecord, ProgressUpdate,
-    catalog_for,
+    self, ChangeRequest, DebloatOverview, DebloatPlan, DebloatStore, HistoryRecord, ProbeSnapshot,
+    ProgressUpdate, catalog_for,
 };
 use serde::Deserialize;
 use std::collections::HashMap;
@@ -36,6 +36,7 @@ pub struct DebloatState {
     plans: Mutex<HashMap<String, StoredPlan>>,
     startup_plans: Mutex<HashMap<String, StoredStartupPlan>>,
     running: Arc<AtomicBool>,
+    snapshot: Arc<Mutex<Option<ProbeSnapshot>>>,
 }
 
 struct RunningGuard(Arc<AtomicBool>);
@@ -107,23 +108,42 @@ pub struct RestoreAllRequest {
     pub dry_run: bool,
 }
 
+/// `refresh` names the tweaks a change just touched: only those are read
+/// again and merged into the last full read. Without it, or before any full
+/// read, the whole system is read.
 #[tauri::command]
-pub async fn debloat_overview(app: AppHandle) -> ApiResult<DebloatOverview> {
+pub async fn debloat_overview(
+    app: AppHandle,
+    state: State<'_, DebloatState>,
+    refresh: Option<Vec<String>>,
+) -> ApiResult<DebloatOverview> {
     let root = data_root(&app);
+    let snapshot = Arc::clone(&state.snapshot);
     off_thread("debloat overview", move || {
         let Some(executor) = debloat::current_executor(&root) else {
             return Ok(unsupported_overview());
         };
-        let mut catalog = catalog_for(executor.platform());
-        debloat::validate(&catalog)?;
-        let probe = executor.probe(&mut catalog)?;
+        let mut cached = snapshot.lock().unwrap_or_else(|poison| poison.into_inner());
+        let read = match (cached.take(), refresh) {
+            (Some(mut previous), Some(ids)) => {
+                previous.refresh(executor.as_ref(), &ids)?;
+                previous
+            }
+            _ => ProbeSnapshot::read(executor.as_ref())?,
+        };
         let store = DebloatStore::open(&root)?;
         let baseline = store.load_baseline()?;
         let desired = store.load_desired()?;
         let history = store.read_history(HISTORY_LIMIT)?;
-        Ok(debloat::overview_with_desired(
-            &catalog, &probe, &baseline, &desired, history,
-        ))
+        let overview = debloat::overview_with_desired(
+            &read.catalog,
+            &read.probe,
+            &baseline,
+            &desired,
+            history,
+        );
+        *cached = Some(read);
+        Ok(overview)
     })
     .await
 }
@@ -154,6 +174,7 @@ pub async fn debloat_plan(
         }
         let mut catalog = catalog_for(executor.platform());
         debloat::validate(&catalog)?;
+        catalog.retain_requested(&selection);
         let probe = executor.probe(&mut catalog)?;
         let store = DebloatStore::open(&root)?;
         let baseline = store.load_baseline()?;

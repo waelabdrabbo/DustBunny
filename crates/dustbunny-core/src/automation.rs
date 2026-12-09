@@ -496,8 +496,13 @@ mod tests {
     #[test]
     fn rejects_a_system_root_reached_by_another_name() {
         assert!(is_disallowed_rule_root(Path::new("/etc")));
-        assert!(is_disallowed_rule_root(Path::new("/System/../etc")));
-        assert!(!is_disallowed_rule_root(Path::new("/usr/./bin")));
+        #[cfg(unix)]
+        assert!(is_disallowed_rule_root(Path::new("/usr/../etc")));
+        #[cfg(windows)]
+        assert!(is_disallowed_rule_root(Path::new(
+            r"C:\Windows\System32\.."
+        )));
+        assert!(!is_disallowed_rule_root(Path::new("/usr/./share")));
         assert!(!is_disallowed_rule_root(Path::new("/usrlocal")));
         let folder = temp_dir("not-system");
         assert!(!is_disallowed_rule_root(&folder));

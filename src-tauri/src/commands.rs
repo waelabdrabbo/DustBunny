@@ -6118,12 +6118,12 @@ mod tests {
     fn child_paths_join_without_a_double_separator() {
         let tree = Tree::new();
         assert_eq!(
-            child_path("/Users/x", "docs", 0, &tree, false),
+            child_path("/Users/x", "docs", 0, &tree, true),
             "/Users/x/docs"
         );
-        assert_eq!(child_path("/", "bin", 0, &tree, false), "/bin");
+        assert_eq!(child_path("/", "bin", 0, &tree, true), "/bin");
         assert_eq!(
-            child_path("/Users/x/", "docs", 0, &tree, false),
+            child_path("/Users/x/", "docs", 0, &tree, true),
             "/Users/x/docs"
         );
     }

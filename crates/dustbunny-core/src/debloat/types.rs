@@ -631,6 +631,17 @@ impl Catalog {
         self.tweaks.iter_mut().find(|tweak| tweak.id == id)
     }
 
+    /// Keeps only the requested tweaks so a probe reads just what a plan
+    /// needs. Probes still add discovered entries (startup items) afterwards.
+    pub fn retain_requested(&mut self, selection: &[ChangeRequest]) {
+        self.retain_ids(selection.iter().map(|request| request.id.as_str()));
+    }
+
+    pub fn retain_ids<'a>(&mut self, ids: impl IntoIterator<Item = &'a str>) {
+        let ids: std::collections::HashSet<&str> = ids.into_iter().collect();
+        self.tweaks.retain(|tweak| ids.contains(tweak.id.as_str()));
+    }
+
     pub fn upsert(&mut self, tweak: Tweak) {
         if let Some(existing) = self.tweak_mut(&tweak.id) {
             *existing = tweak;

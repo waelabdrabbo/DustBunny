@@ -43,6 +43,7 @@ pub struct VolumeInfo {
 struct DiskIdentity {
     id: String,
     name: String,
+    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     index: Option<u32>,
 }
 

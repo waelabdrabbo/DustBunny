@@ -1,13 +1,14 @@
 # CI and releasing
 
-Four GitHub Actions workflows live in `.github/workflows`.
+Five GitHub Actions workflows live in `.github/workflows`, and `.github/dependabot.yml` keeps the actions and dependencies current with monthly grouped PRs.
 
-| Workflow       | Runs on                                        | Does                                                                                                         |
-| -------------- | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `ci.yml`       | pushes to `main`, every PR                     | frontend checks, Rust fmt/clippy/test and an app build on macOS, Linux and Windows, a CLI smoke test         |
-| `release.yml`  | a pushed `v*` tag                              | checks the tag against the app version, runs `ci.yml`, opens a draft release, builds and uploads the bundles |
-| `homebrew.yml` | a published (non-pre) release, or a manual run | writes `Casks/dustbunny.rb` in `waelabdrabbo/homebrew-tap` with the universal DMG's checksum                 |
-| `winget.yml`   | a published (non-pre) release, or a manual run | opens a pull request on `microsoft/winget-pkgs` for `WaelAbdrabbo.DustBunny` with the NSIS installer         |
+| Workflow              | Runs on                                                                                                    | Does                                                                                                         |
+| --------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `ci.yml`              | pushes to `main`, every PR                                                                                 | frontend checks, Rust fmt/clippy/test and an app build on macOS, Linux and Windows, a CLI smoke test         |
+| `release.yml`         | a pushed `v*` tag                                                                                          | checks the tag against the app version, runs `ci.yml`, opens a draft release, builds and uploads the bundles |
+| `release-dry-run.yml` | the 1st of each month, a manual run, PRs touching the release workflow, app config or dependency manifests | builds the same bundles unsigned and uploads nothing, so a broken release build shows up before a tag        |
+| `homebrew.yml`        | a published (non-pre) release, or a manual run                                                             | writes `Casks/dustbunny.rb` in `waelabdrabbo/homebrew-tap` with the universal DMG's checksum                 |
+| `winget.yml`          | a published (non-pre) release, or a manual run                                                             | opens a pull request on `microsoft/winget-pkgs` for `WaelAbdrabbo.DustBunny` with the NSIS installer         |
 
 ## Cutting a release
 

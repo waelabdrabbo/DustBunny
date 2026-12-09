@@ -18,6 +18,8 @@ const feed = vi.hoisted(() => ({
   isTauri: true,
   listenerFails: false,
   overview: null as DebloatOverview | null,
+  overviewGate: null as Promise<void> | null,
+  refreshes: [] as string[][],
   plan: null as DebloatPlan | null,
   apply: vi.fn(),
   debloatPlan: vi.fn(),
@@ -42,7 +44,11 @@ vi.mock("@/lib/api", async (importOriginal) => {
     },
     api: {
       ...actual.api,
-      debloatOverview: async () => feed.overview,
+      debloatOverview: async (refresh?: string[]) => {
+        if (refresh) feed.refreshes.push(refresh);
+        if (refresh && feed.overviewGate) await feed.overviewGate;
+        return feed.overview;
+      },
       debloatPlan: feed.debloatPlan,
       debloatApply: feed.debloatApply,
       debloatRestore: feed.debloatRestore,
@@ -309,6 +315,8 @@ beforeEach(async () => {
   feed.listenerFails = false;
   feed.isTauri = true;
   feed.overview = overview;
+  feed.overviewGate = null;
+  feed.refreshes = [];
   feed.plan = plan();
   feed.debloatPlan.mockReset().mockImplementation(async () => feed.plan);
   feed.debloatApply.mockReset().mockResolvedValue(record);
@@ -596,6 +604,72 @@ describe("DebloatPage", () => {
         { timeout: 3000 },
       ),
     ).toBeInTheDocument();
+  });
+
+  it("re-reads only the applied tweaks before showing the result", async () => {
+    const user = userEvent.setup();
+    let finish: (value: DebloatHistoryRecord) => void = () => {};
+    feed.debloatApply.mockImplementation(
+      () => new Promise<DebloatHistoryRecord>((resolve) => (finish = resolve)),
+    );
+    renderPage();
+    await screen.findByText("Diagnostic reporting");
+    await user.click(
+      screen.getByRole("switch", { name: "Toggle Diagnostic reporting" }),
+    );
+    await user.click(screen.getByRole("button", { name: "Review changes" }));
+    await user.click(
+      await screen.findByRole("button", { name: "Apply changes" }),
+    );
+    await waitFor(() => expect(feed.onProgress).not.toBeNull());
+    let release: () => void = () => {};
+    feed.overviewGate = new Promise<void>((resolve) => (release = resolve));
+    act(() =>
+      feed.onProgress?.({
+        run_id: "run-1",
+        kind: "apply",
+        index: 0,
+        total: 1,
+        tweak_id: diagnostic.id,
+        name: diagnostic.name,
+        status: "starting",
+        message: "",
+      }),
+    );
+    await act(async () => finish(record));
+
+    await waitFor(() => expect(feed.refreshes).toEqual([[diagnostic.id]]));
+    const review = screen.getByRole("dialog", { name: "Review changes" });
+    expect(within(review).getByRole("progressbar")).toBeInTheDocument();
+    expect(screen.getAllByRole("progressbar")).toHaveLength(1);
+    expect(
+      screen.queryByRole("dialog", { name: "Changes applied" }),
+    ).not.toBeInTheDocument();
+
+    feed.overview = {
+      ...overview,
+      tweaks: overview.tweaks.map((item) =>
+        item.id === diagnostic.id
+          ? { ...item, enabled: false, state_label: "Disabled", managed: true }
+          : item,
+      ),
+    };
+    await act(async () => release());
+
+    expect(
+      await screen.findByRole(
+        "dialog",
+        { name: "Changes applied" },
+        { timeout: 3000 },
+      ),
+    ).toBeInTheDocument();
+    expect(screen.queryAllByRole("progressbar")).toHaveLength(0);
+    await user.keyboard("{Escape}");
+    const row = await screen.findByRole("switch", {
+      name: "Toggle Diagnostic reporting",
+    });
+    expect(row).toBeEnabled();
+    expect(row).not.toBeChecked();
   });
 
   it("reports applied changes in a result dialog and keeps the relaunch action", async () => {

@@ -1021,7 +1021,7 @@
   transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
-.debloat-consent:hover {
+.debloat-consent:hover:has(.checkbox:enabled) {
   background: color-mix(in srgb, var(--warning-mark) 14%, var(--surface));
 }
 
