@@ -65,7 +65,7 @@
   },
   "plugins": {
     "updater": {
-      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IERGRDMyNzIzMDZEQzA0MTcKUldRWEJOd0dJeWZUMzlVNysrb05May9tY0ladGpKdldseFFzTWg2ZXlwZmNwbjRPZFA2WEp5RXUK",
+      "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVDOTA5NjVBMTg3OTdFM0MKUldROGZua1lXcGFRN0NCNzh0a004Ti94b0F5VFVIT0M0TXRXaitYYlpSdjhYUW1XK3UwaGNDa3gK",
       "endpoints": [
         "https://github.com/waelabdrabbo/DustBunny/releases/latest/download/latest.json"
       ]
