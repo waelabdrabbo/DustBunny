@@ -167,6 +167,79 @@ pub fn unlock_high_refresh_rate<R: Runtime>(window: &WebviewWindow<R>) {
     });
 }
 
+#[cfg(target_os = "macos")]
+const TITLE_ROW_HEIGHT: f64 = 52.0;
+
+/// AppKit draws the legacy window buttons (taller, lower in a shorter
+/// titlebar) when the binary links an SDK before macOS 26 or runs on an
+/// earlier macOS, so the inset that centres them in the title row is read
+/// from a window this process lays out rather than fixed in the config.
+#[cfg(target_os = "macos")]
+fn traffic_light_inset_y() -> Option<f64> {
+    use objc2::msg_send;
+    use objc2::rc::{Allocated, Retained};
+    use objc2::runtime::{AnyClass, AnyObject};
+    use objc2_foundation::{NSPoint, NSRect, NSSize};
+
+    const STYLE: usize = 1 | 2 | 4 | 8 | (1 << 15);
+    const BACKING_BUFFERED: usize = 2;
+
+    let class = AnyClass::get(c"NSWindow")?;
+    let rect = NSRect::new(NSPoint::new(0.0, 0.0), NSSize::new(800.0, 600.0));
+    unsafe {
+        let alloc: Allocated<AnyObject> = msg_send![class, alloc];
+        let window: Option<Retained<AnyObject>> = msg_send![
+            alloc,
+            initWithContentRect: rect,
+            styleMask: STYLE,
+            backing: BACKING_BUFFERED,
+            defer: true
+        ];
+        let window = window?;
+        let _: () = msg_send![&*window, setReleasedWhenClosed: false];
+        let close: *mut AnyObject = msg_send![&*window, standardWindowButton: 0usize];
+        let close = close.as_ref()?;
+        let frame: NSRect = msg_send![close, frame];
+        Some(TITLE_ROW_HEIGHT / 2.0 + frame.origin.y - frame.size.height / 2.0)
+    }
+}
+
+/// The macOS config declares the main window with `create: false` so its
+/// traffic light inset can follow the chrome AppKit actually draws.
+#[cfg(target_os = "macos")]
+pub fn create_main_window<R: Runtime>(app: &AppHandle<R>) -> tauri::Result<()> {
+    use tauri::{LogicalPosition, WebviewWindowBuilder};
+
+    if app.get_webview_window("main").is_some() {
+        return Ok(());
+    }
+    let Some(config) = app
+        .config()
+        .app
+        .windows
+        .iter()
+        .find(|window| window.label == "main")
+        .cloned()
+    else {
+        return Ok(());
+    };
+    let x = config
+        .traffic_light_position
+        .as_ref()
+        .map_or(20.0, |position| position.x);
+    let mut builder = WebviewWindowBuilder::from_config(app, &config)?;
+    if let Some(y) = traffic_light_inset_y() {
+        builder = builder.traffic_light_position(LogicalPosition::new(x, y));
+    }
+    builder.build()?;
+    Ok(())
+}
+
+#[cfg(not(target_os = "macos"))]
+pub fn create_main_window<R: Runtime>(_app: &AppHandle<R>) -> tauri::Result<()> {
+    Ok(())
+}
+
 #[cfg(not(target_os = "macos"))]
 pub fn unlock_high_refresh_rate<R: Runtime>(_window: &WebviewWindow<R>) {}
 

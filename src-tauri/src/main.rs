@@ -128,6 +128,7 @@ fn main() {
         ))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
+            window_chrome::create_main_window(app.handle())?;
             let state = AppState::new().map_err(|err| {
                 std::io::Error::other(format!("cannot initialize DustBunny data: {err}"))
             })?;

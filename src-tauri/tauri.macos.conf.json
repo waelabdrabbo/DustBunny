@@ -4,6 +4,7 @@
     "windows": [
       {
         "label": "main",
+        "create": false,
         "title": "DustBunny",
         "width": 1440,
         "height": 900,
