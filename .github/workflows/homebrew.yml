@@ -34,7 +34,7 @@ jobs:
           sha=$(sha256sum "$RUNNER_TEMP/$asset" | cut -d' ' -f1)
           echo "version=$version" >> "$GITHUB_OUTPUT"
           echo "sha256=$sha" >> "$GITHUB_OUTPUT"
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           repository: waelabdrabbo/homebrew-tap
           token: ${{ secrets.HOMEBREW_TAP_TOKEN }}

@@ -18,7 +18,7 @@ jobs:
     outputs:
       version: ${{ steps.check.outputs.version }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: check
         shell: bash
         run: |
@@ -74,7 +74,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: macos-15
+          - os: macos-26
             args: "--target universal-apple-darwin --bundles app,dmg"
           - os: ubuntu-24.04
             args: "--bundles appimage,deb"
@@ -82,7 +82,7 @@ jobs:
             args: "--bundles nsis"
     runs-on: ${{ matrix.os }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - name: Linux dependencies
         if: runner.os == 'Linux'
         run: |
@@ -95,10 +95,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release
-      - uses: pnpm/action-setup@v4
+      - uses: pnpm/action-setup@v6
         with:
           version: 12.6.0
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: 24
           cache: pnpm
@@ -144,6 +144,18 @@ jobs:
           updaterJsonPreferNsis: true
           retryAttempts: 1
           args: ${{ matrix.args }}
+      - name: Verify macOS SDK
+        if: runner.os == 'macOS'
+        run: |
+          app=$(find target/universal-apple-darwin/release/bundle/macos -maxdepth 1 -name '*.app' | head -1)
+          for arch in arm64 x86_64; do
+            sdk=$(vtool -arch "$arch" -show-build "$app/Contents/MacOS/dustbunny" | awk '$1 == "sdk" { print $2 }')
+            echo "$arch linked against macOS SDK $sdk"
+            if [ "${sdk%%.*}" -lt 26 ]; then
+              echo "::error::$arch links macOS SDK $sdk; macOS 26 draws the legacy window chrome below SDK 26"
+              exit 1
+            fi
+          done
       - name: Verify notarization
         if: runner.os == 'macOS'
         run: |
