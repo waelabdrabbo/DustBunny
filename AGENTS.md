@@ -55,6 +55,21 @@ screencapture -x -l <window-id> /tmp/shot.png
 
 A window capture is fine for the shell, not for a canvas: an occluded or other-Space window captured unrelated pixels here, and activating the app did not reliably bring it forward. For chart work prefer the native probe; use the throwaway preview below only for paint/hit experiments the probe cannot observe.
 
+## Cross-platform tests
+
+CI runs every Rust test on macOS, Linux and Windows; a test that only passes on the machine it was written on breaks `main` for the other two.
+
+- Build expected paths with `Path::join` and compare them as paths (`Path::ends_with`, `==` on `PathBuf`), never as `/`-joined strings.
+- Apply `paths::strip_verbatim` to every `fs::canonicalize` result a test compares: Windows returns `\\?\C:\…`.
+- Close (`drop`) a file before scanning it: NTFS reports the size in the directory entry only once the handle closes.
+- Do not put fixtures under the Windows temp dir when the code under test skips protected folders: `%TEMP%` lives in `AppData`.
+- Never rely on directory listing order. When an outcome could depend on which entry comes first (hardlinks, duplicates), test both orders.
+- Pick system paths that exist on every Unix the test runs on: `/System` is macOS-only, and Ubuntu 24.04 is usr-merged (`/bin` → `/usr/bin`).
+- Gate platform-only code with `#[cfg(...)]`, or `cfg_attr(not(target_os = "…"), allow(dead_code))` scoped to the platforms that do not use it; clippy runs with `-D warnings` everywhere.
+- Platform-specific Tauri builder options (such as `scroll_bar_style`) need the same `cfg` as the API they call.
+
+`release.yml` runs only on a tag, so `release-dry-run.yml` builds the same unsigned bundles weekly, on demand, and on PRs that touch the release workflow or Tauri config.
+
 ## Profiling
 
 Time a release scan of a real folder with `/usr/bin/time -l ./target/release/dustbunny-cli scan "$HOME" --no-progress --no-save --top 0 --depth 0 --json` and watch `sys`: a scan's cost is kernel time, not user time. `sample <pid> 8 -file out.txt` works on the running CLI without root; the release profile strips symbols, so tell frames apart by return address and read the "Sort by top of stack" summary. The sandbox refuses `hdiutil create`, so non-APFS volumes cannot be exercised with a disk image here.
