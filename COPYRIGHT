@@ -1,0 +1,16 @@
+DustBunny
+Copyright (c) 2026 Wael Abdrabbo and DustBunny contributors
+
+DustBunny is free software released under the MIT License; see the LICENSE
+file for the full terms. Each contributor keeps the copyright to their own
+contributions and licenses them under the same terms.
+
+The DustBunny name and the DustBunny icon and artwork in src-tauri/icons and
+assets identify this project. The MIT License covers the code; it does not
+grant the right to use the name or icon in a way that suggests a modified or
+unrelated product is DustBunny or is endorsed by it.
+
+DustBunny is built on third-party open-source libraries, including Tauri,
+React, and the Rust and npm packages listed in Cargo.lock and pnpm-lock.yaml.
+They remain the property of their authors and are used under their own
+licenses.
