@@ -90,6 +90,36 @@ describe("DeleteReviewDialog", () => {
     expect(onExecute).toHaveBeenCalledWith("permanent");
   });
 
+  it("shows entry progress while a permanent delete is running", () => {
+    render(
+      <DeleteReviewDialog
+        open
+        onOpenChange={vi.fn()}
+        items={[
+          {
+            key: "1",
+            path: "/tmp/node_modules",
+            safety: "review",
+            size: "50 MB",
+          },
+        ]}
+        totalBytes={50_000_000}
+        executing
+        progress={{
+          token: "token",
+          done: 12_000,
+          total: 76_018,
+          unit: "entries",
+        }}
+        onExecute={vi.fn()}
+      />,
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /Deleting.*12,000.*76,018.*entries…/,
+    );
+  });
+
   it("keeps the dialog actions mounted and disabled while preflight is loading", () => {
     render(
       <DeleteReviewDialog

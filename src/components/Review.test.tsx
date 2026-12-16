@@ -18,17 +18,64 @@ function Mode() {
 }
 
 describe("Review", () => {
-  it("warns only once a permanent delete is chosen", async () => {
+  it("keeps one note under the method and swaps what it says", async () => {
     const user = userEvent.setup();
     render(<Mode />);
     const permanent = screen.getByRole("button", {
       name: "Delete permanently",
     });
+    const note = document.querySelector(".delete-mode-note");
 
-    expect(document.querySelector(".permanent-warning")).toBeNull();
+    expect(note).toHaveTextContent(
+      "Items stay in the Trash until you empty it.",
+    );
+    expect(note).not.toHaveClass("is-danger");
     await user.click(permanent);
     expect(permanent).toHaveAttribute("aria-pressed", "true");
-    expect(document.querySelector(".permanent-warning")).not.toBeNull();
+    expect(document.querySelector(".delete-mode-note")).toBe(note);
+    expect(note).toHaveTextContent("Permanent deletion cannot be undone.");
+    expect(note).toHaveClass("is-danger");
+  });
+
+  it("keeps progress up to the full count, then an error, in the same note", () => {
+    const { rerender } = render(
+      <DeleteModeField
+        value="permanent"
+        onChange={vi.fn()}
+        progress={{ token: "t", done: 5, total: 10, unit: "entries" }}
+      />,
+    );
+    const note = document.querySelector(".delete-mode-note");
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /Deleting.*5.*of.*10.*entries…/,
+    );
+    expect(note).not.toHaveClass("is-danger");
+
+    rerender(
+      <DeleteModeField
+        value="permanent"
+        onChange={vi.fn()}
+        progress={{ token: "t", done: 10, total: 10, unit: "entries" }}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      /Deleting.*10.*of.*10.*entries…/,
+    );
+    expect(note).not.toHaveTextContent("Permanent deletion cannot be undone.");
+
+    rerender(
+      <DeleteModeField
+        value="permanent"
+        onChange={vi.fn()}
+        progress={{ token: "t", done: 10, total: 10, unit: "entries" }}
+        error="Disk is read-only"
+      />,
+    );
+    expect(document.querySelector(".delete-mode-note")).toBe(note);
+    expect(screen.queryByRole("status")).toBeNull();
+    expect(screen.getByRole("alert")).toHaveTextContent("Disk is read-only");
+    expect(note).toHaveClass("is-danger");
   });
 
   it("draws a planned path as a focusable left-to-right row", () => {

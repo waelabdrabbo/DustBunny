@@ -583,6 +583,11 @@ export const api = {
       pathB64,
       destinationOverride: destinationOverride ?? null,
     }),
+  trashDelete: (pathsB64: string[], confirmed: boolean) =>
+    invoke<import("./types").CleanupResult>("trash_delete", {
+      pathsB64,
+      confirmed,
+    }),
   trashEmpty: (confirmed: boolean) =>
     invoke<import("./types").TrashEmptyResult>("trash_empty", { confirmed }),
   trashEmptyVolume: (volumeMount: string | null, confirmed: boolean) =>
@@ -789,10 +794,13 @@ export function onReclaimProgress(
   );
 }
 
+export type CleanupProgressUnit = "items" | "entries";
+
 export type CleanupProgressEvent = {
   token: string;
   done: number;
   total: number;
+  unit: CleanupProgressUnit;
 };
 
 export function onCleanupProgress(

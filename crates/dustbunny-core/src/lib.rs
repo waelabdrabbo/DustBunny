@@ -32,6 +32,7 @@ pub mod process;
 pub mod reclaim;
 pub mod remote;
 pub mod runtimes;
+pub(crate) mod safe_remove;
 pub mod scan;
 pub mod search;
 pub mod settings;

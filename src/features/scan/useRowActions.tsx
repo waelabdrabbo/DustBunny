@@ -23,6 +23,7 @@ import type {
   NodeRow,
 } from "@/lib/types";
 import { useRevealLabel } from "@/lib/useNativeLabels";
+import { useCleanupProgress } from "@/lib/useCleanupProgress";
 import CleanupResultDialog, {
   type CleanupResultSummary,
 } from "@/components/CleanupResultDialog";
@@ -362,7 +363,7 @@ export function useRowActions({
       void queryClient.invalidateQueries({ queryKey: ["cleanupScan", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
-      void queryClient.invalidateQueries({ queryKey: ["trashInfo"] });
+      void queryClient.invalidateQueries({ queryKey: ["trashOverview"] });
       void queryClient.invalidateQueries({ queryKey: ["coverage", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["history"] });
     },
@@ -372,6 +373,10 @@ export function useRowActions({
         executeError: errorMessage(error),
       })),
   });
+
+  const cleanupProgress = useCleanupProgress(
+    trash.isPending ? trash.variables?.token : undefined,
+  );
 
   const previewMutate = previewDelete.mutate;
   const trashPending = trash.isPending;
@@ -580,6 +585,7 @@ export function useRowActions({
             : undefined
         }
         executing={trash.isPending}
+        progress={cleanupProgress}
         initialMode={deleteReview.initialMode}
         onExecute={(mode) => {
           if (!deleteReview.plan) return;

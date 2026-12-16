@@ -6759,7 +6759,7 @@ button.chip:hover:not(:disabled) svg {
   margin-block-start: var(--space-1);
 }
 
-.review-dialog-body > .permanent-warning,
+.review-dialog-body > .delete-mode-note,
 .review-dialog-body > .review-warning {
   flex: 0 0 auto;
   margin-block-start: 0;
@@ -7117,25 +7117,37 @@ button.chip:hover:not(:disabled) svg {
   gap: var(--space-2);
 }
 
-.permanent-warning {
+.delete-mode-note {
   display: flex;
-  gap: var(--space-2-5);
+  align-items: center;
   margin-block-start: var(--space-3);
   padding: var(--space-3);
   border-radius: var(--radius-md);
-  background: color-mix(in srgb, var(--negative) 6%, transparent);
-  color: var(--negative);
+  background: var(--row-expanded);
+  color: var(--muted);
   font-size: var(--fs-micro);
+  line-height: var(--space-4);
 }
 
-.permanent-warning strong {
-  display: block;
+.delete-mode-note.is-danger {
+  background: color-mix(in srgb, var(--negative) 6%, transparent);
+  color: var(--negative);
   font-weight: 550;
 }
 
-.permanent-warning p {
-  color: var(--muted);
-  margin-block: var(--space-0-5) var(--space-2);
+.delete-mode-note-text,
+.delete-mode-note > .inline-loading {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+  margin: 0;
+  padding: 0;
+  font-size: inherit;
+  color: inherit;
+}
+
+.delete-mode-note svg {
+  flex: 0 0 auto;
 }
 
 .cleanup-result-dialog {
@@ -8777,28 +8789,6 @@ button.chip:hover:not(:disabled) svg {
   fill: color-mix(in srgb, var(--positive) 10%, transparent);
 }
 
-.cleanup-trash-bar {
-  display: flex;
-  flex: 0 0 auto;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-3);
-  padding: var(--space-2) var(--space-4);
-  background: color-mix(in srgb, var(--surface-sunken) 35%, transparent);
-}
-
-.cleanup-trash-copy strong {
-  font-size: var(--fs-meta);
-  font-weight: 500;
-}
-
-.cleanup-trash-actions {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  flex: 0 0 auto;
-}
-
 .cleanup-duplicates-bar {
   display: flex;
   flex: 0 0 auto;
@@ -10316,7 +10306,8 @@ button.chip:hover:not(:disabled) svg {
   flex: 1 1 auto;
   min-block-size: 0;
   overflow-y: auto;
-  padding-block: var(--space-2);
+  overscroll-behavior: contain;
+  padding-block: var(--space-1);
 }
 
 .trash-section {
@@ -10337,9 +10328,10 @@ button.chip:hover:not(:disabled) svg {
 .trash-row {
   display: flex;
   align-items: center;
-  gap: var(--space-3);
   min-block-size: 52px;
-  padding: var(--space-1-5) var(--space-4);
+  margin-inline: var(--space-1);
+  padding-inline-end: var(--space-3);
+  border-radius: var(--radius-sm);
   transition: background-color var(--motion-fast) var(--ease-standard);
 }
 
@@ -10347,11 +10339,35 @@ button.chip:hover:not(:disabled) svg {
   background: var(--row-hover);
 }
 
+.trash-row.is-selected {
+  background: var(--row-selected);
+}
+
+.trash-row.is-volume {
+  gap: var(--space-3);
+  padding: var(--space-2) var(--space-3);
+}
+
+.trash-skeleton {
+  display: flex;
+  flex: 1 1 auto;
+  flex-direction: column;
+  min-block-size: 0;
+}
+
+.trash-skeleton .toolbar-skeleton-search {
+  max-inline-size: 360px;
+  border-radius: var(--radius-pill);
+}
+
+.trash-skeleton-rows {
+  padding: var(--space-1) var(--space-4);
+}
+
 .trash-row-copy {
   display: flex;
   flex: 1 1 auto;
   flex-direction: column;
-  gap: 2px;
   min-inline-size: 0;
 }
 
@@ -10361,7 +10377,7 @@ button.chip:hover:not(:disabled) svg {
   gap: var(--space-1-5);
   min-inline-size: 0;
   overflow: hidden;
-  font-size: var(--fs-body);
+  font-size: var(--fs-meta);
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -10369,6 +10385,7 @@ button.chip:hover:not(:disabled) svg {
 .trash-row-path {
   overflow: hidden;
   color: var(--muted);
+  font-variant-numeric: tabular-nums;
   font-size: var(--fs-micro);
   text-overflow: ellipsis;
   white-space: nowrap;

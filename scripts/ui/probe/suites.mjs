@@ -1644,7 +1644,41 @@ export async function interactionsSuite(page) {
     const reviewOpen = await page.evaluate(
       `document.querySelectorAll('.cleanup-dialog').length > 0`,
     );
+    await page
+      .waitForSelector(".cleanup-dialog .delete-mode-field", 8000)
+      .catch(() => {});
+    const modeBox = `(function(){
+      var dialog = document.querySelector('.cleanup-dialog');
+      var field = dialog && dialog.querySelector('.delete-mode-field .segmented');
+      var note = dialog && dialog.querySelector('.delete-mode-note');
+      if (!field || !note) return null;
+      var f = field.getBoundingClientRect();
+      var n = note.getBoundingClientRect();
+      return { fieldTop: Math.round(f.top), noteTop: Math.round(n.top), noteHeight: Math.round(n.height) };
+    })()`;
+    const trashBox = await page.evaluate(modeBox);
+    await page.evaluate(`(function(){
+      var buttons = document.querySelectorAll('.cleanup-dialog .delete-mode-field .segmented button');
+      if (buttons.length > 1) buttons[1].click();
+    })()`);
+    await sleep(250);
+    const permanentBox = await page.evaluate(modeBox);
+    const modeStable =
+      trashBox !== null &&
+      permanentBox !== null &&
+      trashBox.fieldTop === permanentBox.fieldTop &&
+      trashBox.noteTop === permanentBox.noteTop &&
+      trashBox.noteHeight === permanentBox.noteHeight;
     await closeDialogs(page);
+    checks.push(
+      check("layout.cleanup-review-mode-stable", modeStable, {
+        phase: 5,
+        expected: "method switch and its note keep their place",
+        actual: { trash: trashBox, permanent: permanentBox },
+        selector: ".cleanup-dialog .delete-mode-note",
+        target: "src/components/Review.tsx",
+      }),
+    );
     checks.push(
       check("shortcut.cleanup-review", reviewOpen, {
         phase: 2,
@@ -10876,26 +10910,43 @@ export async function duplicatesSuite(page) {
         skipped("cleanup.trash-flat", {
           phase: 5,
           expected: "the scan lists a Trash category",
-          target: "src/features/cleanup/ProCleanupViews.tsx",
+          target: "src/features/cleanup/TrashPane.tsx",
         }),
       );
     } else {
       await page.click('[data-cleanup-category="trash"]');
-      await page.waitForSelector(".cleanup-trash-bar", 10000);
+      await page.waitForSelector(".trash-browser", 10000);
       await sleep(600);
       const trash = await page.evaluate(`(function(){
         var ledger = document.querySelector('.cleanup-ledger');
-        var bar = document.querySelector('.cleanup-trash-bar');
+        var head = ledger.querySelector('.cleanup-ledger-head');
+        var title = head.querySelector('.cleanup-ledger-title');
+        var summary = head.querySelector('p');
         var rows = Array.prototype.slice.call(document.querySelectorAll('.trash-row'));
-        var ledgerBox = ledger.getBoundingClientRect();
-        var barBox = bar.getBoundingClientRect();
+        var entryRows = rows.filter(function(row){ return !row.classList.contains('is-volume'); });
+        var firstMark = entryRows[0] && entryRows[0].querySelector('.row-mark');
+        var markStart = firstMark ? firstMark.getBoundingClientRect().left : 0;
+        var misaligned = entryRows.filter(function(row){
+          var mark = row.querySelector('.row-mark');
+          var box = row.querySelector('.cleanup-check input, .cleanup-check button, .cleanup-check [role="checkbox"]');
+          return !mark || !box || Math.abs(mark.getBoundingClientRect().left - markStart) > 1;
+        }).length;
+        var search = ledger.querySelector('.cleanup-list-tools input');
+        var scroller = ledger.querySelector('.trash-browser');
+        var first = rows[0];
         return {
-          barSpans: Math.abs(barBox.width - ledgerBox.width) <= 1,
+          band: !!ledger.querySelector('.cleanup-trash-bar'),
+          summary: summary ? summary.textContent.trim() : null,
+          headActions: head.querySelectorAll('.cleanup-ledger-actions button').length,
           nestedCards: ledger.querySelectorAll('.pro-cleanup-card').length,
-          listTools: !!ledger.querySelector('.cleanup-list-tools'),
+          search: !!search,
+          searchAboveList: search && scroller ? search.getBoundingClientRect().bottom <= scroller.getBoundingClientRect().top + 1 : null,
+          selectionBar: !!ledger.querySelector('.selection-bar'),
+          scrollOwner: scroller ? getComputedStyle(scroller).overflowY : null,
           genericRows: ledger.querySelectorAll('.cleanup-item').length,
           rows: rows.length,
-          marks: rows.filter(function(row){ return !!row.querySelector('.row-mark'); }).length,
+          misaligned: misaligned,
+          rounded: first ? parseFloat(getComputedStyle(first).borderTopLeftRadius) > 0 : null,
           rowsOverflow: rows.filter(function(row){ return row.scrollWidth > row.clientWidth + 1; }).length,
           empty: !!ledger.querySelector('.trash-browser .empty-state'),
           overflow: document.documentElement.scrollWidth - innerWidth
@@ -10904,20 +10955,28 @@ export async function duplicatesSuite(page) {
       checks.push(
         check(
           "cleanup.trash-flat",
-          trash.barSpans &&
+          !trash.band &&
+            Boolean(trash.summary) &&
+            trash.headActions >= 2 &&
             trash.nestedCards === 0 &&
-            !trash.listTools &&
+            trash.search &&
+            trash.searchAboveList === true &&
+            trash.scrollOwner === "auto" &&
             trash.genericRows === 0 &&
-            (trash.rows > 0 ? trash.marks === trash.rows : trash.empty) &&
+            (trash.rows > 0
+              ? trash.misaligned === 0 &&
+                trash.rounded === true &&
+                trash.selectionBar
+              : trash.empty) &&
             trash.rowsOverflow === 0 &&
             trash.overflow <= 0,
           {
             phase: 5,
             expected:
-              "Trash is one band and a flat list of marked rows inside the ledger, with no nested card or generic cleanup list",
+              "Trash keeps the shared ledger head (count and size under the title, actions at its end), a search band above its own scrolling list, checkbox rows whose marks share one column, and a selection bar",
             actual: trash,
-            selector: ".cleanup-trash-bar, .trash-row",
-            target: "src/features/cleanup/ProCleanupViews.tsx",
+            selector: ".cleanup-ledger-head, .trash-row",
+            target: "src/features/cleanup/TrashPane.tsx",
           },
         ),
       );

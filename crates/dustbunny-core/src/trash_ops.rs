@@ -6,8 +6,11 @@ use crate::error::{Error, Result};
 use crate::now_rfc3339;
 use crate::store::{decode_path, encode_path};
 use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
-use std::time::UNIX_EPOCH;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_TRASH_ENTRIES: usize = 500;
 
@@ -166,33 +169,53 @@ fn inspect_single_trash_location(loc: &TrashLocation) -> (TrashVolumeSummary, Ve
         Err(_) => return (summary, entries),
     };
 
+    struct Found {
+        name: String,
+        path: PathBuf,
+        is_dir: bool,
+        bytes: u64,
+        modified: Option<SystemTime>,
+    }
+    let mut found = Vec::new();
     for entry in dir_entries.flatten() {
         let name_os = entry.file_name();
         if name_os == ".DS_Store" {
             continue;
         }
-        let name = name_os.to_string_lossy().into_owned();
         let path = entry.path();
         let Ok(meta) = std::fs::symlink_metadata(&path) else {
             continue;
         };
-        let is_dir = meta.is_dir();
-        let bytes = if is_dir {
-            dir_bytes(&path)
+        found.push(Found {
+            name: name_os.to_string_lossy().into_owned(),
+            path,
+            is_dir: meta.is_dir(),
+            bytes: if meta.is_dir() { 0 } else { entry_bytes(&meta) },
+            modified: meta.modified().ok(),
+        });
+    }
+    let dirs: Vec<(PathBuf, Option<SystemTime>)> = found
+        .iter()
+        .filter(|item| item.is_dir)
+        .map(|item| (item.path.clone(), item.modified))
+        .collect();
+    let mut dir_sizes = measure_dirs(&loc.files_dir, &dirs).into_iter();
+
+    for item in found {
+        let bytes = if item.is_dir {
+            dir_sizes.next().unwrap_or(0)
         } else {
-            entry_bytes(&meta)
+            item.bytes
         };
-        let mtime = meta
-            .modified()
-            .ok()
+        let mtime = item
+            .modified
             .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
             .map(|d| d.as_secs() as i64);
-
         let (original_path, info_deleted_at) = loc
             .info_dir
             .as_ref()
             .and_then(|info_dir| {
-                let info_file = info_dir.join(format!("{name}.trashinfo"));
+                let info_file = info_dir.join(format!("{}.trashinfo", item.name));
                 parse_xdg_trashinfo(&info_file, &loc.mount)
             })
             .unwrap_or((None, None));
@@ -200,13 +223,13 @@ fn inspect_single_trash_location(loc: &TrashLocation) -> (TrashVolumeSummary, Ve
         summary.items = summary.items.saturating_add(1);
         summary.bytes = summary.bytes.saturating_add(bytes);
         entries.push(TrashEntry {
-            name,
-            path: path.display().to_string(),
-            path_b64: encode_path(&path),
+            name: item.name,
+            path: item.path.display().to_string(),
+            path_b64: encode_path(&item.path),
             original_path,
             volume_mount: loc.mount.display().to_string(),
             volume_name: loc.volume_name.clone(),
-            is_dir,
+            is_dir: item.is_dir,
             bytes,
             deleted_at: info_deleted_at.or(mtime),
             is_external: loc.is_external,
@@ -410,6 +433,126 @@ fn unique_restore_destination(desired: &Path) -> PathBuf {
         }
     }
     parent.join(format!("{stem}-{}", uuid::Uuid::now_v7()))
+}
+
+/// Permanently delete chosen Trash entries. Each path must sit directly in a
+/// known Trash folder; anything else is refused and reported, never removed.
+pub fn delete_trash_entries(paths_b64: &[String]) -> crate::cleanup::CleanupResult {
+    #[cfg(not(target_os = "windows"))]
+    {
+        delete_from_locations(paths_b64, &discover_trash_locations())
+    }
+    #[cfg(target_os = "windows")]
+    {
+        delete_from_locations(paths_b64, &[])
+    }
+}
+
+#[cfg_attr(target_os = "windows", allow(unused_variables))]
+pub fn delete_from_locations(
+    paths_b64: &[String],
+    locations: &[TrashLocation],
+) -> crate::cleanup::CleanupResult {
+    let mut result = crate::cleanup::CleanupResult {
+        token: String::new(),
+        removed: 0,
+        failed: 0,
+        bytes: 0,
+        errors: Vec::new(),
+        finished_at: now_rfc3339(),
+    };
+    for path_b64 in paths_b64 {
+        let outcome = decode_path(path_b64).and_then(|target| {
+            #[cfg(not(target_os = "windows"))]
+            let companion = trashed_companion(&target, locations)?;
+            #[cfg(target_os = "windows")]
+            let companion = recycled_companion(&target)?;
+            let bytes = delete_trashed(&target)?;
+            if let Some(companion) = companion {
+                let _ = std::fs::remove_file(companion);
+            }
+            Ok((target, bytes))
+        });
+        match outcome {
+            Ok((_, bytes)) => {
+                result.removed += 1;
+                result.bytes = result.bytes.saturating_add(bytes);
+            }
+            Err(err) => {
+                result.failed += 1;
+                result.errors.push(crate::cleanup::CleanupFailure {
+                    path: decode_path(path_b64)
+                        .map(|path| path.display().to_string())
+                        .unwrap_or_else(|_| path_b64.clone()),
+                    message: err.to_string(),
+                });
+            }
+        }
+    }
+    result.finished_at = now_rfc3339();
+    result
+}
+
+fn delete_trashed(target: &Path) -> Result<u64> {
+    let meta = std::fs::symlink_metadata(target)?;
+    let bytes = if meta.is_dir() {
+        dir_bytes(target)
+    } else {
+        entry_bytes(&meta)
+    };
+    crate::safe_remove::remove_tree(target, &mut || {})?;
+    Ok(bytes)
+}
+
+/// The `.trashinfo` record that belongs to `target`, once `target` is known to
+/// be a direct child of a Trash folder.
+#[cfg(not(target_os = "windows"))]
+fn trashed_companion(target: &Path, locations: &[TrashLocation]) -> Result<Option<PathBuf>> {
+    let loc = locations
+        .iter()
+        .find(|loc| target.parent() == Some(loc.files_dir.as_path()))
+        .ok_or_else(|| {
+            Error::safety(format!(
+                "refusing to delete path outside known Trash folders: {}",
+                target.display()
+            ))
+        })?;
+    let name = target
+        .file_name()
+        .ok_or_else(|| Error::InvalidPath("trash item has no file name".to_owned()))?;
+    Ok(loc.info_dir.as_ref().map(|dir| {
+        let mut info = name.to_os_string();
+        info.push(".trashinfo");
+        dir.join(info)
+    }))
+}
+
+/// The `$I` record that belongs to a `$R` item in a `$Recycle.Bin\<SID>`
+/// folder; any other path is refused.
+#[cfg(target_os = "windows")]
+fn recycled_companion(target: &Path) -> Result<Option<PathBuf>> {
+    let refuse = || {
+        Error::safety(format!(
+            "refusing to delete path outside the Recycle Bin: {}",
+            target.display()
+        ))
+    };
+    let name = target
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or_else(refuse)?;
+    let in_bin = target
+        .parent()
+        .and_then(Path::parent)
+        .and_then(Path::file_name)
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.eq_ignore_ascii_case("$Recycle.Bin"));
+    let suffix = name
+        .strip_prefix("$R")
+        .or_else(|| name.strip_prefix("$r"))
+        .filter(|_| in_bin)
+        .ok_or_else(refuse)?;
+    Ok(target.parent().map(|dir| dir.join(format!("$I{suffix}"))))
 }
 
 /// Permanently empty the OS Trash after explicit user confirmation.
@@ -627,6 +770,69 @@ pub fn inspect_trash_dir(root: &Path) -> TrashInfo {
     }
 }
 
+type SizeCache = HashMap<PathBuf, (SystemTime, u64)>;
+
+/// Sizes of Trash folders already measured, keyed by the folder and its
+/// modification time. Items rarely change once trashed, so a second visit
+/// measures only what is new.
+static DIR_SIZE_CACHE: Mutex<Option<SizeCache>> = Mutex::new(None);
+
+/// Size every folder in `dirs`, in order: cached sizes first, the rest
+/// measured concurrently. Cache entries under `files_dir` that are no longer
+/// in `dirs` are dropped.
+fn measure_dirs(files_dir: &Path, dirs: &[(PathBuf, Option<SystemTime>)]) -> Vec<u64> {
+    let mut sizes = vec![0u64; dirs.len()];
+    let mut pending = Vec::new();
+    {
+        let mut guard = DIR_SIZE_CACHE.lock().unwrap_or_else(|err| err.into_inner());
+        let cache = guard.get_or_insert_with(HashMap::new);
+        let current: HashSet<&Path> = dirs.iter().map(|(path, _)| path.as_path()).collect();
+        cache.retain(|path, _| !path.starts_with(files_dir) || current.contains(path.as_path()));
+        for (index, (path, modified)) in dirs.iter().enumerate() {
+            match (cache.get(path), modified) {
+                (Some((cached_at, bytes)), Some(modified)) if cached_at == modified => {
+                    sizes[index] = *bytes;
+                }
+                _ => pending.push(index),
+            }
+        }
+    }
+    if pending.is_empty() {
+        return sizes;
+    }
+    let workers = std::thread::available_parallelism()
+        .map_or(4, |count| count.get())
+        .clamp(1, 8)
+        .min(pending.len());
+    let next = AtomicUsize::new(0);
+    let measured: Vec<(usize, u64)> = std::thread::scope(|scope| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut local = Vec::new();
+                    while let Some(&index) = pending.get(next.fetch_add(1, Ordering::Relaxed)) {
+                        local.push((index, dir_bytes(&dirs[index].0)));
+                    }
+                    local
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|handle| handle.join().unwrap_or_default())
+            .collect()
+    });
+    let mut guard = DIR_SIZE_CACHE.lock().unwrap_or_else(|err| err.into_inner());
+    let cache = guard.get_or_insert_with(HashMap::new);
+    for (index, bytes) in measured {
+        sizes[index] = bytes;
+        if let Some(modified) = dirs[index].1 {
+            cache.insert(dirs[index].0.clone(), (modified, bytes));
+        }
+    }
+    sizes
+}
+
 fn dir_bytes(root: &Path) -> u64 {
     let mut total = 0u64;
     let mut stack = vec![root.to_path_buf()];
@@ -829,6 +1035,96 @@ fn restore_windows_recycle_entry(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(target_os = "windows"))]
+    fn temp_trash(label: &str) -> (PathBuf, TrashLocation) {
+        let root =
+            std::env::temp_dir().join(format!("dustbunny-trash-{label}-{}", uuid::Uuid::now_v7()));
+        let files = root.join("files");
+        let info = root.join("info");
+        std::fs::create_dir_all(&files).unwrap();
+        std::fs::create_dir_all(&info).unwrap();
+        let root = crate::paths::strip_verbatim(&std::fs::canonicalize(&root).unwrap());
+        let location = TrashLocation {
+            volume_id: "test".to_owned(),
+            volume_name: "Test".to_owned(),
+            mount: root.clone(),
+            files_dir: root.join("files"),
+            info_dir: Some(root.join("info")),
+            is_external: false,
+        };
+        (root, location)
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn deleting_chosen_entries_removes_them_and_their_records_only() {
+        let (root, location) = temp_trash("delete");
+        let files = &location.files_dir;
+        std::fs::create_dir_all(files.join("project/src")).unwrap();
+        std::fs::write(files.join("project/src/main.rs"), vec![1u8; 4096]).unwrap();
+        std::fs::write(files.join("keep.txt"), b"keep").unwrap();
+        let info = location.info_dir.clone().unwrap();
+        std::fs::write(info.join("project.trashinfo"), b"[Trash Info]").unwrap();
+        std::fs::write(info.join("keep.txt.trashinfo"), b"[Trash Info]").unwrap();
+        let outside = root.join("outside.txt");
+        std::fs::write(&outside, b"outside").unwrap();
+
+        let result = delete_from_locations(
+            &[
+                encode_path(&files.join("project")),
+                encode_path(&outside),
+                encode_path(&files.join("project/src")),
+            ],
+            std::slice::from_ref(&location),
+        );
+
+        assert_eq!(
+            (result.removed, result.failed),
+            (1, 2),
+            "{:?}",
+            result.errors
+        );
+        assert!(result.bytes >= 4096);
+        assert!(!files.join("project").exists());
+        assert!(!info.join("project.trashinfo").exists());
+        assert!(files.join("keep.txt").is_file());
+        assert!(info.join("keep.txt.trashinfo").is_file());
+        assert!(outside.is_file());
+        let _ = std::fs::remove_dir_all(root);
+    }
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn overview_sizes_each_trashed_folder_and_reuses_the_measurement() {
+        let (root, location) = temp_trash("sizes");
+        for (index, kib) in [4usize, 64, 16, 128, 8, 32].iter().enumerate() {
+            let dir = location.files_dir.join(format!("dir{index}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            std::fs::write(dir.join("data.bin"), vec![7u8; kib * 1024]).unwrap();
+        }
+
+        let first = inspect_trash_locations(std::slice::from_ref(&location));
+        let second = inspect_trash_locations(std::slice::from_ref(&location));
+
+        let sizes = |overview: &TrashOverview| {
+            let mut sizes: Vec<(String, u64)> = overview
+                .entries
+                .iter()
+                .map(|entry| (entry.name.clone(), entry.bytes))
+                .collect();
+            sizes.sort();
+            sizes
+        };
+        for (name, bytes) in sizes(&first) {
+            let index: usize = name.trim_start_matches("dir").parse().unwrap();
+            let kib = [4u64, 64, 16, 128, 8, 32][index];
+            assert!(bytes >= kib * 1024, "{name} measured {bytes}");
+            assert!(bytes < kib * 1024 + 64 * 1024, "{name} measured {bytes}");
+        }
+        assert_eq!(sizes(&first), sizes(&second));
+        let _ = std::fs::remove_dir_all(root);
+    }
 
     #[test]
     fn inspect_trash_dir_counts_top_level_items_and_nested_bytes() {

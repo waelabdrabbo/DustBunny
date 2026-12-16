@@ -1,4 +1,4 @@
-import { Fragment, useCallback, useMemo, useState } from "react";
+import { useCallback, useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   ArrowCounterClockwiseIcon,
@@ -7,11 +7,9 @@ import {
   ChatCircleDotsIcon,
   DeviceMobileIcon,
   EyeIcon,
-  FileIcon,
   FolderIcon,
   FolderOpenIcon,
   GlobeIcon,
-  HardDrivesIcon,
   PlayIcon,
   PowerIcon,
   ShieldWarningIcon,
@@ -64,7 +62,6 @@ import Notice from "@/components/Notice";
 import RowFeedback from "@/components/RowFeedback";
 import RowMark from "@/components/RowMark";
 import SectionFeedback from "@/components/SectionFeedback";
-import SectionHeading from "@/components/SectionHeading";
 import SegmentedControl from "@/components/SegmentedControl";
 import Select from "@/components/Select";
 import SelectionBar, {
@@ -899,223 +896,6 @@ export function DomainCleanersView() {
         executing={execute.isPending}
         onExecute={(mode) => execute.mutate({ mode })}
       />
-      <CleanupResultDialog
-        open={resultOpen}
-        onOpenChange={setResultOpen}
-        summary={resultSummary}
-      />
-    </div>
-  );
-}
-
-export function TrashBrowserSection({ onChanged }: { onChanged: () => void }) {
-  const { t, i18n } = useTranslation();
-  const locale = i18n.language;
-  const feedback = useFeedback();
-  const rows = useRowFeedback<string>();
-  const queryClient = useQueryClient();
-  const [restoringPath, setRestoringPath] = useState<string | null>(null);
-  const [emptyingMount, setEmptyingMount] = useState<string | null>(null);
-  const [resultSummary, setResultSummary] =
-    useState<CleanupResultSummary | null>(null);
-  const [resultOpen, setResultOpen] = useState(false);
-
-  const overview = useQuery({
-    queryKey: ["trashOverview"],
-    queryFn: () =>
-      typeof api.trashOverview === "function"
-        ? api.trashOverview()
-        : Promise.resolve(null),
-  });
-
-  const restore = useMutation({
-    mutationFn: (pathB64: string) => api.trashRestore(pathB64),
-    onSuccess: (_res, pathB64) => {
-      setRestoringPath(null);
-      rows.clear(pathB64);
-      void queryClient.invalidateQueries({ queryKey: ["trashOverview"] });
-      void queryClient.invalidateQueries({ queryKey: ["trashInfo"] });
-      onChanged();
-    },
-    onError: (err, pathB64) => {
-      setRestoringPath(null);
-      rows.report(pathB64, {
-        tone: "error",
-        title: t("errors.generic"),
-        message: errorMessage(err),
-      });
-    },
-  });
-
-  const emptyVolume = useMutation({
-    mutationFn: ({ mount }: { mount: string; beforeBytes: number }) =>
-      api.trashEmptyVolume(mount, true),
-    onSuccess: (res, { beforeBytes }) => {
-      setEmptyingMount(null);
-      setResultSummary({
-        title: t("cleanup.trashEmptiedTitle"),
-        removed: res.removed,
-        failed: 0,
-        bytes: res.bytes,
-        beforeBytes: Math.max(beforeBytes, res.bytes),
-        mode: "permanent",
-        showTrash: false,
-      });
-      setResultOpen(true);
-      void queryClient.invalidateQueries({ queryKey: ["trashOverview"] });
-      void queryClient.invalidateQueries({ queryKey: ["trashInfo"] });
-      void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
-      void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
-      onChanged();
-    },
-    onError: (err) => {
-      setEmptyingMount(null);
-      feedback.notifySection("trash-empty-volume", {
-        tone: "error",
-        title: t("errors.generic"),
-        message: errorMessage(err),
-      });
-    },
-  });
-
-  const data = overview.data;
-  if (!data || !data.supported) return null;
-
-  const externalVolumes = data.volumes.filter((v) => v.is_external);
-
-  return (
-    <div className="trash-browser">
-      <SectionFeedback
-        anchor="trash-empty-volume"
-        className="cleanup-scan-note"
-      />
-      {externalVolumes.length > 0 ? (
-        <section className="trash-section">
-          <SectionHeading
-            level={3}
-            compact
-            title={t("cleanup.externalTrashTitle")}
-          />
-          <div className="trash-list">
-            {externalVolumes.map((vol) => (
-              <div key={vol.volume_id} className="trash-row">
-                <RowMark>
-                  <HardDrivesIcon size={15} />
-                </RowMark>
-                <div className="trash-row-copy">
-                  <span className="trash-row-name">{vol.volume_name}</span>
-                  <span className="trash-row-path" dir="ltr">
-                    {vol.mount}
-                  </span>
-                </div>
-                <SizeFigure
-                  value={formatBytes(vol.bytes, locale)}
-                  caption={t("cleanup.trashItemCount", {
-                    count: formatCount(vol.items, locale),
-                  })}
-                  size="sm"
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="danger-ghost"
-                  disabled={vol.items === 0 || emptyingMount === vol.mount}
-                  loading={emptyingMount === vol.mount}
-                  onClick={async () => {
-                    const ok = await confirmDestructive({
-                      title: t("cleanup.emptyTrashConfirmTitle"),
-                      message: t("cleanup.emptyTrashConfirmBody", {
-                        count: formatCount(vol.items, locale),
-                        size: formatBytes(vol.bytes, locale),
-                      }),
-                      okLabel: t("cleanup.emptyTrash"),
-                      cancelLabel: t("common.cancel"),
-                      tone: "danger",
-                    });
-                    if (ok) {
-                      setEmptyingMount(vol.mount);
-                      emptyVolume.mutate({
-                        mount: vol.mount,
-                        beforeBytes: vol.bytes,
-                      });
-                    }
-                  }}
-                >
-                  {t("cleanup.emptyTrash")}
-                </Button>
-              </div>
-            ))}
-          </div>
-        </section>
-      ) : null}
-
-      {data.entries.length > 0 ? (
-        <div className="trash-list">
-          {data.entries.map((entry) => (
-            <Fragment key={entry.path_b64}>
-              <div className="trash-row">
-                <RowMark>
-                  {entry.is_dir ? (
-                    <FolderIcon size={15} />
-                  ) : (
-                    <FileIcon size={15} />
-                  )}
-                </RowMark>
-                <div className="trash-row-copy">
-                  <span className="trash-row-name" dir="auto">
-                    {entry.name}
-                    {entry.is_external ? (
-                      <Tag tone="quiet">{entry.volume_name}</Tag>
-                    ) : null}
-                  </span>
-                  {entry.original_path ? (
-                    <span className="trash-row-path" dir="ltr">
-                      {compactPath(entry.original_path, 72)}
-                    </span>
-                  ) : null}
-                </div>
-                <SizeFigure
-                  value={formatBytes(entry.bytes, locale)}
-                  caption={
-                    entry.deleted_at
-                      ? formatRelative(
-                          new Date(entry.deleted_at * 1000).toISOString(),
-                          locale,
-                        )
-                      : undefined
-                  }
-                  size="sm"
-                />
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  disabled={restoringPath === entry.path_b64}
-                  loading={restoringPath === entry.path_b64}
-                  onClick={() => {
-                    setRestoringPath(entry.path_b64);
-                    restore.mutate(entry.path_b64);
-                  }}
-                >
-                  {t("cleanup.trashRestore")}
-                </Button>
-              </div>
-              <RowFeedback
-                feedback={rows.items.get(entry.path_b64) ?? null}
-                onDismiss={() => rows.clear(entry.path_b64)}
-              />
-            </Fragment>
-          ))}
-        </div>
-      ) : data.restricted ? null : (
-        <EmptyState
-          illustration={<BrandIllustration kind="clean" />}
-          size="large"
-          level={3}
-          title={t("cleanup.trashEmptyTitle")}
-          body={t("cleanup.trashEmptyBody")}
-        />
-      )}
       <CleanupResultDialog
         open={resultOpen}
         onOpenChange={setResultOpen}

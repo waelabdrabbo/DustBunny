@@ -5,6 +5,7 @@ import { confirmDestructive } from "@/lib/confirm";
 import { cn, formatBytes, formatCount, pluralize } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
 import { useHeldValue } from "@/lib/useHeldValue";
+import type { CleanupProgressEvent } from "@/lib/api";
 import type { DeleteMode } from "@/lib/types";
 import Button from "./Button";
 import Collapse from "./Collapse";
@@ -58,6 +59,7 @@ export interface DeleteReviewDialogProps {
   onRetry?: () => void;
   executing?: boolean;
   initialMode?: DeleteMode;
+  progress?: CleanupProgressEvent | null;
   onExecute: (mode: DeleteMode) => void;
   executeLabel?: (mode: DeleteMode, formattedSize: string) => string;
   header?: ReactNode;
@@ -85,6 +87,7 @@ export default function DeleteReviewDialog({
   onRetry,
   executing = false,
   initialMode,
+  progress,
   onExecute,
   executeLabel,
   header,
@@ -103,6 +106,7 @@ export default function DeleteReviewDialog({
     [title, description, items, groups, totalBytes, warnings, header],
   );
   const held = useHeldValue(open, snapshot);
+  const shownProgress = useHeldValue(open, progress ?? null);
 
   const handleOpenChange = (next: boolean) => {
     if (!next && executing) return;
@@ -362,12 +366,12 @@ export default function DeleteReviewDialog({
                   {held.warnings.map((warning) => (
                     <ReviewWarning key={warning}>{warning}</ReviewWarning>
                   ))}
-                  <DeleteModeField value={mode} onChange={setPickedMode} />
-                  {error ? (
-                    <p className="form-error" role="alert">
-                      {error}
-                    </p>
-                  ) : null}
+                  <DeleteModeField
+                    value={mode}
+                    onChange={setPickedMode}
+                    progress={shownProgress}
+                    error={error}
+                  />
                 </>
               )}
             </>

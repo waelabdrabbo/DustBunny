@@ -48,6 +48,8 @@ const apiMock = vi.hoisted(() => ({
   onDuplicatesProgress: vi.fn(),
   trashInfo: vi.fn(),
   trashOverview: vi.fn(),
+  trashRestore: vi.fn(),
+  trashDelete: vi.fn(),
   mediaThumbnail: vi.fn(),
   pickFolder: vi.fn(),
   setBusy: vi.fn(),
@@ -80,6 +82,8 @@ vi.mock("@/lib/api", async (importOriginal) => {
       reclaimEvictCloud: apiMock.reclaimEvictCloud,
       trashInfo: apiMock.trashInfo,
       trashOverview: apiMock.trashOverview,
+      trashRestore: apiMock.trashRestore,
+      trashDelete: apiMock.trashDelete,
       mediaThumbnail: apiMock.mediaThumbnail,
       pickFolder: apiMock.pickFolder,
       setBusy: apiMock.setBusy,
@@ -422,7 +426,7 @@ describe("CleanupPanel", () => {
     vi.restoreAllMocks();
   });
 
-  it("lists the Trash on its own, without the generic cleanup list", async () => {
+  function trashFixture() {
     const trashFolder = item({
       node_id: 40,
       category: "trash",
@@ -447,12 +451,6 @@ describe("CleanupPanel", () => {
         items: [trashFolder],
       }),
     );
-    apiMock.trashInfo.mockResolvedValue({
-      supported: true,
-      items: 2,
-      bytes: 2048,
-      restricted: false,
-    });
     apiMock.trashOverview.mockResolvedValue({
       supported: true,
       total_items: 2,
@@ -484,24 +482,124 @@ describe("CleanupPanel", () => {
         },
       ],
     });
+  }
+
+  it("lists the Trash on its own, without the generic cleanup list", async () => {
+    trashFixture();
     renderPanel();
 
     expect(await screen.findByText("report.pdf")).toBeInTheDocument();
     expect(screen.getByText("Old project")).toBeInTheDocument();
     expect(screen.getAllByRole("button", { name: "Restore" })).toHaveLength(2);
+    const head = document.querySelector(".cleanup-ledger-head");
+    expect(head).toHaveTextContent(/2.*items · .*2\.05 KB/);
     expect(
-      screen.getByRole("button", { name: "Empty Trash" }),
+      within(head as HTMLElement).getByRole("button", { name: "Empty Trash" }),
     ).toBeInTheDocument();
-    expect(screen.queryByText("Items in Trash")).not.toBeInTheDocument();
     expect(
-      screen.queryByPlaceholderText(/Search files/),
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByRole("button", { name: "Deselect all" }),
-    ).not.toBeInTheDocument();
+      within(head as HTMLElement).getByRole("button", { name: "Open Trash" }),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/in Trash/)).not.toBeInTheDocument();
     expect(
       screen.queryByLabelText("Select for cleanup .Trash"),
     ).not.toBeInTheDocument();
+    expect(
+      screen.getByText("Select items to restore or delete."),
+    ).toBeInTheDocument();
+    expect(apiMock.trashInfo).not.toHaveBeenCalled();
+  });
+
+  it("draws a skeleton while the Trash is measured", async () => {
+    trashFixture();
+    let finish: (value: unknown) => void = () => {};
+    apiMock.trashOverview.mockReturnValue(
+      new Promise((resolve) => {
+        finish = resolve;
+      }),
+    );
+    renderPanel();
+
+    expect(await screen.findByText("Measuring the Trash…")).toBeInTheDocument();
+    expect(screen.queryByText("report.pdf")).not.toBeInTheDocument();
+    expect(
+      screen.queryByPlaceholderText(/Search files/),
+    ).not.toBeInTheDocument();
+
+    finish({
+      supported: true,
+      total_items: 0,
+      total_bytes: 0,
+      restricted: false,
+      volumes: [],
+      entries: [],
+    });
+    expect(await screen.findByText("Trash is empty")).toBeInTheDocument();
+    expect(screen.queryByText("Measuring the Trash…")).not.toBeInTheDocument();
+  });
+
+  it("filters the Trash by name and original location", async () => {
+    trashFixture();
+    renderPanel();
+    await screen.findByText("report.pdf");
+
+    const search = screen.getByPlaceholderText(/Search files/);
+    fireEvent.change(search, { target: { value: "documents" } });
+    expect(screen.getByText("report.pdf")).toBeInTheDocument();
+    expect(screen.queryByText("Old project")).not.toBeInTheDocument();
+
+    fireEvent.change(search, { target: { value: "nothing here" } });
+    expect(screen.getByText("No items match this filter.")).toBeInTheDocument();
+  });
+
+  it("restores the selected Trash items", async () => {
+    trashFixture();
+    apiMock.trashRestore.mockResolvedValue({ restored_path: "", bytes: 1024 });
+    renderPanel();
+    await screen.findByText("report.pdf");
+
+    fireEvent.click(screen.getByRole("button", { name: "Select all items" }));
+    const bar = document.querySelector(".selection-bar") as HTMLElement;
+    expect(bar).toHaveTextContent(/2\.05 KB/);
+    fireEvent.click(within(bar).getByRole("button", { name: "Restore" }));
+
+    await waitFor(() => expect(apiMock.trashRestore).toHaveBeenCalledTimes(2));
+    expect(apiMock.trashRestore).toHaveBeenCalledWith("cmVwb3J0");
+    expect(apiMock.trashRestore).toHaveBeenCalledWith("b2xk");
+    expect(
+      await screen.findByText(/Restored\W*2\W* items\./),
+    ).toBeInTheDocument();
+  });
+
+  it("deletes only the chosen Trash items after confirmation", async () => {
+    trashFixture();
+    apiMock.trashDelete.mockResolvedValue({
+      token: "",
+      removed: 1,
+      failed: 0,
+      bytes: 1024,
+      errors: [],
+      finished_at: "2026-12-16T00:00:00Z",
+    });
+    renderPanel();
+    await screen.findByText("report.pdf");
+
+    fireEvent.click(
+      screen.getByRole("checkbox", { name: "Select for cleanup Old project" }),
+    );
+    const bar = document.querySelector(".selection-bar") as HTMLElement;
+    fireEvent.click(
+      within(bar).getByRole("button", { name: "Delete permanently" }),
+    );
+    const alert = await screen.findByRole("alertdialog");
+    expect(alert).toHaveTextContent(/1\W* item \(/);
+    expect(apiMock.trashDelete).not.toHaveBeenCalled();
+    fireEvent.click(
+      within(alert).getByRole("button", { name: "Delete permanently" }),
+    );
+
+    await waitFor(() =>
+      expect(apiMock.trashDelete).toHaveBeenCalledWith(["b2xk"], true),
+    );
   });
 
   it("shows no selection bar before duplicates have been searched", async () => {

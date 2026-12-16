@@ -15,7 +15,7 @@ use std::ffi::{OsStr, OsString};
 use std::io::BufRead;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 pub use crate::duplicates::{
     DuplicateCandidate, DuplicateOptions, DuplicateScan, collect_duplicate_candidates,
@@ -2078,6 +2078,118 @@ fn trash_batch(
 /// Permanent deletion is available only after the caller receives an explicit
 /// confirmation token from the UI. Symlinks are unlinked, never followed.
 pub fn delete_paths_permanently(plan: &CleanupPlan) -> CleanupResult {
+    delete_paths_permanently_with_progress(plan, &[], |_| {})
+}
+
+/// Entry-level progress for a permanent delete. `done` counts entries that
+/// have left the filesystem; `total` comes from the scan tree's counts.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeleteProgress {
+    pub done: u64,
+    pub total: u64,
+}
+
+/// How many entries one plan item should remove, taken from the scan tree so
+/// a delete reports progress without a counting pass over the disk.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct RemovalOutline {
+    total: u64,
+}
+
+impl RemovalOutline {
+    pub fn total(&self) -> u64 {
+        self.total.max(1)
+    }
+}
+
+pub fn removal_outline(tree: &Tree, id: NodeId) -> RemovalOutline {
+    let total = match tree.node(id) {
+        Some(node) if node.kind == EntryKind::Directory => {
+            u64::from(node.file_count) + u64::from(node.dir_count)
+        }
+        Some(_) => 1,
+        None => 0,
+    };
+    RemovalOutline { total }
+}
+
+fn remove_file_entry(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        #[cfg(windows)]
+        Err(err) if err.kind() == std::io::ErrorKind::PermissionDenied => clear_readonly(path)
+            .and_then(|()| std::fs::remove_file(path))
+            .map_err(|_| err),
+        other => other,
+    }
+}
+
+#[cfg(windows)]
+#[allow(clippy::permissions_set_readonly_false)]
+fn clear_readonly(path: &Path) -> std::io::Result<()> {
+    let mut permissions = std::fs::symlink_metadata(path)?.permissions();
+    if !permissions.readonly() {
+        return Err(std::io::Error::from(std::io::ErrorKind::PermissionDenied));
+    }
+    permissions.set_readonly(false);
+    std::fs::set_permissions(path, permissions)
+}
+
+fn remove_symlink(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Err(err) if cfg!(windows) => std::fs::remove_dir(path).map_err(|_| err),
+        other => other,
+    }
+}
+
+struct DeleteMeter<'a, F: FnMut(DeleteProgress)> {
+    done: u64,
+    total: u64,
+    since_check: u64,
+    last: Instant,
+    on_progress: &'a mut F,
+}
+
+impl<F: FnMut(DeleteProgress)> DeleteMeter<'_, F> {
+    fn advance(&mut self, entries: u64) {
+        self.done = self.done.saturating_add(entries);
+        self.since_check = self.since_check.saturating_add(entries);
+        if self.since_check >= 64 && self.last.elapsed() >= Duration::from_millis(100) {
+            self.emit();
+            self.since_check = 0;
+        }
+    }
+
+    fn emit(&mut self) {
+        (self.on_progress)(DeleteProgress {
+            done: self.done.min(self.total),
+            total: self.total,
+        });
+        self.last = Instant::now();
+    }
+}
+
+fn remove_item<F: FnMut(DeleteProgress)>(
+    path: &Path,
+    meter: &mut DeleteMeter<'_, F>,
+) -> std::io::Result<()> {
+    let metadata = std::fs::symlink_metadata(path)?;
+    if metadata.file_type().is_symlink() {
+        remove_symlink(path)
+    } else if metadata.is_dir() {
+        crate::safe_remove::remove_tree(path, &mut || meter.advance(1))
+    } else {
+        remove_file_entry(path)
+    }
+}
+
+/// [`delete_paths_permanently`], reporting entry-level progress. `outlines`
+/// pairs with `plan.items` by index; an item without one is removed whole and
+/// counts as one entry. Each item is checked again right before its removal.
+pub fn delete_paths_permanently_with_progress(
+    plan: &CleanupPlan,
+    outlines: &[RemovalOutline],
+    mut on_progress: impl FnMut(DeleteProgress),
+) -> CleanupResult {
     let mut result = CleanupResult {
         token: plan.token.clone(),
         removed: 0,
@@ -2086,48 +2198,40 @@ pub fn delete_paths_permanently(plan: &CleanupPlan) -> CleanupResult {
         errors: Vec::new(),
         finished_at: crate::now_rfc3339(),
     };
-    for item in &plan.items {
-        let path = match checked_execution_target(item) {
-            Ok(path) => path,
-            Err(err) => {
-                result.failed += 1;
-                result.errors.push(CleanupFailure {
-                    path: item.path.clone(),
-                    message: err.to_string(),
-                });
-                continue;
-            }
-        };
-        let metadata = match std::fs::symlink_metadata(&path) {
-            Ok(metadata) => metadata,
-            Err(err) => {
-                result.failed += 1;
-                result.errors.push(CleanupFailure {
-                    path: item.path.clone(),
-                    message: err.to_string(),
-                });
-                continue;
-            }
-        };
-        let outcome = if metadata.file_type().is_symlink() || metadata.is_file() {
-            std::fs::remove_file(&path)
-        } else {
-            std::fs::remove_dir_all(&path)
-        };
+    let total = (0..plan.items.len())
+        .map(|index| outlines.get(index).map_or(1, RemovalOutline::total))
+        .fold(0u64, u64::saturating_add);
+    let mut meter = DeleteMeter {
+        done: 0,
+        total,
+        since_check: 0,
+        last: Instant::now(),
+        on_progress: &mut on_progress,
+    };
+    meter.emit();
+    for (index, item) in plan.items.iter().enumerate() {
+        let outline = outlines.get(index);
+        let item_start = meter.done;
+        let outcome = checked_execution_target(item)
+            .map_err(|err| err.to_string())
+            .and_then(|path| remove_item(&path, &mut meter).map_err(|err| err.to_string()));
+        let item_total = outline.map_or(1, RemovalOutline::total);
+        meter.advance(item_total.saturating_sub(meter.done.saturating_sub(item_start)));
         match outcome {
             Ok(()) => {
                 result.removed += 1;
                 result.bytes = result.bytes.saturating_add(item.allocated);
             }
-            Err(err) => {
+            Err(message) => {
                 result.failed += 1;
                 result.errors.push(CleanupFailure {
                     path: item.path.clone(),
-                    message: err.to_string(),
+                    message,
                 });
             }
         }
     }
+    meter.emit();
     result.finished_at = crate::now_rfc3339();
     result
 }
@@ -3722,6 +3826,192 @@ mod tests {
         );
         assert!(root.join("cache-old/item.txt").is_file());
         let _ = fs::remove_dir_all(root);
+    }
+
+    fn mirror_dir(tree: &mut Tree, parent: NodeId, dir: &Path) {
+        let mut entries: Vec<_> = fs::read_dir(dir)
+            .unwrap()
+            .map(|entry| entry.unwrap())
+            .collect();
+        entries.sort_by_key(|entry| entry.file_name());
+        for entry in entries {
+            let file_type = entry.file_type().unwrap();
+            let kind = crate::platform::entry_kind(file_type);
+            let id = tree
+                .insert_entry(
+                    parent,
+                    NewEntry {
+                        name: crate::paths::OsBytes::from_os(&entry.file_name()).0,
+                        kind,
+                        flags: 0,
+                        size: 1,
+                        allocated: 1,
+                        mtime: 0,
+                    },
+                )
+                .unwrap();
+            if kind == EntryKind::Directory {
+                mirror_dir(tree, id, &entry.path());
+            }
+        }
+    }
+
+    fn mirrored_outline(root: &Path) -> RemovalOutline {
+        let mut tree = Tree::new();
+        let id = tree.add_scan_root(root, 0, 0, 0);
+        mirror_dir(&mut tree, id, root);
+        removal_outline(&tree, id)
+    }
+
+    fn delete_with_progress(
+        root: &Path,
+        outline: RemovalOutline,
+    ) -> (CleanupResult, Vec<DeleteProgress>) {
+        let mut plan = trash_plan(&[root.display().to_string()]);
+        plan.items[0].is_dir = true;
+        let mut reports = Vec::new();
+        let result = delete_paths_permanently_with_progress(&plan, &[outline], |progress| {
+            reports.push(progress)
+        });
+        (result, reports)
+    }
+
+    #[test]
+    fn permanent_delete_reports_entry_progress_from_zero_to_total() {
+        let root = temp_root("delete-progress");
+        fs::create_dir_all(root.join("nested/deeper")).unwrap();
+        fs::write(root.join("one.txt"), b"1").unwrap();
+        fs::write(root.join("nested/two.txt"), b"2").unwrap();
+        fs::write(root.join("nested/deeper/three.txt"), b"3").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(root.join("missing"), root.join("nested/link")).unwrap();
+        let root = crate::paths::strip_verbatim(&fs::canonicalize(&root).unwrap());
+        let outline = mirrored_outline(&root);
+        #[cfg(unix)]
+        let total = 7;
+        #[cfg(not(unix))]
+        let total = 6;
+        assert_eq!(outline.total(), total);
+
+        let (result, reports) = delete_with_progress(&root, outline);
+
+        assert_eq!((result.removed, result.failed), (1, 0));
+        assert!(!root.exists());
+        assert_eq!(reports.first(), Some(&DeleteProgress { done: 0, total }));
+        assert_eq!(reports.last(), Some(&DeleteProgress { done: total, total }));
+        assert!(reports.windows(2).all(|pair| pair[0].done <= pair[1].done));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn permanent_delete_with_progress_does_not_follow_tree_symlinks() {
+        let root = temp_root("delete-progress-symlink");
+        fs::create_dir_all(root.join("tree/nested")).unwrap();
+        fs::create_dir_all(root.join("outside")).unwrap();
+        fs::write(root.join("outside/keep.txt"), b"keep").unwrap();
+        fs::write(root.join("tree/nested/real.txt"), b"real").unwrap();
+        std::os::unix::fs::symlink(root.join("outside"), root.join("tree/nested/link")).unwrap();
+        let tree = crate::paths::strip_verbatim(&fs::canonicalize(root.join("tree")).unwrap());
+        let outline = mirrored_outline(&tree);
+
+        let (result, reports) = delete_with_progress(&tree, outline);
+
+        assert_eq!((result.removed, result.failed), (1, 0));
+        assert!(!tree.exists());
+        assert!(root.join("outside/keep.txt").is_file());
+        assert_eq!(reports.last(), Some(&DeleteProgress { done: 4, total: 4 }));
+        let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn permanent_delete_with_progress_removes_a_large_tree() {
+        let root = temp_root("delete-progress-large");
+        fs::create_dir_all(root.join("bulk")).unwrap();
+        let files = 1500;
+        for index in 0..files {
+            fs::write(root.join("bulk").join(format!("f{index}")), b"x").unwrap();
+        }
+        fs::write(root.join("top.txt"), b"x").unwrap();
+        let root = crate::paths::strip_verbatim(&fs::canonicalize(&root).unwrap());
+        let outline = mirrored_outline(&root);
+        let total = files as u64 + 3;
+        assert_eq!(outline.total(), total);
+
+        let (result, reports) = delete_with_progress(&root, outline);
+
+        assert_eq!((result.removed, result.failed), (1, 0));
+        assert!(!root.exists());
+        assert_eq!(reports.first(), Some(&DeleteProgress { done: 0, total }));
+        assert_eq!(reports.last(), Some(&DeleteProgress { done: total, total }));
+    }
+
+    #[test]
+    fn permanent_delete_with_progress_survives_entries_that_changed_since_the_scan() {
+        let root = temp_root("delete-progress-churn");
+        fs::create_dir_all(root.join("bulk/sub")).unwrap();
+        for index in 0..1500 {
+            fs::write(root.join("bulk").join(format!("f{index}")), b"x").unwrap();
+        }
+        let root = crate::paths::strip_verbatim(&fs::canonicalize(&root).unwrap());
+        let outline = mirrored_outline(&root);
+        fs::remove_file(root.join("bulk/f0")).unwrap();
+        fs::remove_dir(root.join("bulk/sub")).unwrap();
+        fs::write(root.join("bulk/new-after-scan"), b"new").unwrap();
+        fs::create_dir_all(root.join("bulk/new-dir")).unwrap();
+        fs::write(root.join("bulk/new-dir/inner"), b"new").unwrap();
+
+        let (result, _) = delete_with_progress(&root, outline);
+
+        assert_eq!(
+            (result.removed, result.failed),
+            (1, 0),
+            "{:?}",
+            result.errors
+        );
+        assert!(!root.exists());
+    }
+
+    #[test]
+    fn permanent_delete_with_progress_removes_read_only_files() {
+        let root = temp_root("delete-progress-readonly");
+        fs::create_dir_all(root.join("bulk")).unwrap();
+        for index in 0..1500 {
+            let path = root.join("bulk").join(format!("f{index}"));
+            fs::write(&path, b"x").unwrap();
+            let mut permissions = fs::metadata(&path).unwrap().permissions();
+            permissions.set_readonly(true);
+            fs::set_permissions(&path, permissions).unwrap();
+        }
+        let root = crate::paths::strip_verbatim(&fs::canonicalize(&root).unwrap());
+        let outline = mirrored_outline(&root);
+
+        let (result, _) = delete_with_progress(&root, outline);
+
+        assert_eq!(
+            (result.removed, result.failed),
+            (1, 0),
+            "{:?}",
+            result.errors
+        );
+        assert!(!root.exists());
+    }
+
+    #[test]
+    fn permanent_delete_without_an_outline_counts_each_item_once() {
+        let root = temp_root("delete-progress-no-outline");
+        fs::create_dir_all(root.join("nested")).unwrap();
+        fs::write(root.join("nested/file"), b"x").unwrap();
+        let root = crate::paths::strip_verbatim(&fs::canonicalize(&root).unwrap());
+        let mut plan = trash_plan(&[root.display().to_string()]);
+        plan.items[0].is_dir = true;
+        let mut reports = Vec::new();
+
+        let result =
+            delete_paths_permanently_with_progress(&plan, &[], |progress| reports.push(progress));
+
+        assert_eq!((result.removed, result.failed), (1, 0));
+        assert!(!root.exists());
+        assert_eq!(reports.last(), Some(&DeleteProgress { done: 1, total: 1 }));
     }
 
     #[test]

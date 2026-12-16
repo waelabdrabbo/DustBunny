@@ -20,10 +20,11 @@ use dustbunny_core::automation::{
 };
 use dustbunny_core::cleanup::{
     CleanupActivity, CleanupCategory, CleanupJournalPage, CleanupPlan, CleanupResult, CleanupScan,
-    CleanupSummaryRecord, CleanupThresholds, CleanupValidator, DuplicateOptions, SafetyLevel,
-    TrashProgress, apply_structural_clutter, clear_summary, delete_paths_permanently,
-    plan_from_selection, read_journal_page, read_summary, scan_tree_for_cleanup_with_thresholds,
-    select_plan_nodes, summarize_journal, trash_paths_with_progress, write_summary,
+    CleanupSummaryRecord, CleanupThresholds, CleanupValidator, DeleteProgress, DuplicateOptions,
+    RemovalOutline, SafetyLevel, TrashProgress, apply_structural_clutter, clear_summary,
+    delete_paths_permanently_with_progress, plan_from_selection, read_journal_page, read_summary,
+    removal_outline, scan_tree_for_cleanup_with_thresholds, select_plan_nodes, summarize_journal,
+    trash_paths_with_progress, write_summary,
 };
 use dustbunny_core::cleanup_env::path_is_under;
 use dustbunny_core::coverage::{CoverageReport, RootCoverage, VolumeSpaceDetails};
@@ -3372,12 +3373,33 @@ pub async fn cleanup_execute(
     off_thread("cleanup execute", move || {
         let state = app.state::<AppState>();
         let token = request.token.clone();
-        let (result, removed_paths) = execute_cleanup(&state, request, |progress| {
-            let _ = app.emit(
-                "cleanup-progress",
-                json!({ "token": token, "done": progress.done, "total": progress.total }),
-            );
-        })?;
+        let trash_token = token.clone();
+        let (result, removed_paths) = execute_cleanup(
+            &state,
+            request,
+            |progress| {
+                let _ = app.emit(
+                    "cleanup-progress",
+                    json!({
+                        "token": trash_token,
+                        "done": progress.done,
+                        "total": progress.total,
+                        "unit": "items",
+                    }),
+                );
+            },
+            |progress| {
+                let _ = app.emit(
+                    "cleanup-progress",
+                    json!({
+                        "token": token,
+                        "done": progress.done,
+                        "total": progress.total,
+                        "unit": "entries",
+                    }),
+                );
+            },
+        )?;
         crate::index_live::apply_cleanup_removals(&app, &removed_paths);
         Ok(result)
     })
@@ -3393,7 +3415,8 @@ fn restore_cleanup_plan(state: &AppState, plan: &Arc<CleanupPlan>) {
 fn execute_cleanup(
     state: &AppState,
     request: CleanupExecuteRequest,
-    on_progress: impl FnMut(TrashProgress),
+    mut on_trash_progress: impl FnMut(TrashProgress),
+    mut on_delete_progress: impl FnMut(DeleteProgress),
 ) -> ApiResult<(CleanupResult, Vec<PathBuf>)> {
     let plan = state
         .cleanup_plans
@@ -3432,9 +3455,17 @@ fn execute_cleanup(
     }
     let revision_before = view.revision();
     let result = if permanent {
-        delete_paths_permanently(&plan)
+        let outlines: Vec<RemovalOutline> = match view.tree.read() {
+            Ok(tree) => plan
+                .items
+                .iter()
+                .map(|item| removal_outline(&tree, item.node_id))
+                .collect(),
+            Err(_) => Vec::new(),
+        };
+        delete_paths_permanently_with_progress(&plan, &outlines, &mut on_delete_progress)
     } else {
-        trash_paths_with_progress(&plan, on_progress)
+        trash_paths_with_progress(&plan, &mut on_trash_progress)
     };
     let gone_items: Vec<(NodeId, PathBuf)> = plan
         .items
@@ -4740,6 +4771,41 @@ pub async fn trash_restore(
         let dest = destination_override.as_deref().map(Path::new);
         let result = trash_ops::restore_trash_entry(&path_b64, dest).map_err(ApiError::from)?;
         app.state::<AppState>().invalidate_cleanup_caches();
+        Ok(result)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn trash_delete(
+    app: AppHandle,
+    paths_b64: Vec<String>,
+    confirmed: bool,
+) -> ApiResult<CleanupResult> {
+    off_thread("trash delete", move || {
+        if !confirmed {
+            return Err(ApiError {
+                code: "confirmation_required".to_owned(),
+                message: "deleting from the Trash requires explicit confirmation".to_owned(),
+            });
+        }
+        let result = trash_ops::delete_trash_entries(&paths_b64);
+        let state = app.state::<AppState>();
+        let entry = json!({
+            "at": result.finished_at,
+            "scan_id": "",
+            "token": "",
+            "items": [],
+            "mode": "permanent",
+            "removed": result.removed,
+            "failed": result.failed,
+            "bytes": result.bytes,
+            "errors": result.errors,
+        });
+        if let Err(err) = append_journal_line(&state.store.paths.root, &entry) {
+            tracing::warn!(?err, "cannot write trash delete journal entry");
+        }
+        state.invalidate_cleanup_caches();
         Ok(result)
     })
     .await

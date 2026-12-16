@@ -9,7 +9,9 @@ import {
   parentPath,
   shortName,
 } from "@/lib/format";
+import type { CleanupProgressEvent } from "@/lib/api";
 import type { DeleteMode } from "@/lib/types";
+import CleanupProgress, { isCleanupProgressActive } from "./CleanupProgress";
 import RetryAction from "./RetryAction";
 import SegmentedControl from "./SegmentedControl";
 import Tooltip from "./Tooltip";
@@ -274,11 +276,25 @@ export function ReviewError({ message, detail, onRetry }: ReviewErrorProps) {
 interface DeleteModeFieldProps {
   value: DeleteMode;
   onChange: (value: DeleteMode) => void;
+  progress?: CleanupProgressEvent | null;
+  error?: string | null;
 }
 
-/** Trash or permanent delete, with the warning a permanent delete owes. */
-export function DeleteModeField({ value, onChange }: DeleteModeFieldProps) {
+/**
+ * Trash or permanent delete, above one status line that always holds its
+ * place: what the chosen method means, the running progress, or the error
+ * that stopped it. Switching methods or starting a delete never moves the
+ * switch.
+ */
+export function DeleteModeField({
+  value,
+  onChange,
+  progress = null,
+  error = null,
+}: DeleteModeFieldProps) {
   const { t } = useTranslation();
+  const running = isCleanupProgressActive(progress);
+  const danger = Boolean(error) || (!running && value === "permanent");
   return (
     <>
       <div className="delete-mode-field">
@@ -302,14 +318,29 @@ export function DeleteModeField({ value, onChange }: DeleteModeFieldProps) {
           ]}
         />
       </div>
-      {value === "permanent" ? (
-        <div className="permanent-warning">
-          <WarningIcon size={16} aria-hidden="true" />
-          <div>
-            <strong>{t("cleanup.permanentWarning")}</strong>
-          </div>
-        </div>
-      ) : null}
+      <div className={cn("delete-mode-note", danger && "is-danger")}>
+        {error ? (
+          <p className="delete-mode-note-text" role="alert">
+            <WarningIcon size={16} aria-hidden="true" />
+            <span>{error}</span>
+          </p>
+        ) : running ? (
+          <CleanupProgress progress={progress} />
+        ) : (
+          <p className="delete-mode-note-text">
+            {value === "permanent" ? (
+              <WarningIcon size={16} aria-hidden="true" />
+            ) : (
+              <TrashIcon size={16} aria-hidden="true" />
+            )}
+            <span>
+              {value === "permanent"
+                ? t("cleanup.permanentWarning")
+                : t("cleanup.trashNote")}
+            </span>
+          </p>
+        )}
+      </div>
     </>
   );
 }

@@ -25,12 +25,7 @@ import {
   XIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
-import {
-  api,
-  onCleanupProgress,
-  onDuplicatesProgress,
-  type CleanupProgressEvent,
-} from "@/lib/api";
+import { api, onDuplicatesProgress } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
 import {
   cn,
@@ -48,6 +43,7 @@ import { categoryIcon } from "./categoryIcons";
 import type { ContextMenuEntry } from "@/components/ContextMenu";
 import { confirmDestructive } from "@/lib/confirm";
 import { useRevealLabel } from "@/lib/useNativeLabels";
+import { useCleanupProgress } from "@/lib/useCleanupProgress";
 import EmptyState from "@/components/EmptyState";
 import SectionFeedback from "@/components/SectionFeedback";
 import SearchField from "@/components/SearchField";
@@ -73,7 +69,14 @@ import DuplicateGroupList, {
   groupSimilarity,
   keptMember,
 } from "./DuplicateGroupRow";
-import { TrashBrowserSection } from "./ProCleanupViews";
+import {
+  TrashList,
+  TrashSelectionBar,
+  TrashToolbar,
+  useTrashPane,
+} from "./TrashPane";
+import LoadingState from "@/components/LoadingState";
+import Skeleton from "@/components/Skeleton";
 import ExportDialog from "@/components/ExportDialog";
 import Select from "@/components/Select";
 import type {
@@ -113,7 +116,7 @@ import {
   ReviewWarning,
 } from "@/components/Review";
 import RowMark from "@/components/RowMark";
-import Toolbar from "@/components/Toolbar";
+import Toolbar, { ToolbarSkeleton } from "@/components/Toolbar";
 export interface CleanupScanContext {
   scope: string;
   rootPath: string;
@@ -362,11 +365,26 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
     queryFn: api.settingsGet,
     enabled: rulesOpen || category === "duplicates",
   });
-  const trashInfo = useQuery({
-    queryKey: ["trashInfo"],
-    queryFn: api.trashInfo,
-    enabled: category === "trash",
-  });
+  const onTrashChanged = useCallback(() => {
+    void queryClient.invalidateQueries({ queryKey: ["cleanupScan", scanId] });
+    void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
+  }, [queryClient, scanId]);
+  const trash = useTrashPane(category === "trash", onTrashChanged);
+  const trashOverview = trash.overview.data;
+  const trashInfo = useMemo(
+    () => ({
+      isLoading: trash.overview.isLoading,
+      data: trashOverview
+        ? {
+            supported: trashOverview.supported,
+            items: trashOverview.total_items,
+            bytes: trashOverview.total_bytes,
+            restricted: trashOverview.restricted,
+          }
+        : undefined,
+    }),
+    [trash.overview.isLoading, trashOverview],
+  );
   const trashPending = category === "trash" && trashInfo.isLoading;
   const trashBrowsable =
     category === "trash" && Boolean(trashInfo.data?.supported);
@@ -1349,7 +1367,7 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
         showTrash: false,
       });
       setResultOpen(true);
-      void queryClient.invalidateQueries({ queryKey: ["trashInfo"] });
+      void queryClient.invalidateQueries({ queryKey: ["trashOverview"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupScan", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
@@ -1533,7 +1551,7 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
       void queryClient.invalidateQueries({ queryKey: ["cleanupSummary"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
-      void queryClient.invalidateQueries({ queryKey: ["trashInfo"] });
+      void queryClient.invalidateQueries({ queryKey: ["trashOverview"] });
       void queryClient.invalidateQueries({ queryKey: ["history"] });
     },
     onError: (err) => {
@@ -1545,27 +1563,9 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
     void api.setBusy("cleanup", execute.isPending).catch(() => {});
   }, [execute.isPending]);
 
-  const [trashProgress, setTrashProgress] =
-    useState<CleanupProgressEvent | null>(null);
   const executingToken = execute.isPending ? plan?.token : undefined;
-  useEffect(() => {
-    setTrashProgress(null);
-    if (!executingToken) return;
-    let active = true;
-    let stop: (() => void) | undefined;
-    void onCleanupProgress((event) => {
-      if (event.token === executingToken) setTrashProgress(event);
-    })
-      .then((unlisten) => {
-        if (active) stop = unlisten;
-        else unlisten();
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-      stop?.();
-    };
-  }, [executingToken]);
+  const liveProgress = useCleanupProgress(executingToken);
+  const cleanupProgress = useHeldValue(reviewOpen, liveProgress);
 
   useEffect(
     () => () => {
@@ -1847,10 +1847,24 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
                   </Tooltip>
                 ) : null}
               </div>
-              {category === "trash" &&
-              trashInfo.data?.supported &&
-              !trashInfo.data.restricted &&
-              !listFiltered ? null : (
+              {trashPending ? (
+                <p aria-hidden="true">
+                  <Skeleton width={132} height={8} />
+                </p>
+              ) : trashBrowsable && trashInfo.data ? (
+                <p>
+                  {trashInfo.data.restricted
+                    ? t("cleanup.trashRestricted")
+                    : `${t(
+                        pluralize(
+                          trashInfo.data.items,
+                          "cleanup.itemCountOne",
+                          "cleanup.itemCountMany",
+                        ),
+                        { count: formatCount(trashInfo.data.items, locale) },
+                      )} · ${formatBytes(trashInfo.data.bytes, locale)}`}
+                </p>
+              ) : (
                 <p hidden={category === "duplicates" && !duplicateData}>
                   {category === "duplicates"
                     ? `${t("cleanup.duplicateSummary", {
@@ -1894,6 +1908,52 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
                     </IconButton>
                   </div>
                 ) : null
+              ) : trashBrowsable && trashInfo.data ? (
+                <div className="cleanup-ledger-actions">
+                  {trash.visible.length > 0 ? (
+                    <>
+                      <IconButton
+                        type="button"
+                        size="sm"
+                        disabled={trash.allVisibleSelected || trash.busy}
+                        onClick={trash.selectVisible}
+                        label={t("cleanup.selectAllItems")}
+                      >
+                        <SelectionAllIcon />
+                      </IconButton>
+                      <IconButton
+                        type="button"
+                        size="sm"
+                        disabled={!trash.anyVisibleSelected || trash.busy}
+                        onClick={trash.clearVisible}
+                        label={t("cleanup.clearSelection")}
+                      >
+                        <SelectionSlashIcon />
+                      </IconButton>
+                    </>
+                  ) : null}
+                  <IconButton
+                    type="button"
+                    size="sm"
+                    onClick={() => void api.openTrash().catch(fail)}
+                    label={t("cleanup.openTrash")}
+                  >
+                    <ArrowSquareOutIcon />
+                  </IconButton>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="danger-ghost"
+                    disabled={
+                      emptyTrash.isPending ||
+                      (!trashInfo.data.restricted && trashInfo.data.items === 0)
+                    }
+                    loading={emptyTrash.isPending}
+                    onClick={() => void requestEmptyTrash()}
+                  >
+                    {t("cleanup.emptyTrash")}
+                  </Button>
+                </div>
               ) : hideGenericListForTrash ? null : (
                 <div className="cleanup-ledger-actions">
                   {selectTargetIds.length > 0 ? (
@@ -2168,53 +2228,22 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
             </>
           ) : null}
 
-          {category === "trash" && trashInfo.data?.supported ? (
-            <>
-              <div className="cleanup-trash-bar">
-                <div className="cleanup-trash-copy">
-                  <strong>
-                    {trashInfo.data.restricted
-                      ? t("cleanup.trashRestricted")
-                      : t("cleanup.trashStats", {
-                          count: formatCount(trashInfo.data.items, locale),
-                          size: formatBytes(trashInfo.data.bytes, locale),
-                        })}
-                  </strong>
-                </div>
-                <div className="cleanup-trash-actions">
-                  <IconButton
-                    type="button"
-                    size="sm"
-                    onClick={() => void api.openTrash().catch(fail)}
-                    label={t("cleanup.openTrash")}
-                  >
-                    <ArrowSquareOutIcon />
-                  </IconButton>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="danger-ghost"
-                    disabled={
-                      emptyTrash.isPending ||
-                      (!trashInfo.data.restricted && trashInfo.data.items === 0)
-                    }
-                    loading={emptyTrash.isPending}
-                    onClick={() => void requestEmptyTrash()}
-                  >
-                    {t("cleanup.emptyTrash")}
-                  </Button>
-                </div>
-              </div>
-              <TrashBrowserSection
-                onChanged={() => {
-                  void queryClient.invalidateQueries({
-                    queryKey: ["cleanupScan", scanId],
-                  });
-                  void queryClient.invalidateQueries({
-                    queryKey: ["cleanupActivity"],
-                  });
-                }}
+          {trashPending ? (
+            <div className="trash-skeleton" aria-busy="true">
+              <ToolbarSkeleton
+                className="cleanup-list-tools"
+                start={[{ flex: true, height: 32 }]}
               />
+              <LoadingState
+                className="trash-skeleton-rows"
+                rows={8}
+                label={t("cleanup.trashLoading")}
+              />
+            </div>
+          ) : trashBrowsable ? (
+            <>
+              <TrashToolbar pane={trash} />
+              <TrashList pane={trash} />
             </>
           ) : null}
 
@@ -2281,11 +2310,7 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
                 menuItems={duplicateMenuItems}
               />
             )
-          ) : hideGenericListForTrash ? (
-            trashPending ? (
-              <div className="cleanup-items" aria-busy="true" />
-            ) : null
-          ) : (
+          ) : hideGenericListForTrash ? null : (
             <CleanupItemList
               rows={rows}
               selected={selected}
@@ -2393,6 +2418,9 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
               ) : null}
             </SelectionBar>
           ) : null}
+          {trashBrowsable && !trashPending ? (
+            <TrashSelectionBar pane={trash} />
+          ) : null}
         </section>
       </div>
 
@@ -2451,20 +2479,12 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
                 {hasLeftovers ? (
                   <ReviewWarning>{t("cleanup.leftoverWarning")}</ReviewWarning>
                 ) : null}
-                <DeleteModeField value={mode} onChange={setMode} />
-                {trashProgress && trashProgress.done < trashProgress.total ? (
-                  <InlineLoading
-                    label={t("cleanup.trashProgress", {
-                      done: formatCount(trashProgress.done, locale),
-                      total: formatCount(trashProgress.total, locale),
-                    })}
-                  />
-                ) : null}
-                {executeError ? (
-                  <p className="form-error" role="alert">
-                    {executeError}
-                  </p>
-                ) : null}
+                <DeleteModeField
+                  value={mode}
+                  onChange={setMode}
+                  progress={cleanupProgress}
+                  error={executeError}
+                />
               </>
             ) : (
               <InlineLoading label={t("cleanup.preflight")} />

@@ -128,12 +128,12 @@ fn main() {
         ))
         .plugin(tauri_plugin_updater::Builder::new().build())
         .setup(|app| {
-            window_chrome::create_main_window(app.handle())?;
             let state = AppState::new().map_err(|err| {
                 std::io::Error::other(format!("cannot initialize DustBunny data: {err}"))
             })?;
             app.manage(state);
             app.manage(debloat::DebloatState::default());
+            window_chrome::create_main_window(app.handle())?;
             let tray_handle = app.handle().clone();
             std::thread::spawn(move || tray::sync(&tray_handle));
             if let Err(err) = commands::apply_autostart(
@@ -335,6 +335,7 @@ fn main() {
             commands::trash_restore,
             commands::trash_empty,
             commands::trash_empty_volume,
+            commands::trash_delete,
             commands::update_check,
             commands::update_install,
             commands::update_restart,

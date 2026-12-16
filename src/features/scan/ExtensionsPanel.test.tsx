@@ -17,6 +17,7 @@ const mockApi = vi.hoisted(() => ({
 }));
 
 vi.mock("@/lib/api", () => ({
+  onCleanupProgress: vi.fn(() => Promise.resolve(() => {})),
   api: mockApi,
   isTauri: () => true,
 }));
