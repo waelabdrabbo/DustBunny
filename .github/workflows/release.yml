@@ -165,3 +165,23 @@ jobs:
           spctl --assess --type execute --verbose "$app"
           xcrun stapler validate "$app"
           echo "Built $dmg"
+      - name: Upload versionless installers
+        shell: bash
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          stage="$RUNNER_TEMP/stable"
+          mkdir -p "$stage"
+          case "$RUNNER_OS" in
+            macOS)
+              cp target/universal-apple-darwin/release/bundle/dmg/*.dmg "$stage/DustBunny-macos-universal.dmg"
+              ;;
+            Windows)
+              cp target/release/bundle/nsis/*-setup.exe "$stage/DustBunny-windows-x64-setup.exe"
+              ;;
+            Linux)
+              cp target/release/bundle/appimage/*.AppImage "$stage/DustBunny-linux-x64.AppImage"
+              cp target/release/bundle/deb/*.deb "$stage/DustBunny-linux-amd64.deb"
+              ;;
+          esac
+          gh release upload "$GITHUB_REF_NAME" "$stage"/* --clobber --repo "$GITHUB_REPOSITORY"
