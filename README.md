@@ -1,4 +1,19 @@
+<div align="center">
+
+<img src="src-tauri/icons/128x128@2x.png" alt="DustBunny app icon" width="128" height="128">
+
 # DustBunny
+
+[![Latest release](https://img.shields.io/github/v/release/waelabdrabbo/DustBunny?label=release)](https://github.com/waelabdrabbo/DustBunny/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/waelabdrabbo/DustBunny/total)](https://github.com/waelabdrabbo/DustBunny/releases)
+[![macOS](https://img.shields.io/badge/macOS-Download%20.dmg-000000?logo=apple&logoColor=white)](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-macos-universal.dmg)
+[![Windows](https://img.shields.io/badge/Windows-Download%20.exe-0078D4?logo=windows&logoColor=white)](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-windows-x64-setup.exe)
+[![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-FCC624?logo=linux&logoColor=black)](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-linux-x64.AppImage)
+[![Linux .deb](https://img.shields.io/badge/Linux-.deb-FCC624?logo=debian&logoColor=black)](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-linux-amd64.deb)
+[![Sponsor](https://img.shields.io/badge/Sponsor-GitHub-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/waelabdrabbo)
+[![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/waelabdrabbo)
+
+</div>
 
 A cross-platform disk analyzer, cleaner, and whole-disk search index built with **Rust + Tauri 2** and **React + TypeScript**.
 
@@ -48,6 +63,18 @@ DustBunny shows where disk space actually goes with a sunburst, treemap, table, 
 | ![Applications](docs/screenshots/apps.png)           | ![Dev & AI runtimes](docs/screenshots/runtimes.png)     |
 | ![System Optimization](docs/screenshots/debloat.png) | ![Coverage](docs/screenshots/coverage.png)              |
 | ![Scan table view](docs/screenshots/scan-table.png)  | ![Arabic RTL treemap](docs/screenshots/rtl-treemap.png) |
+
+## Download
+
+Get the latest build from the [Releases page](https://github.com/waelabdrabbo/DustBunny/releases/latest):
+
+| Platform                      | Download                                                                                                                                                                                                           |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| macOS (Apple silicon & Intel) | [DustBunny-macos-universal.dmg](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-macos-universal.dmg)                                                                                  |
+| Windows 10/11 (x64)           | [DustBunny-windows-x64-setup.exe](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-windows-x64-setup.exe)                                                                              |
+| Linux (x64)                   | [AppImage](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-linux-x64.AppImage) · [.deb](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-linux-amd64.deb) |
+
+Installed copies update themselves through the signed Tauri updater.
 
 ## Build and run
 
@@ -127,6 +154,13 @@ macOS production updates require a signed/notarized app; unsigned local builds c
 - Only English and Arabic are translated; the localization pipeline and full RTL layout are ready for more.
 - Releases are signed and notarized in CI once the repository secrets are set; see [docs/releasing.md](docs/releasing.md).
 - The native UI audit harness is macOS-only. Windows and Linux are covered by CI builds and the Rust and frontend test suites, not by GUI automation.
+
+## Support DustBunny
+
+DustBunny is free, local-first, and has no ads or telemetry. If it saves you some disk space, you can support its development:
+
+- [Sponsor on GitHub](https://github.com/sponsors/waelabdrabbo) — monthly or one-time
+- [Buy me a coffee on Ko-fi](https://ko-fi.com/waelabdrabbo) — one-time tips, no account needed
 
 ## License
 
