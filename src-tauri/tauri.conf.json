@@ -7,6 +7,7 @@
     "beforeDevCommand": "pnpm dev",
     "devUrl": "http://127.0.0.1:1420",
     "beforeBuildCommand": "pnpm build",
+    "beforeBundleCommand": "node scripts/appimage-desktop.mjs",
     "frontendDist": "../dist"
   },
   "app": {
@@ -51,6 +52,7 @@
     "category": "Utility",
     "shortDescription": "See what is using your disk, and clean it up safely.",
     "longDescription": "DustBunny is a fast, cross-platform disk analyzer and cleaner with live sunburst and treemap views, history comparison, coverage reporting, global search, and a command-line interface.",
+    "homepage": "https://github.com/waelabdrabbo/DustBunny",
     "copyright": "Copyright © 2026 Wael Abdrabbo and DustBunny contributors",
     "macOS": {
       "minimumSystemVersion": "12.0",
@@ -58,7 +60,8 @@
     },
     "linux": {
       "deb": {
-        "depends": []
+        "depends": [],
+        "desktopTemplate": "linux.desktop"
       }
     },
     "createUpdaterArtifacts": true

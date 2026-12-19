@@ -10,5 +10,7 @@ pnpm-lock.yaml
 Cargo.lock
 src-tauri/icons
 src-tauri/gen
+src-tauri/linux.desktop
+src-tauri/linux.desktop.in
 assets
 docs/screenshots

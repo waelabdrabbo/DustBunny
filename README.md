@@ -8,7 +8,7 @@
 [![Downloads](https://img.shields.io/github/downloads/waelabdrabbo/DustBunny/total)](https://github.com/waelabdrabbo/DustBunny/releases)
 [![macOS](https://img.shields.io/badge/macOS-Download%20.dmg-000000?logo=apple&logoColor=white)](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-macos-universal.dmg)
 [![Windows](https://img.shields.io/badge/Windows-Download%20.exe-0078D4?logo=windows&logoColor=white)](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-windows-x64-setup.exe)
-[![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-FCC624?logo=linux&logoColor=black)](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-linux-x64.AppImage)
+[![Linux AppImage](https://img.shields.io/badge/Linux-AppImage-FCC624?logo=linux&logoColor=black)](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-x86_64.AppImage)
 [![Linux .deb](https://img.shields.io/badge/Linux-.deb-FCC624?logo=debian&logoColor=black)](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-linux-amd64.deb)
 [![Sponsor](https://img.shields.io/badge/Sponsor-GitHub-EA4AAA?logo=githubsponsors&logoColor=white)](https://github.com/sponsors/waelabdrabbo)
 [![Ko-fi](https://img.shields.io/badge/Support-Ko--fi-FF5E5B?logo=kofi&logoColor=white)](https://ko-fi.com/waelabdrabbo)
@@ -68,11 +68,11 @@ DustBunny shows where disk space actually goes with a sunburst, treemap, table, 
 
 Get the latest build from the [Releases page](https://github.com/waelabdrabbo/DustBunny/releases/latest):
 
-| Platform                      | Download                                                                                                                                                                                                           |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| macOS (Apple silicon & Intel) | [DustBunny-macos-universal.dmg](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-macos-universal.dmg)                                                                                  |
-| Windows 10/11 (x64)           | [DustBunny-windows-x64-setup.exe](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-windows-x64-setup.exe)                                                                              |
-| Linux (x64)                   | [AppImage](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-linux-x64.AppImage) · [.deb](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-linux-amd64.deb) |
+| Platform                      | Download                                                                                                                                                                                                        |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| macOS (Apple silicon & Intel) | [DustBunny-macos-universal.dmg](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-macos-universal.dmg)                                                                               |
+| Windows 10/11 (x64)           | [DustBunny-windows-x64-setup.exe](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-windows-x64-setup.exe)                                                                           |
+| Linux (x64)                   | [AppImage](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-x86_64.AppImage) · [.deb](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-linux-amd64.deb) |
 
 Installed copies update themselves through the signed Tauri updater.
 

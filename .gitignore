@@ -12,6 +12,7 @@ playwright-report/
 coverage/
 *.snap
 .cargo-home/
+src-tauri/linux.desktop
 
 # macOS UI audit harness
 .ui-session.json

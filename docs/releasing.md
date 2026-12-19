@@ -14,7 +14,7 @@ Five GitHub Actions workflows live in `.github/workflows`, and `.github/dependab
 
 1. Bump the version in `package.json`, the `[workspace.package]` table in `Cargo.toml`, and `src-tauri/tauri.conf.json`. The release fails if the tag disagrees with any of them.
 2. Commit, then tag and push: `git tag v0.2.0 && git push origin v0.2.0`. A tag with a hyphen (`v0.2.0-beta.1`) becomes a prerelease and is skipped by the cask.
-3. When the run finishes, review the draft on the Releases page: a universal signed and notarized `.dmg` plus the updater `.app.tar.gz`, an NSIS installer, an AppImage and a `.deb`, their `.sig` files, and `latest.json`.
+3. When the run finishes, review the draft on the Releases page: a universal signed and notarized `.dmg` plus the updater `.app.tar.gz`, an NSIS installer, an AppImage with its `.zsync`, and a `.deb`, their `.sig` files, and `latest.json`.
 4. Publish the draft. Installed apps see the update from that moment (the feed is `releases/latest/download/latest.json`, which ignores drafts), `homebrew.yml` updates the tap, and `winget.yml` opens the WinGet pull request.
 
 Re-running a failed release job reuses the existing draft for the tag.
@@ -73,3 +73,11 @@ Each submission is still reviewed by the WinGet maintainers before it reaches us
 ## Windows and Linux
 
 The Windows installer is not code-signed. Installs through WinGet usually avoid the SmartScreen prompt, while a browser download shows it (More info → Run anyway) until the installer builds reputation. SignPath Foundation offers free signing for open-source projects once the repository is public with a release history. Linux bundles need no signing.
+
+## AppImage update metadata
+
+The AppImage desktop entry carries `X-AppImage-Name`, `X-AppImage-Homepage`, `X-AppImage-UpdateURL`, `X-AppImage-Arch` and an `X-AppImage-Version` taken from the build, so managers such as AppManager can identify it. Tauri shares the `.deb` desktop template with the AppImage, so `bundle.linux.deb.desktopTemplate` points at `src-tauri/linux.desktop`. That file is generated from `src-tauri/linux.desktop.in` by `scripts/appimage-desktop.mjs` in the `beforeBundleCommand` hook (the version comes from `tauri.conf.json`, the URL from `bundle.homepage`, the arch from the Tauri target) and is gitignored.
+
+The release workflows set `UPDATE_INFORMATION` to a `gh-releases-zsync` pointer at the versioned `.AppImage.zsync`. The Linux runners install `zsync` (for `zsyncmake`) so appimagetool embeds that pointer in the AppImage and writes the `.zsync` next to it; the upload step publishes it and makes a matching `.zsync` for the stable-named copy. `scripts/verify-appimage.mjs` checks the desktop entry and embedded update information and the `.zsync` checksum before upload. Local AppImage builds get the desktop metadata; they embed update information only when `UPDATE_INFORMATION` is set.
+
+The Linux bundles build on `ubuntu-22.04`, the oldest still-supported Ubuntu LTS that the AppImage catalog tests on, so the AppImage does not require a newer glibc. The stable copy is `DustBunny-x86_64.AppImage`; AppImage filenames must not contain "Linux".

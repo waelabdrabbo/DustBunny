@@ -76,7 +76,7 @@ jobs:
         include:
           - os: macos-26
             args: "--target universal-apple-darwin --bundles app,dmg"
-          - os: ubuntu-24.04
+          - os: ubuntu-22.04
             args: "--bundles appimage,deb"
           - os: windows-latest
             args: "--bundles nsis"
@@ -87,7 +87,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf libssl-dev libgtk-3-dev libayatana-appindicator3-dev
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf libssl-dev libgtk-3-dev libayatana-appindicator3-dev zsync
       - uses: dtolnay/rust-toolchain@stable
       - name: macOS targets
         if: runner.os == 'macOS'
@@ -137,6 +137,7 @@ jobs:
           APPLE_ID: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
           APPLE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
+          UPDATE_INFORMATION: "gh-releases-zsync|waelabdrabbo|DustBunny|latest|DustBunny_*_amd64.AppImage.zsync"
         with:
           releaseId: ${{ needs.draft.outputs.release_id }}
           tagName: ${{ github.ref_name }}
@@ -165,6 +166,9 @@ jobs:
           spctl --assess --type execute --verbose "$app"
           xcrun stapler validate "$app"
           echo "Built $dmg"
+      - name: Verify AppImage metadata
+        if: runner.os == 'Linux'
+        run: node scripts/verify-appimage.mjs
       - name: Upload versionless installers
         shell: bash
         env:
@@ -180,7 +184,9 @@ jobs:
               cp target/release/bundle/nsis/*-setup.exe "$stage/DustBunny-windows-x64-setup.exe"
               ;;
             Linux)
-              cp target/release/bundle/appimage/*.AppImage "$stage/DustBunny-linux-x64.AppImage"
+              cp target/release/bundle/appimage/*.AppImage "$stage/DustBunny-x86_64.AppImage"
+              zsyncmake -u DustBunny-x86_64.AppImage "$stage/DustBunny-x86_64.AppImage"
+              cp target/release/bundle/appimage/*.AppImage.zsync "$stage/"
               cp target/release/bundle/deb/*.deb "$stage/DustBunny-linux-amd64.deb"
               ;;
           esac

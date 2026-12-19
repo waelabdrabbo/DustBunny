@@ -18,7 +18,7 @@ Follow [releasing.md](releasing.md): bump the version, push a `v*` tag, then pub
 
 - **macOS**: production updates require a signed/notarized `.app`; unsigned local builds may be blocked by Gatekeeper. The updater replaces the app bundle, then the app restarts.
 - **Windows**: per-user NSIS installs avoid elevation. MSI/per-machine installs may prompt for elevation.
-- **Linux**: AppImage updates in place. deb/rpm installation may require elevation; the updater reports failures.
+- **Linux**: AppImage updates in place. Each release also embeds `gh-releases-zsync` update information plus `X-AppImage-*` desktop-entry metadata and publishes its `.AppImage.zsync`, so AppImageUpdate and AppManager can detect releases and apply delta updates. deb/rpm installation may require elevation; the updater reports failures.
 - Avoid starting an update while a cleanup is running; the current UI does not hard-block it yet.
 
 ## Local testing
