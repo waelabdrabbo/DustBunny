@@ -67,7 +67,9 @@ jobs:
         run: pnpm tauri build ${{ matrix.args }} --config '{"bundle":{"createUpdaterArtifacts":false}}'
       - name: Verify AppImage metadata
         if: runner.os == 'Linux'
-        run: node scripts/verify-appimage.mjs
+        run: |
+          mv src-tauri/*.AppImage.zsync target/release/bundle/appimage/
+          node scripts/verify-appimage.mjs
       - name: Verify macOS SDK
         if: runner.os == 'macOS'
         run: |

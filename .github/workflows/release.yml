@@ -187,7 +187,9 @@ jobs:
           echo "Built $dmg"
       - name: Verify AppImage metadata
         if: runner.os == 'Linux'
-        run: node scripts/verify-appimage.mjs
+        run: |
+          mv src-tauri/*.AppImage.zsync target/release/bundle/appimage/
+          node scripts/verify-appimage.mjs
       - name: Upload versionless installers
         shell: bash
         env:

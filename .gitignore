@@ -14,6 +14,7 @@ coverage/
 .cargo-home/
 src-tauri/linux.desktop
 src-tauri/linux.metainfo.xml
+src-tauri/*.AppImage.zsync
 
 # macOS UI audit harness
 .ui-session.json
