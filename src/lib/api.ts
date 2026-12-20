@@ -655,7 +655,9 @@ export const api = {
       planToken,
     }),
   startupTrashOrphans: (ids: string[]) =>
-    invoke<import("./types").CleanupResult>("startup_trash_orphans", { ids }),
+    invoke<import("./types").StartupOrphanCleanup>("startup_trash_orphans", {
+      ids,
+    }),
 };
 
 export type ScanProgressEvent = {

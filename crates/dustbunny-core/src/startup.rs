@@ -3,8 +3,8 @@
 
 use crate::apps::shell_single_quote;
 use crate::cleanup::{
-    CleanupCategory, CleanupPlan, CleanupPlanItem, CleanupResult, SafetyLevel, trash_paths,
-    validate_path_for_cleanup_with_protected,
+    CleanupCategory, CleanupFailure, CleanupPlan, CleanupPlanItem, CleanupResult, SafetyLevel,
+    trash_paths, validate_path_for_cleanup_with_protected,
 };
 use crate::debloat::safety::is_protected_startup_item;
 use crate::debloat::types::{
@@ -394,19 +394,33 @@ pub fn apply_startup_plan(discovered: &[StartupItem], plan: &StartupPlan) -> Res
     })
 }
 
-/// Safely move verified user-scope orphaned startup definition files to Trash.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct StartupOrphanCleanup {
+    #[serde(flatten)]
+    pub result: CleanupResult,
+    /// How many removed entries were files moved to the Trash; the rest were
+    /// registry values.
+    pub trashed: usize,
+    /// The `.reg` file that restores the removed registry values.
+    pub backup_path: Option<String>,
+}
+
+/// Remove verified user-scope orphaned startup entries: definition files go to
+/// the Trash, Windows Run values are saved to a `.reg` file and then deleted.
 /// Refuses any item whose executable exists, is system-scoped, or is protected.
 pub fn trash_orphaned_startup_items(
     discovered: &[StartupItem],
     ids: &[String],
     data_dir: &Path,
     user_protected: &[PathBuf],
-) -> Result<CleanupResult> {
+) -> Result<StartupOrphanCleanup> {
     let by_id: HashMap<&str, &StartupItem> = discovered
         .iter()
         .map(|item| (item.id.as_str(), item))
         .collect();
     let mut plan_items = Vec::new();
+    let mut run_values = Vec::new();
+    let mut errors = Vec::new();
     let mut total_allocated = 0u64;
 
     for id in ids {
@@ -431,10 +445,6 @@ pub fn trash_orphaned_startup_items(
                 item.label
             )));
         }
-        let path = PathBuf::from(&item.definition_path);
-        if !path.exists() && path.symlink_metadata().is_err() {
-            continue;
-        }
         if let Some(exec) = &item.executable_path
             && Path::new(exec).exists()
         {
@@ -442,6 +452,35 @@ pub fn trash_orphaned_startup_items(
                 "{} target executable exists on disk; refusing removal.",
                 item.label
             )));
+        }
+        if item.kind == StartupKind::WindowsRunKey {
+            if item
+                .executable_path
+                .as_deref()
+                .is_some_and(on_missing_drive)
+            {
+                errors.push(CleanupFailure {
+                    path: item.definition_path.clone(),
+                    message: "The drive this entry starts from is not connected.".to_owned(),
+                });
+                continue;
+            }
+            let Some(name) = item.id.strip_prefix("win:run:HKCU:") else {
+                return Err(Error::internal(format!(
+                    "Unrecognised Windows startup item: {}",
+                    item.id
+                )));
+            };
+            run_values.push(name.to_owned());
+            continue;
+        }
+        let path = PathBuf::from(&item.definition_path);
+        if path.symlink_metadata().is_err() {
+            errors.push(CleanupFailure {
+                path: item.definition_path.clone(),
+                message: "This startup entry no longer exists.".to_owned(),
+            });
+            continue;
         }
         let Some(parent) = path.parent() else {
             return Err(Error::safety("Invalid startup definition path."));
@@ -468,25 +507,150 @@ pub fn trash_orphaned_startup_items(
     }
 
     let token = uuid::Uuid::now_v7().to_string();
-    if plan_items.is_empty() {
-        return Ok(CleanupResult {
+    let mut result = CleanupResult {
+        token: token.clone(),
+        removed: 0,
+        failed: errors.len(),
+        bytes: 0,
+        errors,
+        finished_at: String::new(),
+    };
+    let mut backup_path = None;
+    if !run_values.is_empty() {
+        let stamp = now_rfc3339().replace(':', "-");
+        let backup = data_dir
+            .join("startup-backups")
+            .join(format!("startup-{stamp}.reg"));
+        let (removed, failures) = remove_run_values(WIN_RUN_KEY, &run_values, &backup)?;
+        result.removed += removed;
+        result.failed += failures.len();
+        result.errors.extend(failures);
+        backup_path = (removed > 0).then(|| backup.display().to_string());
+    }
+    let mut trashed = 0;
+    if !plan_items.is_empty() {
+        let files = trash_paths(&CleanupPlan {
             token,
-            removed: 0,
-            failed: 0,
-            bytes: 0,
-            errors: Vec::new(),
-            finished_at: now_rfc3339(),
+            scan_id: "startup_orphans".to_owned(),
+            items: plan_items,
+            total_allocated,
+            warnings: Vec::new(),
         });
+        trashed = files.removed;
+        result.removed += files.removed;
+        result.failed += files.failed;
+        result.bytes += files.bytes;
+        result.errors.extend(files.errors);
+    }
+    result.finished_at = now_rfc3339();
+    Ok(StartupOrphanCleanup {
+        result,
+        trashed,
+        backup_path,
+    })
+}
+
+/// An absent drive makes every program on it look deleted.
+fn on_missing_drive(program: &str) -> bool {
+    let bytes = program.as_bytes();
+    bytes.get(1) == Some(&b':') && !Path::new(&format!("{}:\\", bytes[0] as char)).exists()
+        || program.starts_with("\\\\")
+}
+
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+struct RegistryValueCopy {
+    name: String,
+    kind: u32,
+    data: Vec<u8>,
+}
+
+/// A `.reg` file that puts `values` back under `HKEY_CURRENT_USER\key`. Data is
+/// written as raw bytes, so every value type survives unchanged.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn registry_backup(key: &str, values: &[RegistryValueCopy]) -> Vec<u8> {
+    let mut text =
+        format!("Windows Registry Editor Version 5.00\r\n\r\n[HKEY_CURRENT_USER\\{key}]\r\n");
+    for value in values {
+        let name = value.name.replace('\\', "\\\\").replace('"', "\\\"");
+        let data = value
+            .data
+            .iter()
+            .map(|byte| format!("{byte:02x}"))
+            .collect::<Vec<_>>()
+            .join(",");
+        text.push_str(&format!("\"{name}\"=hex({:x}):{data}\r\n", value.kind));
+    }
+    std::iter::once(0xfeff)
+        .chain(text.encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect()
+}
+
+/// Delete values of a `HKEY_CURRENT_USER` key once a copy of them is on disk.
+#[cfg(target_os = "windows")]
+fn remove_run_values(
+    key_path: &str,
+    names: &[String],
+    backup: &Path,
+) -> Result<(usize, Vec<CleanupFailure>)> {
+    use crate::win_registry::{Hive, Key, View};
+    use std::io::Write as _;
+
+    let failure = |name: &str, message: String| CleanupFailure {
+        path: format!("HKCU\\{key_path}\\{name}"),
+        message,
+    };
+    let key = Key::open(Hive::CurrentUser, key_path, View::Native);
+    let mut failures = Vec::new();
+    let mut values = Vec::new();
+    for name in names {
+        match key.as_ref().and_then(|key| key.raw_value(name)) {
+            Some(_) if name.contains(char::is_control) => failures.push(failure(
+                name,
+                "This entry's name cannot be saved, so it was left in place.".to_owned(),
+            )),
+            Some((kind, data)) => values.push(RegistryValueCopy {
+                name: name.clone(),
+                kind,
+                data,
+            }),
+            None => failures.push(failure(
+                name,
+                "This startup entry no longer exists.".to_owned(),
+            )),
+        }
+    }
+    if values.is_empty() {
+        return Ok((0, failures));
     }
 
-    let plan = CleanupPlan {
-        token,
-        scan_id: "startup_orphans".to_owned(),
-        items: plan_items,
-        total_allocated,
-        warnings: Vec::new(),
-    };
-    Ok(trash_paths(&plan))
+    if let Some(parent) = backup.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    let mut file = std::fs::File::create_new(backup)?;
+    file.write_all(&registry_backup(key_path, &values))?;
+    file.sync_all()?;
+
+    let writer = Key::create_for_write(Hive::CurrentUser, key_path)?;
+    let mut removed = 0;
+    for value in &values {
+        match writer.delete_value(&value.name) {
+            Ok(()) => removed += 1,
+            Err(err) => failures.push(failure(&value.name, err.to_string())),
+        }
+    }
+    Ok((removed, failures))
+}
+
+#[cfg(not(target_os = "windows"))]
+fn remove_run_values(
+    _key_path: &str,
+    _names: &[String],
+    _backup: &Path,
+) -> Result<(usize, Vec<CleanupFailure>)> {
+    Err(Error::Internal(
+        "Windows startup items are only available on Windows.".to_owned(),
+    ))
 }
 
 // ---------------------------------------------------------------------------
@@ -2174,6 +2338,140 @@ mod tests {
             )
             .is_err()
         );
+    }
+
+    fn orphan(id: &str, kind: StartupKind, definition: &Path, program: &str) -> StartupItem {
+        StartupItem {
+            id: id.to_owned(),
+            label: "Acme".to_owned(),
+            app_name: Some("Acme".to_owned()),
+            kind,
+            scope: StartupScope::User,
+            enabled: true,
+            orphaned: true,
+            requires_admin: false,
+            definition_path: definition.display().to_string(),
+            executable_path: Some(program.to_owned()),
+            run_at_load: true,
+            keep_alive: false,
+        }
+    }
+
+    #[test]
+    fn an_orphan_that_is_already_gone_is_reported_not_counted_as_removed() {
+        let dir = std::env::temp_dir().join("dustbunny-startup-orphan-gone");
+        let gone = dir.join("com.acme.gone.plist");
+        let item = orphan(
+            "macos:user:com.acme.gone",
+            StartupKind::MacLaunchAgent,
+            &gone,
+            "/nonexistent/acme",
+        );
+        let outcome = trash_orphaned_startup_items(
+            &[item],
+            &["macos:user:com.acme.gone".to_owned()],
+            &dir,
+            &[],
+        )
+        .unwrap();
+        assert_eq!((outcome.result.removed, outcome.result.failed), (0, 1));
+        assert_eq!(outcome.result.errors[0].path, gone.display().to_string());
+        assert_eq!((outcome.trashed, outcome.backup_path), (0, None));
+    }
+
+    #[test]
+    fn a_program_on_a_network_share_is_not_treated_as_deleted() {
+        let item = orphan(
+            "win:run:HKCU:Acme",
+            StartupKind::WindowsRunKey,
+            Path::new("HKCU\\Run\\Acme"),
+            "\\\\server\\share\\acme.exe",
+        );
+        let outcome = trash_orphaned_startup_items(
+            &[item],
+            &["win:run:HKCU:Acme".to_owned()],
+            &std::env::temp_dir(),
+            &[],
+        )
+        .unwrap();
+        assert_eq!((outcome.result.removed, outcome.result.failed), (0, 1));
+        assert_eq!(outcome.backup_path, None);
+    }
+
+    #[test]
+    fn registry_backups_escape_names_and_keep_raw_bytes() {
+        let bytes = registry_backup(
+            "Software\\Acme",
+            &[RegistryValueCopy {
+                name: "A \"b\" \\c".to_owned(),
+                kind: 2,
+                data: vec![0x25, 0x00, 0xff],
+            }],
+        );
+        assert_eq!(&bytes[..2], &[0xff, 0xfe]);
+        let units: Vec<u16> = bytes[2..]
+            .chunks(2)
+            .map(|pair| u16::from_le_bytes([pair[0], pair[1]]))
+            .collect();
+        assert_eq!(
+            String::from_utf16(&units).unwrap(),
+            "Windows Registry Editor Version 5.00\r\n\r\n[HKEY_CURRENT_USER\\Software\\Acme]\r\n\"A \\\"b\\\" \\\\c\"=hex(2):25,00,ff\r\n"
+        );
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn run_values_are_saved_removed_and_restored_by_the_saved_file() {
+        use crate::win_registry::{Hive, Key, Value, View};
+
+        struct Scratch(String, PathBuf);
+        impl Drop for Scratch {
+            fn drop(&mut self) {
+                let _ = crate::process::command("reg")
+                    .args(["delete", &format!("HKCU\\{}", self.0), "/f"])
+                    .output();
+                let _ = std::fs::remove_dir_all(&self.1);
+            }
+        }
+
+        let unique = format!("DustBunnyTest-{}", uuid::Uuid::now_v7());
+        let scratch = Scratch(
+            format!("Software\\{unique}"),
+            std::env::temp_dir().join(&unique),
+        );
+        let (key_path, backup) = (&scratch.0, scratch.1.join("saved.reg"));
+        let name = "Acme \"Tray\" \\ بدء";
+        let writer = Key::create_for_write(Hive::CurrentUser, key_path).unwrap();
+        writer
+            .set(
+                name,
+                &Value::String("\"C:\\Gone\\acme.exe\" --tray".to_owned()),
+            )
+            .unwrap();
+        writer.set("Keep", &Value::Dword(7)).unwrap();
+        let key = Key::open(Hive::CurrentUser, key_path, View::Native).unwrap();
+        let before = key.raw_value(name).unwrap();
+
+        let (removed, failures) =
+            remove_run_values(key_path, &[name.to_owned(), "Missing".to_owned()], &backup).unwrap();
+        assert_eq!((removed, failures.len()), (1, 1));
+        assert!(failures[0].path.ends_with("\\Missing"));
+        assert_eq!(key.raw_value(name), None);
+        assert_eq!(key.value("Keep"), Some(Value::Dword(7)));
+
+        assert!(
+            remove_run_values(key_path, &["Keep".to_owned()], &backup).is_err(),
+            "an existing saved copy is never overwritten"
+        );
+        assert_eq!(key.value("Keep"), Some(Value::Dword(7)));
+
+        let import = crate::process::command("reg")
+            .arg("import")
+            .arg(&backup)
+            .output()
+            .unwrap();
+        assert!(import.status.success(), "{import:?}");
+        assert_eq!(key.raw_value(name), Some(before));
     }
 
     fn administrator_script_body(script: &str) -> &str {

@@ -12,7 +12,7 @@ import {
 import { useTranslation } from "react-i18next";
 import { api, isTauri } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
-import { outcomeTone, useFeedback } from "@/lib/feedback";
+import { outcomeTone, useFeedback, useFeedbackState } from "@/lib/feedback";
 import { signalIfInBackground } from "@/lib/window";
 import { cn, compactPath, formatCount, pluralize } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
@@ -203,6 +203,8 @@ export default function StartupItemsView({
   const [resultSummary, setResultSummary] =
     useState<CleanupResultSummary | null>(null);
   const [resultOpen, setResultOpen] = useState(false);
+  const [resultBackup, setResultBackup] = useState<string | null>(null);
+  const resultFeedback = useFeedbackState();
 
   const startupQuery = useQuery({
     queryKey: ["startupItems"],
@@ -283,6 +285,9 @@ export default function StartupItemsView({
   const userOrphans = useMemo(
     () => startupItems.filter((item) => item.orphaned && item.scope === "user"),
     [startupItems],
+  );
+  const orphansInRegistry = userOrphans.some(
+    (item) => item.kind === "windows_run_key",
   );
 
   const unifiedRows = useMemo<UnifiedRow[]>(() => {
@@ -467,20 +472,45 @@ export default function StartupItemsView({
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
       setResultSummary({
-        title: t("debloat.startup.orphansCleanedTitle"),
+        title: t(
+          result.failed === 0
+            ? "debloat.startup.orphansCleanedTitle"
+            : result.removed > 0
+              ? "debloat.startup.orphansPartialTitle"
+              : "debloat.startup.orphansError",
+        ),
+        description:
+          result.trashed === result.removed && result.removed > 0
+            ? undefined
+            : t("debloat.startup.orphansRemoved", {
+                count: result.removed,
+                formatted: formatCount(result.removed, locale),
+              }),
         removed: result.removed,
         failed: result.failed,
         bytes: result.bytes,
         mode: "trash",
         errors: result.errors,
         hideZeroBytes: true,
+        showTrash: result.trashed > 0,
       });
+      setResultBackup(result.backup_path);
       setResultOpen(true);
     } catch (error) {
       setTrashError(errorMessage(error));
     } finally {
       setTrashBusy(false);
     }
+  };
+
+  const revealBackup = (path: string) => {
+    void api.revealPath(path).catch((error) =>
+      resultFeedback.notify({
+        tone: "error",
+        title: t("errors.pathMissing"),
+        message: errorMessage(error),
+      }),
+    );
   };
 
   const reveal = (path: string, rowId: string) => {
@@ -961,8 +991,16 @@ export default function StartupItemsView({
         }}
       >
         <DialogShell
-          title={t("debloat.startup.cleanOrphansTitle")}
-          description={t("debloat.startup.cleanOrphansBody")}
+          title={t(
+            orphansInRegistry
+              ? "debloat.startup.removeOrphansTitle"
+              : "debloat.startup.cleanOrphansTitle",
+          )}
+          description={t(
+            orphansInRegistry
+              ? "debloat.startup.removeOrphansBody"
+              : "debloat.startup.cleanOrphansBody",
+          )}
           className="cleanup-dialog"
           busy={trashBusy}
         >
@@ -974,6 +1012,11 @@ export default function StartupItemsView({
                 safety: "safe",
               }))}
               mode="trash"
+              destination={
+                orphansInRegistry
+                  ? t("debloat.startup.removeOrphansAction")
+                  : undefined
+              }
               locale={locale}
             />
             <ReviewList>
@@ -1013,7 +1056,11 @@ export default function StartupItemsView({
               loading={trashBusy}
               onClick={() => void confirmTrashOrphans()}
             >
-              {t("cleanup.moveToTrash")}
+              {t(
+                orphansInRegistry
+                  ? "debloat.startup.removeOrphansAction"
+                  : "cleanup.moveToTrash",
+              )}
             </Button>
           </DialogActions>
         </DialogShell>
@@ -1067,8 +1114,26 @@ export default function StartupItemsView({
       />
       <CleanupResultDialog
         open={resultOpen}
-        onOpenChange={setResultOpen}
+        onOpenChange={(open) => {
+          setResultOpen(open);
+          if (!open) setResultBackup(null);
+        }}
         summary={resultSummary}
+        feedback={resultFeedback}
+        details={
+          resultBackup ? (
+            <p className="result-note">
+              {t("debloat.startup.orphansBackupNote")}
+            </p>
+          ) : null
+        }
+        actions={
+          resultBackup ? (
+            <Button type="button" onClick={() => revealBackup(resultBackup)}>
+              {t("debloat.startup.orphansShowBackup")}
+            </Button>
+          ) : null
+        }
       />
     </section>
   );

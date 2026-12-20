@@ -192,6 +192,8 @@ describe("StartupItemsView", () => {
       bytes: 512,
       errors: [],
       finished_at: "2026-11-29T00:00:00Z",
+      trashed: 1,
+      backup_path: null,
     });
 
     renderView();
@@ -213,6 +215,90 @@ describe("StartupItemsView", () => {
         "macos:user:com.adobe.GC.Invoker-1.0",
       ]),
     );
+    expect(await screen.findByText("1 item moved to Trash")).toBeVisible();
+    expect(
+      screen.queryByRole("button", { name: "Show saved copy" }),
+    ).not.toBeInTheDocument();
+  });
+
+  describe("orphaned Windows registry entries", () => {
+    const cleanOrphans = async () => {
+      useAppStore.setState({ platform: "windows" });
+      feed.items = ["SignalRgb", "RiotClient"].map((name) => ({
+        id: `win:run:HKCU:${name}`,
+        label: name,
+        app_name: name,
+        kind: "windows_run_key",
+        scope: "user",
+        enabled: true,
+        orphaned: true,
+        requires_admin: false,
+        definition_path: `HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Run\\${name}`,
+        executable_path: `C:\\Gone\\${name}.exe`,
+        run_at_load: true,
+        keep_alive: false,
+      }));
+      renderView();
+      await userEvent.click(
+        await screen.findByRole("button", { name: /Clean .*2.* orphans/ }),
+      );
+      expect(
+        await screen.findByRole("dialog", {
+          name: "Remove orphaned startup entries?",
+        }),
+      ).not.toHaveTextContent("Trash");
+      await userEvent.click(
+        screen.getByRole("button", { name: "Remove entries" }),
+      );
+    };
+
+    it("reports removed entries without mentioning the Trash and shows the saved copy", async () => {
+      const backup = "C:\\Data\\startup-backups\\startup.reg";
+      feed.revealPath.mockResolvedValue(undefined);
+      feed.startupTrashOrphans.mockResolvedValue({
+        token: "t",
+        removed: 2,
+        failed: 0,
+        bytes: 0,
+        errors: [],
+        finished_at: "2026-12-20T00:00:00Z",
+        trashed: 0,
+        backup_path: backup,
+      });
+      await cleanOrphans();
+
+      const dialog = await screen.findByRole("dialog", {
+        name: "Orphaned entries removed",
+      });
+      expect(dialog).toHaveTextContent(/2\S* startup entries removed/);
+      expect(dialog).not.toHaveTextContent("Trash");
+      await userEvent.click(
+        screen.getByRole("button", { name: "Show saved copy" }),
+      );
+      expect(feed.revealPath).toHaveBeenCalledWith(backup);
+    });
+
+    it("does not call a run that removed nothing a success", async () => {
+      feed.startupTrashOrphans.mockResolvedValue({
+        token: "t",
+        removed: 0,
+        failed: 2,
+        bytes: 0,
+        errors: [
+          { path: "HKCU\\Run\\SignalRgb", message: "Access is denied." },
+        ],
+        finished_at: "2026-12-20T00:00:00Z",
+        trashed: 0,
+        backup_path: null,
+      });
+      await cleanOrphans();
+
+      const dialog = await screen.findByRole("dialog", {
+        name: "Could not remove orphaned entries",
+      });
+      expect(dialog).toHaveTextContent("Access is denied.");
+      expect(dialog).not.toHaveTextContent("Trash");
+    });
   });
 
   it("merges macOS login items and app extensions with an Extensions filter and app icons, deduplicating launch agents", async () => {

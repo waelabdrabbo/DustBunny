@@ -102,20 +102,24 @@ export function ReviewItemsSummary({
   items,
   totalBytes,
   mode,
+  destination: destinationLabel,
   locale,
 }: {
   items: readonly ReviewSummaryItem[];
   totalBytes?: number;
   mode: DeleteMode;
+  /** Replaces the Trash or permanent label for items that are not files. */
+  destination?: string;
   locale: string;
 }) {
   const { t } = useTranslation();
   if (items.length === 0) return null;
 
   const destination =
-    mode === "permanent"
+    destinationLabel ??
+    (mode === "permanent"
       ? t("cleanup.deletePermanently")
-      : t("cleanup.moveToTrash");
+      : t("cleanup.moveToTrash"));
   const hasSize =
     (totalBytes ?? 0) > 0 || items.some((item) => Boolean(item.size));
   const formattedTotal =

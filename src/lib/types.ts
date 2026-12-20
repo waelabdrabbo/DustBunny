@@ -989,6 +989,13 @@ export interface CleanupResult {
   finished_at: string;
 }
 
+export interface StartupOrphanCleanup extends CleanupResult {
+  /** Files moved to the Trash; other removed entries were registry values. */
+  trashed: number;
+  /** The `.reg` file that restores the removed registry values. */
+  backup_path: string | null;
+}
+
 export type ArchiveFormat = "zip" | "tar_zst";
 
 export interface ReclaimProgress {

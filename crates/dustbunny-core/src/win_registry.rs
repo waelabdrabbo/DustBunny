@@ -9,8 +9,8 @@ use windows_sys::Win32::Foundation::{ERROR_MORE_DATA, ERROR_SUCCESS};
 use windows_sys::Win32::System::Registry::{
     HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE, KEY_ENUMERATE_SUB_KEYS, KEY_QUERY_VALUE,
     KEY_SET_VALUE, KEY_WOW64_32KEY, KEY_WOW64_64KEY, REG_BINARY, REG_DWORD, REG_EXPAND_SZ,
-    REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey, RegCreateKeyExW, RegEnumKeyExW, RegEnumValueW,
-    RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
+    REG_OPTION_NON_VOLATILE, REG_SZ, RegCloseKey, RegCreateKeyExW, RegDeleteValueW, RegEnumKeyExW,
+    RegEnumValueW, RegOpenKeyExW, RegQueryValueExW, RegSetValueExW,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -173,7 +173,8 @@ impl Key {
         out
     }
 
-    pub fn value(&self, name: &str) -> Option<Value> {
+    /// The value's registry type and bytes exactly as stored.
+    pub fn raw_value(&self, name: &str) -> Option<(u32, Vec<u8>)> {
         let name = wide(name);
         let mut kind = 0u32;
         let mut len = 0u32;
@@ -201,7 +202,24 @@ impl Key {
                 &mut len,
             )
         };
-        (status == ERROR_SUCCESS).then(|| decode(kind, &data[..len as usize]))
+        (status == ERROR_SUCCESS).then(|| {
+            data.truncate(len as usize);
+            (kind, data)
+        })
+    }
+
+    pub fn value(&self, name: &str) -> Option<Value> {
+        self.raw_value(name).map(|(kind, data)| decode(kind, &data))
+    }
+
+    pub fn delete_value(&self, name: &str) -> std::io::Result<()> {
+        let name = wide(name);
+        let status = unsafe { RegDeleteValueW(self.0, name.as_ptr()) };
+        if status == ERROR_SUCCESS {
+            Ok(())
+        } else {
+            Err(std::io::Error::from_raw_os_error(status as i32))
+        }
     }
 
     pub fn string(&self, name: &str) -> Option<String> {

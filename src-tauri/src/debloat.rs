@@ -577,7 +577,7 @@ pub async fn startup_trash_orphans(
     app: AppHandle,
     state: State<'_, DebloatState>,
     ids: Vec<String>,
-) -> ApiResult<dustbunny_core::cleanup::CleanupResult> {
+) -> ApiResult<dustbunny_core::startup::StartupOrphanCleanup> {
     let _guard = begin_run(&state)?;
     let (data_root, user_protected) = {
         let app_state = app.state::<AppState>();
@@ -593,25 +593,25 @@ pub async fn startup_trash_orphans(
     let app_handle = app.clone();
     off_thread("startup trash orphans", move || {
         let discovered = dustbunny_core::startup::discover_startup_items();
-        let result = dustbunny_core::startup::trash_orphaned_startup_items(
+        let outcome = dustbunny_core::startup::trash_orphaned_startup_items(
             &discovered,
             &ids,
             &data_root,
             &user_protected,
         )?;
-        if result.removed > 0 {
+        if outcome.trashed > 0 {
             let _ = crate::commands::append_pro_cleanup_journal(
                 &data_root,
                 "trash",
                 "startup_orphans",
-                result.removed,
-                result.failed,
-                result.bytes,
+                outcome.trashed,
+                outcome.result.failed,
+                outcome.result.bytes,
                 &dustbunny_core::now_rfc3339(),
             );
             app_handle.state::<AppState>().invalidate_cleanup_caches();
         }
-        Ok(result)
+        Ok(outcome)
     })
     .await
 }
