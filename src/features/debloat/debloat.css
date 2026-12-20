@@ -658,6 +658,10 @@
   color: var(--text);
 }
 
+.debloat-list.is-unavailable-list {
+  padding-block-start: var(--space-1);
+}
+
 .debloat-progress {
   display: flex;
   flex-direction: column;
