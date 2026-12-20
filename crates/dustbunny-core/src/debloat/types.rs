@@ -784,6 +784,11 @@ pub enum CapturedState {
         exists: bool,
         enabled: bool,
         active: bool,
+        /// The unit has no install section: `disable` cannot turn it off.
+        #[serde(default)]
+        static_unit: bool,
+        #[serde(default)]
+        masked: bool,
     },
     LinuxGSettings {
         value: Option<String>,
@@ -894,6 +899,7 @@ impl CapturedState {
                 exists,
                 enabled,
                 active,
+                ..
             } => {
                 if !*exists {
                     None
@@ -1060,6 +1066,7 @@ impl CapturedState {
                 exists,
                 enabled,
                 active,
+                ..
             } => {
                 if !exists {
                     "Not installed".to_owned()

@@ -1350,6 +1350,8 @@ mod tests {
                         exists: true,
                         enabled: true,
                         active: true,
+                        static_unit: false,
+                        masked: false,
                     }
                 }
                 Operation::Linux(super::super::types::LinuxOperation::GSettings(_)) => {
@@ -1549,6 +1551,8 @@ mod tests {
                             exists: true,
                             enabled: item.desired_enabled,
                             active: item.desired_enabled,
+                            static_unit: false,
+                            masked: false,
                         }
                     }
                     Operation::Linux(super::super::types::LinuxOperation::GSettings(op)) => {

@@ -3,12 +3,11 @@
 
 use super::detect::parse_os_release;
 use super::plan::DebloatExecutor;
-use super::runner::SharedRunner;
+use super::runner::{CommandOutput, SharedRunner};
 use super::types::{
     Availability, Capability, CapturedState, ExecutionItem, GSettingsOp, ItemStatus,
-    JournalVacuumOp, JournaldDropInOp, KWriteConfigOp, LinuxOperation, LinuxPkgManager, Operation,
-    OsInfo, PackageCacheCleanOp, PlatformProgress, ProbeResult, StepResult, SystemdScope,
-    TargetPlatform,
+    JournaldDropInOp, KWriteConfigOp, LinuxOperation, LinuxPkgManager, Operation, OsInfo,
+    PlatformProgress, ProbeResult, StepResult, SystemdScope, TargetPlatform,
 };
 use crate::Result;
 use std::path::{Path, PathBuf};
@@ -16,6 +15,8 @@ use std::path::{Path, PathBuf};
 const SYSTEMCTL: &str = "systemctl";
 const JOURNALCTL: &str = "journalctl";
 const PKEXEC: &str = "pkexec";
+const SHELL: &str = "/bin/sh";
+const STEP_MARK: &str = "DUSTBUNNY-STEP:";
 const GSETTINGS: &str = "gsettings";
 const FLATPAK: &str = "flatpak";
 const UNAME: &str = "uname";
@@ -46,6 +47,132 @@ fn stage_private_file(content: &str) -> std::result::Result<(PathBuf, PathBuf), 
     file.write_all(content.as_bytes())
         .map_err(|err| err.to_string())?;
     Ok((dir, path))
+}
+
+/// The root command one item needs.
+struct AdminStep {
+    command: Vec<String>,
+    /// Runs after the command succeeds; its own failure is ignored.
+    follow_up: Option<Vec<String>>,
+    done: String,
+    staged: Option<PathBuf>,
+}
+
+impl AdminStep {
+    fn new(command: &[&str], done: impl Into<String>) -> Self {
+        Self {
+            command: command.iter().map(|arg| (*arg).to_owned()).collect(),
+            follow_up: None,
+            done: done.into(),
+            staged: None,
+        }
+    }
+}
+
+fn shell_line(args: &[String]) -> String {
+    args.iter()
+        .map(|arg| format!("'{}'", arg.replace('\'', "'\\''")))
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// One script for every item, so polkit asks for the password once. Each item
+/// reports its own exit status and a failure does not stop the ones after it.
+fn admin_script(steps: &[(usize, AdminStep)]) -> String {
+    let mut script = String::new();
+    for (index, step) in steps {
+        let mut body = shell_line(&step.command);
+        if let Some(command) = &step.follow_up {
+            body.push_str(&format!(" && {{ {} || true; }}", shell_line(command)));
+        }
+        script.push_str(&format!(
+            "out=$( {{ {body}; }} 2>&1 ); rc=$?; printf '{STEP_MARK}%s:%s:%s\\n' {index} \"$rc\" \"$(printf '%s' \"$out\" | tr '\\n' ' ')\"\n"
+        ));
+    }
+    script
+}
+
+/// The outcome the script printed for one item, or why it never ran.
+fn admin_outcome(output: &CommandOutput, index: usize) -> std::result::Result<(), String> {
+    let prefix = format!("{STEP_MARK}{index}:");
+    if let Some((code, detail)) = output
+        .stdout
+        .lines()
+        .find_map(|line| line.strip_prefix(&prefix))
+        .and_then(|rest| rest.split_once(':'))
+    {
+        return match (code, detail.trim()) {
+            ("0", _) => Ok(()),
+            (code, "") => Err(format!("The command exited with status {code}.")),
+            (_, detail) => Err(detail.to_owned()),
+        };
+    }
+    let combined = output.combined();
+    let lower = combined.to_ascii_lowercase();
+    if lower.contains("dismissed") || lower.contains("cancel") {
+        Err("Administrator authorization was cancelled.".to_owned())
+    } else if output.success {
+        Err("The change was not executed.".to_owned())
+    } else {
+        Err(format!("Administrator commands could not run: {combined}"))
+    }
+}
+
+/// The `systemctl` command for a unit, and the one that follows it. A static
+/// unit starts on demand, so only a mask keeps it off.
+fn unit_commands(unit: &str, item: &ExecutionItem) -> (Vec<String>, Option<Vec<String>>) {
+    let command = |args: &[&str]| -> Vec<String> {
+        std::iter::once(SYSTEMCTL)
+            .chain(args.iter().copied())
+            .chain(std::iter::once(unit))
+            .map(str::to_owned)
+            .collect()
+    };
+    let is_static = |state: &CapturedState| {
+        matches!(
+            state,
+            CapturedState::LinuxSystemd {
+                static_unit: true,
+                ..
+            }
+        )
+    };
+    if !item.desired_enabled {
+        let action = if is_static(&item.before_state) {
+            "mask"
+        } else {
+            "disable"
+        };
+        return (command(&[action, "--now"]), None);
+    }
+    if !matches!(
+        item.before_state,
+        CapturedState::LinuxSystemd { masked: true, .. }
+    ) {
+        return (command(&["enable", "--now"]), None);
+    }
+    let follow_up = match &item.restore_state {
+        CapturedState::LinuxSystemd {
+            static_unit: true,
+            active,
+            ..
+        } => active.then(|| command(&["start"])),
+        _ => Some(command(&["enable", "--now"])),
+    };
+    (command(&["unmask"]), follow_up)
+}
+
+fn journald_content(item: &ExecutionItem, op: &JournaldDropInOp) -> Option<String> {
+    if !item.restore {
+        return Some(format!("[Journal]\nSystemMaxUse={}\n", op.max_use));
+    }
+    match &item.restore_state {
+        CapturedState::LinuxJournaldDropIn {
+            exists: true,
+            content: Some(previous),
+        } => Some(previous.clone()),
+        _ => None,
+    }
 }
 
 pub struct LinuxExecutor {
@@ -283,6 +410,8 @@ impl LinuxExecutor {
                 exists: false,
                 enabled: false,
                 active: false,
+                static_unit: false,
+                masked: false,
             });
         }
         let enabled = matches!(
@@ -294,6 +423,8 @@ impl LinuxExecutor {
             exists: true,
             enabled,
             active,
+            static_unit: unit_file_state == "static",
+            masked: unit_file_state.starts_with("masked"),
         })
     }
 
@@ -353,31 +484,148 @@ impl LinuxExecutor {
         }
     }
 
-    fn run_maybe_elevated(
-        &self,
-        is_root: bool,
-        program: &str,
-        args: &[String],
-    ) -> std::result::Result<super::runner::CommandOutput, String> {
-        let output = if is_root {
-            self.runner.run(program, args)
-        } else {
-            let mut pk_args = Vec::with_capacity(args.len() + 1);
-            pk_args.push(program.to_owned());
-            pk_args.extend(args.iter().cloned());
-            self.runner.run(PKEXEC, &pk_args)
-        }
-        .map_err(|err| err.to_string())?;
-
-        if !output.success {
-            let combined = output.combined();
-            let lower = combined.to_ascii_lowercase();
-            if lower.contains("dismissed") || lower.contains("cancel") {
-                return Err("Administrator authorization was cancelled.".to_owned());
+    /// What an item has to run as root, or `None` when it needs no approval.
+    fn admin_step(&self, item: &ExecutionItem) -> Option<std::result::Result<AdminStep, String>> {
+        let Operation::Linux(operation) = &item.tweak.operation else {
+            return None;
+        };
+        let step = match operation {
+            LinuxOperation::SystemdUnit(op) if op.scope == SystemdScope::System => {
+                let (command, follow_up) = unit_commands(&op.unit, item);
+                AdminStep {
+                    command,
+                    follow_up,
+                    done: "Service state updated.".to_owned(),
+                    staged: None,
+                }
             }
-            return Err(format!("{program} failed: {combined}"));
+            LinuxOperation::JournaldDropIn(op) if self.journald_dir_override.is_none() => {
+                let target = self.journald_dir().join(&op.name);
+                let target = target.to_string_lossy();
+                let done = "Journald configuration updated.";
+                let mut step = match journald_content(item, op) {
+                    Some(content) => {
+                        let (dir, file) = match stage_private_file(&content) {
+                            Ok(staged) => staged,
+                            Err(err) => return Some(Err(err)),
+                        };
+                        let source = file.to_string_lossy();
+                        let mut step =
+                            AdminStep::new(&["install", "-D", "-m", "644", &source, &target], done);
+                        step.staged = Some(dir);
+                        step
+                    }
+                    None => AdminStep::new(&["rm", "-f", &target], done),
+                };
+                step.follow_up = Some(vec![
+                    SYSTEMCTL.to_owned(),
+                    "restart".to_owned(),
+                    "systemd-journald.service".to_owned(),
+                ]);
+                step
+            }
+            LinuxOperation::PackageCacheClean(op) if !item.restore => {
+                let command: &[&str] = match op.manager {
+                    LinuxPkgManager::Apt => &["apt-get", "clean"],
+                    LinuxPkgManager::Dnf => &["dnf", "clean", "all"],
+                    LinuxPkgManager::Pacman => &["paccache", "-r"],
+                };
+                AdminStep::new(
+                    command,
+                    format!("Cleaned {} package cache.", op.manager.as_str()),
+                )
+            }
+            LinuxOperation::JournalVacuum(op) if !item.restore => AdminStep::new(
+                &[JOURNALCTL, &format!("--vacuum-size={}", op.max_size)],
+                format!("Vacuumed systemd journal to {}.", op.max_size),
+            ),
+            _ => return None,
+        };
+        Some(Ok(step))
+    }
+
+    fn run_admin(&self, is_root: bool, script: String) -> CommandOutput {
+        let result = if is_root {
+            self.runner.run(SHELL, &["-c".to_owned(), script])
+        } else {
+            self.runner
+                .run(PKEXEC, &[SHELL.to_owned(), "-c".to_owned(), script])
+        };
+        result.unwrap_or_else(|err| CommandOutput::failure(-1, err.to_string()))
+    }
+
+    fn verify_admin(&self, item: &ExecutionItem, done: &str) -> StepResult {
+        let after = match &item.tweak.operation {
+            Operation::Linux(LinuxOperation::SystemdUnit(op)) => {
+                let after = self.probe_unit(&op.unit, op.scope);
+                if after.as_ref().and_then(|state| state.enabled(&item.tweak))
+                    != Some(item.desired_enabled)
+                {
+                    return StepResult::failed(
+                        &item.tweak,
+                        "The systemd unit did not reach the requested state.",
+                    );
+                }
+                after
+            }
+            Operation::Linux(LinuxOperation::JournaldDropIn(op)) => {
+                Some(self.probe_journald_dropin(op))
+            }
+            _ => Some(CapturedState::LinuxMaintenance {
+                available: true,
+                detail: Some("Completed".to_owned()),
+            }),
+        };
+        StepResult {
+            tweak_id: item.tweak.id.clone(),
+            status: ItemStatus::Changed,
+            message: done.to_owned(),
+            after_state: after,
         }
-        Ok(output)
+    }
+
+    fn apply_admin(
+        &self,
+        items: &[ExecutionItem],
+        steps: &[(usize, AdminStep)],
+        progress: &mut dyn FnMut(PlatformProgress),
+    ) -> Vec<(usize, StepResult)> {
+        let Some((first, _)) = steps.first() else {
+            return Vec::new();
+        };
+        let mut report = |index: usize, status: &str, message: &str| {
+            progress(PlatformProgress {
+                index,
+                total: items.len(),
+                tweak: items[index].tweak.clone(),
+                status: status.to_owned(),
+                message: message.to_owned(),
+            });
+        };
+        let is_root = self.is_root();
+        let status = if is_root { "starting" } else { "authorizing" };
+        report(*first, status, "");
+        let output = self.run_admin(is_root, admin_script(steps));
+        steps
+            .iter()
+            .map(|(index, step)| {
+                if let Some(dir) = &step.staged {
+                    let _ = std::fs::remove_dir_all(dir);
+                }
+                let item = &items[*index];
+                let result = match admin_outcome(&output, *index) {
+                    Ok(()) => self.verify_admin(item, &step.done),
+                    Err(message) => StepResult::failed(&item.tweak, message),
+                };
+                let status = if result.status == ItemStatus::Changed {
+                    "changed"
+                } else {
+                    "failed"
+                };
+                report(*index, status, &result.message);
+                (*index, result)
+            })
+            .collect()
     }
 
     fn apply_unit(
@@ -385,7 +633,6 @@ impl LinuxExecutor {
         index: usize,
         total: usize,
         item: &ExecutionItem,
-        is_root: bool,
         progress: &mut dyn FnMut(PlatformProgress),
     ) -> StepResult {
         let Operation::Linux(LinuxOperation::SystemdUnit(op)) = &item.tweak.operation else {
@@ -402,39 +649,26 @@ impl LinuxExecutor {
                 format!("Disabling {}.", op.unit)
             },
         });
-        let action = if item.desired_enabled {
-            "enable"
-        } else {
-            "disable"
+        let run_user = |command: &[String]| {
+            let mut args = vec!["--user".to_owned()];
+            args.extend_from_slice(&command[1..]);
+            self.runner.run(SYSTEMCTL, &args)
         };
-        let result = match op.scope {
-            SystemdScope::User => self
-                .runner
-                .run(
-                    SYSTEMCTL,
-                    &[
-                        "--user".to_owned(),
-                        action.to_owned(),
-                        "--now".to_owned(),
-                        op.unit.clone(),
-                    ],
-                )
-                .map_err(|err| err.to_string())
-                .and_then(|out| {
-                    if out.success {
-                        Ok(out)
-                    } else {
-                        Err(format!("systemctl failed: {}", out.combined()))
-                    }
-                }),
-            SystemdScope::System => self.run_maybe_elevated(
-                is_root,
-                SYSTEMCTL,
-                &[action.to_owned(), "--now".to_owned(), op.unit.clone()],
-            ),
-        };
+        let (command, follow_up) = unit_commands(&op.unit, item);
+        let result = run_user(&command)
+            .map_err(|err| err.to_string())
+            .and_then(|out| {
+                if out.success {
+                    Ok(out)
+                } else {
+                    Err(format!("systemctl failed: {}", out.combined()))
+                }
+            });
         if let Err(msg) = result {
             return StepResult::failed(&item.tweak, msg);
+        }
+        if let Some(command) = follow_up {
+            let _ = run_user(&command);
         }
         let after = self.probe_unit(&op.unit, op.scope);
         let achieved =
@@ -605,7 +839,6 @@ impl LinuxExecutor {
         total: usize,
         item: &ExecutionItem,
         op: &JournaldDropInOp,
-        is_root: bool,
         progress: &mut dyn FnMut(PlatformProgress),
     ) -> StepResult {
         progress(PlatformProgress {
@@ -617,69 +850,15 @@ impl LinuxExecutor {
         });
         let dir = self.journald_dir();
         let target = dir.join(&op.name);
-        let desired_content: Option<String> = if item.restore {
-            match &item.restore_state {
-                CapturedState::LinuxJournaldDropIn {
-                    exists: true,
-                    content: Some(prev),
-                } => Some(prev.clone()),
-                _ => None,
+        let write_result = match journald_content(item, op) {
+            Some(content) => {
+                std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&target, content))
             }
-        } else {
-            Some(format!("[Journal]\nSystemMaxUse={}\n", op.max_use))
+            None if target.exists() => std::fs::remove_file(&target),
+            None => Ok(()),
         };
-
-        let write_result: std::result::Result<(), String> =
-            if self.journald_dir_override.is_some() || is_root {
-                match &desired_content {
-                    Some(content) => std::fs::create_dir_all(&dir)
-                        .and_then(|()| std::fs::write(&target, content))
-                        .map_err(|err| err.to_string()),
-                    None => {
-                        if target.exists() {
-                            std::fs::remove_file(&target).map_err(|err| err.to_string())
-                        } else {
-                            Ok(())
-                        }
-                    }
-                }
-            } else {
-                match &desired_content {
-                    Some(content) => stage_private_file(content).and_then(|(dir, temp)| {
-                        let out = self.run_maybe_elevated(
-                            false,
-                            "install",
-                            &[
-                                "-D".to_owned(),
-                                "-m".to_owned(),
-                                "644".to_owned(),
-                                temp.to_string_lossy().into_owned(),
-                                target.to_string_lossy().into_owned(),
-                            ],
-                        );
-                        let _ = std::fs::remove_file(&temp);
-                        let _ = std::fs::remove_dir(&dir);
-                        out.map(|_| ())
-                    }),
-                    None => self
-                        .run_maybe_elevated(
-                            false,
-                            "rm",
-                            &["-f".to_owned(), target.to_string_lossy().into_owned()],
-                        )
-                        .map(|_| ()),
-                }
-            };
-
-        if let Err(msg) = write_result {
-            return StepResult::failed(&item.tweak, msg);
-        }
-        if self.journald_dir_override.is_none() {
-            let _ = self.run_maybe_elevated(
-                is_root,
-                SYSTEMCTL,
-                &["restart".to_owned(), "systemd-journald.service".to_owned()],
-            );
+        if let Err(err) = write_result {
+            return StepResult::failed(&item.tweak, err.to_string());
         }
         let after = Some(self.probe_journald_dropin(op));
         progress(PlatformProgress {
@@ -702,7 +881,6 @@ impl LinuxExecutor {
         index: usize,
         total: usize,
         item: &ExecutionItem,
-        is_root: bool,
         progress: &mut dyn FnMut(PlatformProgress),
     ) -> StepResult {
         if item.restore {
@@ -739,20 +917,6 @@ impl LinuxExecutor {
                         Err(format!("flatpak failed: {}", out.combined()))
                     }
                 }),
-            Operation::Linux(LinuxOperation::PackageCacheClean(PackageCacheCleanOp {
-                manager,
-            })) => {
-                let (prog, args): (&str, Vec<String>) = match manager {
-                    LinuxPkgManager::Apt => ("apt-get", vec!["clean".to_owned()]),
-                    LinuxPkgManager::Dnf => ("dnf", vec!["clean".to_owned(), "all".to_owned()]),
-                    LinuxPkgManager::Pacman => ("paccache", vec!["-r".to_owned()]),
-                };
-                self.run_maybe_elevated(is_root, prog, &args)
-                    .map(|_| format!("Cleaned {} package cache.", manager.as_str()))
-            }
-            Operation::Linux(LinuxOperation::JournalVacuum(JournalVacuumOp { max_size })) => self
-                .run_maybe_elevated(is_root, JOURNALCTL, &[format!("--vacuum-size={max_size}")])
-                .map(|_| format!("Vacuumed systemd journal to {max_size}.")),
             Operation::Linux(LinuxOperation::ThumbnailCacheClean) => {
                 let Some(dir) = self.thumbnails_dir() else {
                     return StepResult::failed(&item.tweak, "Could not locate thumbnail cache.");
@@ -1049,13 +1213,23 @@ impl DebloatExecutor for LinuxExecutor {
                 })
                 .collect());
         }
-        let root = self.is_root();
-        Ok(items
-            .iter()
-            .enumerate()
-            .map(|(index, item)| match &item.tweak.operation {
+        let mut results: Vec<Option<StepResult>> = vec![None; total];
+        let mut steps = Vec::new();
+        for (index, item) in items.iter().enumerate() {
+            match self.admin_step(item) {
+                Some(Ok(step)) => {
+                    steps.push((index, step));
+                    continue;
+                }
+                Some(Err(message)) => {
+                    results[index] = Some(StepResult::failed(&item.tweak, message));
+                    continue;
+                }
+                None => {}
+            }
+            results[index] = Some(match &item.tweak.operation {
                 Operation::Linux(LinuxOperation::SystemdUnit(_)) => {
-                    self.apply_unit(index, total, item, root, progress)
+                    self.apply_unit(index, total, item, progress)
                 }
                 Operation::Linux(LinuxOperation::GSettings(op)) => {
                     self.apply_gsettings(index, total, item, op, progress)
@@ -1064,15 +1238,27 @@ impl DebloatExecutor for LinuxExecutor {
                     self.apply_kwriteconfig(index, total, item, op, progress)
                 }
                 Operation::Linux(LinuxOperation::JournaldDropIn(op)) => {
-                    self.apply_journald_dropin(index, total, item, op, root, progress)
+                    self.apply_journald_dropin(index, total, item, op, progress)
                 }
                 Operation::Linux(
                     LinuxOperation::FlatpakRemoveUnused
                     | LinuxOperation::PackageCacheClean(_)
                     | LinuxOperation::JournalVacuum(_)
                     | LinuxOperation::ThumbnailCacheClean,
-                ) => self.apply_maintenance(index, total, item, root, progress),
+                ) => self.apply_maintenance(index, total, item, progress),
                 _ => StepResult::failed(&item.tweak, "Not a Linux debloat operation."),
+            });
+        }
+        for (index, result) in self.apply_admin(items, &steps, progress) {
+            results[index] = Some(result);
+        }
+        Ok(results
+            .into_iter()
+            .zip(items)
+            .map(|(result, item)| {
+                result.unwrap_or_else(|| {
+                    StepResult::failed(&item.tweak, "The change was not executed.")
+                })
             })
             .collect())
     }
@@ -1139,10 +1325,6 @@ mod tests {
                     .to_owned(),
                 ok("LoadState=loaded\nUnitFileState=enabled\nActiveState=active\n"),
             ),
-            (
-                "pkexec|systemctl disable --now apport.service".to_owned(),
-                ok(""),
-            ),
         ]);
 
         let exec = LinuxExecutor::with_os_release(
@@ -1168,6 +1350,7 @@ mod tests {
             "systemctl|show -p LoadState -p UnitFileState -p ActiveState apport.service".to_owned(),
             ok("LoadState=loaded\nUnitFileState=disabled\nActiveState=inactive\n"),
         );
+        runner.push(ok("DUSTBUNNY-STEP:0:0:\n"));
         let steps = exec
             .execute(
                 &[ExecutionItem {
@@ -1183,6 +1366,209 @@ mod tests {
             .unwrap();
         assert_eq!(steps.len(), 1);
         assert_eq!(steps[0].status, ItemStatus::Changed);
+    }
+
+    fn admin_items() -> Vec<ExecutionItem> {
+        let catalog = catalog_for(TargetPlatform::Linux);
+        let state = CapturedState::LinuxMaintenance {
+            available: true,
+            detail: None,
+        };
+        catalog
+            .tweaks
+            .iter()
+            .filter(|tweak| tweak.requires_admin)
+            .map(|tweak| ExecutionItem {
+                tweak: tweak.clone(),
+                before_state: state.clone(),
+                restore_state: state.clone(),
+                desired_enabled: false,
+                restore: false,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn admin_items_share_one_authorization() {
+        let items = admin_items();
+        assert!(items.len() >= 6);
+        let runner = TestRunner::mapped(vec![("id|-u".to_owned(), ok("1000"))]);
+        let exec = LinuxExecutor::new(Arc::clone(&runner) as SharedRunner);
+        let mut prompts = 0;
+        exec.execute(&items, false, &mut |update| {
+            prompts += usize::from(update.status == "authorizing");
+        })
+        .unwrap();
+        let calls = runner.calls();
+        let elevated: Vec<_> = calls.iter().filter(|(name, _)| name == PKEXEC).collect();
+        assert_eq!(elevated.len(), 1, "one password prompt for every item");
+        assert_eq!(prompts, 1);
+        for item in &items {
+            if let Operation::Linux(LinuxOperation::SystemdUnit(op)) = &item.tweak.operation {
+                assert!(elevated[0].1[2].contains(&op.unit));
+            }
+        }
+    }
+
+    #[test]
+    fn a_dismissed_prompt_fails_every_admin_item() {
+        let items = admin_items();
+        let runner = TestRunner::mapped(vec![("id|-u".to_owned(), ok("1000"))]);
+        runner.push(CommandOutput::failure(
+            126,
+            "Error executing command as another user: Request dismissed",
+        ));
+        let exec = LinuxExecutor::new(Arc::clone(&runner) as SharedRunner);
+        let results = exec.execute(&items, false, &mut |_| {}).unwrap();
+        assert!(results.iter().all(|result| {
+            result.status == ItemStatus::Failed && result.message.contains("cancelled")
+        }));
+    }
+
+    fn unit_item(before: CapturedState, restore: CapturedState, enable: bool) -> ExecutionItem {
+        ExecutionItem {
+            tweak: catalog_for(TargetPlatform::Linux)
+                .tweak("linux.background.geoclue")
+                .unwrap()
+                .clone(),
+            before_state: before,
+            restore_state: restore,
+            desired_enabled: enable,
+            restore: enable,
+        }
+    }
+
+    fn unit_state(enabled: bool, active: bool, static_unit: bool, masked: bool) -> CapturedState {
+        CapturedState::LinuxSystemd {
+            exists: true,
+            enabled,
+            active,
+            static_unit,
+            masked,
+        }
+    }
+
+    #[test]
+    fn static_units_are_masked_and_unmasked() {
+        let lines = |item: ExecutionItem| {
+            let (command, follow_up) = unit_commands("x.service", &item);
+            (
+                command.join(" "),
+                follow_up.map(|command| command.join(" ")),
+            )
+        };
+        let on_demand = unit_state(true, false, true, false);
+        let running = unit_state(true, true, true, false);
+        let normal = unit_state(true, true, false, false);
+        let disabled = unit_state(false, false, false, false);
+        let masked = unit_state(false, false, false, true);
+        assert_eq!(
+            lines(unit_item(on_demand.clone(), on_demand.clone(), false)),
+            ("systemctl mask --now x.service".to_owned(), None)
+        );
+        assert_eq!(
+            lines(unit_item(normal.clone(), normal.clone(), false)),
+            ("systemctl disable --now x.service".to_owned(), None)
+        );
+        assert_eq!(
+            lines(unit_item(masked.clone(), on_demand, true)),
+            ("systemctl unmask x.service".to_owned(), None)
+        );
+        assert_eq!(
+            lines(unit_item(masked, running, true)),
+            (
+                "systemctl unmask x.service".to_owned(),
+                Some("systemctl start x.service".to_owned())
+            )
+        );
+        assert_eq!(
+            lines(unit_item(disabled, normal, true)),
+            ("systemctl enable --now x.service".to_owned(), None)
+        );
+    }
+
+    #[test]
+    fn unit_states_saved_before_masking_still_load() {
+        let state: CapturedState = serde_json::from_value(
+            serde_json::to_value(unit_state(true, true, false, false))
+                .map(|mut value| {
+                    for key in ["static_unit", "masked"] {
+                        value.as_object_mut().unwrap().remove(key).unwrap();
+                    }
+                    value
+                })
+                .unwrap(),
+        )
+        .unwrap();
+        assert_eq!(state, unit_state(true, true, false, false));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "masks a throwaway unit in the live systemd user session"]
+    fn live_static_user_unit_is_turned_off_and_restored() {
+        let dir = directories::BaseDirs::new()
+            .unwrap()
+            .data_dir()
+            .join("systemd/user");
+        std::fs::create_dir_all(&dir).unwrap();
+        let unit = format!("dustbunny-test-{}.service", uuid::Uuid::now_v7());
+        let path = dir.join(&unit);
+        std::fs::write(&path, "[Service]\nExecStart=/bin/sleep 600\n").unwrap();
+        let runner = crate::debloat::runner::system_runner();
+        let systemctl = |action: &str| {
+            runner
+                .run(
+                    SYSTEMCTL,
+                    &["--user".to_owned(), action.to_owned(), unit.clone()],
+                )
+                .unwrap()
+        };
+        let exec = LinuxExecutor::new(Arc::clone(&runner));
+        assert!(systemctl("start").success);
+        let before = exec.probe_unit(&unit, SystemdScope::User).unwrap();
+        let mut item = unit_item(before.clone(), before.clone(), false);
+        item.tweak.operation = crate::debloat::catalog::systemd_unit(&unit, SystemdScope::User);
+        let off = exec.execute(&[item.clone()], false, &mut |_| {}).unwrap();
+        let start_refused = !systemctl("start").success;
+        item.before_state = off[0].after_state.clone().unwrap_or(before.clone());
+        item.desired_enabled = true;
+        item.restore = true;
+        let on = exec.execute(&[item], false, &mut |_| {}).unwrap();
+        let _ = systemctl("stop");
+        let _ = systemctl("unmask");
+        let _ = std::fs::remove_file(&path);
+        assert_eq!(before, unit_state(true, true, true, false));
+        assert_eq!(off[0].status, ItemStatus::Changed, "{}", off[0].message);
+        assert_eq!(
+            off[0].after_state,
+            Some(unit_state(false, false, false, true))
+        );
+        assert!(start_refused, "a masked unit must not start on demand");
+        assert_eq!(on[0].status, ItemStatus::Changed, "{}", on[0].message);
+        assert_eq!(on[0].after_state, Some(before));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_admin_script_reports_each_item_on_its_own() {
+        let mut follow_up = AdminStep::new(&["true"], "");
+        follow_up.follow_up = Some(vec!["false".to_owned()]);
+        let steps = vec![
+            (0, AdminStep::new(&["echo", "it's fine"], "")),
+            (
+                3,
+                AdminStep::new(&["sh", "-c", "echo one; echo two >&2; exit 4"], ""),
+            ),
+            (5, follow_up),
+        ];
+        let output = crate::debloat::runner::system_runner()
+            .run(SHELL, &["-c".to_owned(), admin_script(&steps)])
+            .unwrap();
+        assert_eq!(admin_outcome(&output, 0), Ok(()));
+        assert_eq!(admin_outcome(&output, 3), Err("one two".to_owned()));
+        assert_eq!(admin_outcome(&output, 5), Ok(()));
+        assert!(admin_outcome(&output, 7).is_err());
     }
 
     #[test]
