@@ -55,10 +55,8 @@ import {
   cn,
   formatBytes,
   formatCount,
-  formatDuration,
   formatPercent,
   formatRelative,
-  formatSpeed,
   shortName,
   percentOf,
 } from "@/lib/format";
@@ -88,10 +86,10 @@ import CoveragePanel from "./CoveragePanel";
 import ExtensionsPanel from "./ExtensionsPanel";
 import HistoryPanel from "./HistoryPanel";
 import Inspector, { type InspectorFilterState } from "./Inspector";
+import ScanHeadProgress from "./ScanHeadProgress";
 import ScanListView, { ListSortSelect } from "./ScanListView";
 import { useFilterMatches, useListSort } from "./listItems";
 import SearchField from "@/components/SearchField";
-import ProgressBar from "@/components/ProgressBar";
 import SplitResizer from "@/components/SplitResizer";
 import Select from "@/components/Select";
 import Switch from "@/components/Switch";
@@ -114,7 +112,6 @@ import IconButton from "@/components/IconButton";
 import Tag from "@/components/Tag";
 import Spinner from "@/components/Spinner";
 import SegmentedControl from "@/components/SegmentedControl";
-import Chip from "@/components/Chip";
 const SCAN_TABS = ["results", "coverage", "history", "cleanup"] as const;
 type Tab = (typeof SCAN_TABS)[number];
 
@@ -489,7 +486,6 @@ export default function ScanPage() {
   }, [liveAvailable, liveOn, setChart, toggleLiveMutate]);
   const progress = data?.progress;
   const focus = layout.data?.focus;
-  const biggest = layout.data?.focus.children?.[0] ?? null;
   const ancestors = layout.data?.ancestors ?? [];
   const activeGroup = groupStack[groupStack.length - 1] ?? null;
   const activeGroupLimit = activeGroup
@@ -617,15 +613,6 @@ export default function ScanPage() {
     children.forEach((child, index) => walk(child, index, 0));
     return map;
   }, [activeFocusForPalette, activeLens, nowSec, reclaimableIds, theme]);
-  const heavyFinds = useMemo(
-    () =>
-      (layout.data?.focus.children ?? [])
-        .filter(
-          (child) => !child.is_other && child.id >= 0 && child.allocated > 0,
-        )
-        .slice(0, 4),
-    [layout.data?.focus.children],
-  );
   const parentId =
     ancestors.length > 0 ? ancestors[ancestors.length - 1]!.id : null;
 
@@ -1244,16 +1231,13 @@ export default function ScanPage() {
                       })}
                     </span>
                   ) : null}
-                  {scanning && progress && tab !== "results" ? (
-                    <span className="scan-updated">
-                      {t("scan.filesScanned", {
-                        count: progress.total_files,
-                        formatted: formatCount(progress.total_files, locale),
-                      })}
-                    </span>
-                  ) : null}
                 </div>
               </div>
+              <ScanHeadProgress
+                key={scanId}
+                progress={scanning ? (progress ?? null) : null}
+                share={scannedShare}
+              />
             </div>
             <div className="scan-head-actions">
               {liveCanToggle && !recordOnly && !scanning ? (
@@ -1630,70 +1614,6 @@ export default function ScanPage() {
           }
         >
           <section className="chart-stage" data-lens={activeLens}>
-            {scanning && progress ? (
-              <div className="chart-scan-overlay">
-                <div className="scan-progress-top">
-                  <span>
-                    {t("scan.currentPath", {
-                      path: progress.current_path || "…",
-                    })}
-                  </span>
-                  <span className="progress-meta">
-                    {formatDuration(progress.elapsed_ms)} ·{" "}
-                    <strong className="scan-speed-accent">
-                      {formatSpeed(progress.files_per_sec, locale)}
-                    </strong>
-                  </span>
-                </div>
-                <ProgressBar
-                  className="scan-progress-bar"
-                  value={scannedShare ?? 0}
-                  label={t("scan.progress")}
-                />
-                <div className="scan-progress-figures">
-                  <span>
-                    {t("scan.filesScanned", {
-                      count: progress.total_files,
-                      formatted: formatCount(progress.total_files, locale),
-                    })}
-                  </span>
-                  <span>{formatBytes(progress.allocated, locale)}</span>
-                  <span>
-                    {t("scan.dirsScanned", {
-                      count: progress.dirs_visited,
-                      formatted: formatCount(progress.dirs_visited, locale),
-                    })}
-                  </span>
-                  {progress.errors > 0 ? (
-                    <span className="warn">
-                      {t("scan.errors", { count: progress.errors })}
-                    </span>
-                  ) : null}
-                </div>
-                {heavyFinds.length > 1 ? (
-                  <div className="scan-heavy-finds">
-                    <span className="scan-heavy-label">
-                      {t("scan.heaviestSoFar")}
-                    </span>
-                    {heavyFinds.map((item) => (
-                      <Chip className="scan-heavy-chip" key={item.id}>
-                        <span className="scan-heavy-name" dir="auto">
-                          {shortName(item.name)}
-                        </span>
-                        <strong>{formatBytes(item.allocated, locale)}</strong>
-                      </Chip>
-                    ))}
-                  </div>
-                ) : biggest ? (
-                  <p className="scan-progress-find">
-                    {t("scan.biggestSoFar", {
-                      name: biggest.name,
-                      size: formatBytes(biggest.allocated, locale),
-                    })}
-                  </p>
-                ) : null}
-              </div>
-            ) : null}
             {layout.data && focusDisplay && !hiddenFocus && listView ? (
               <div className="chart-filter-bar">
                 <SearchField

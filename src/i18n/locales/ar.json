@@ -298,7 +298,6 @@
     "dirsScanned_other": "المجلدات: {{formatted}} مجلد",
     "errors": "المشكلات: {{count}}",
     "elapsed": "مضى {{duration}}",
-    "currentPath": "جارٍ فحص {{path}}",
     "savingHint": "النتائج جاهزة. يحفظ DustBunny هذا الفحص في السجل.",
     "emptyTitle": "هذا الفحص فارغ",
     "emptyBody": "لم يُعثر على عناصر قابلة للقراءة في المواقع المختارة.",
@@ -314,9 +313,7 @@
     "readOnlyVolume": "وحدة للقراءة فقط",
     "nothingToClean": "لا شيء لتنظيفه",
     "moreActions": "إجراءات الفحص الإضافية",
-    "biggestSoFar": "الأكبر حتى الآن: {{name}} · {{size}}",
     "locations": "{{count}} من المواقع",
-    "heaviestSoFar": "الأكبر حتى الآن",
     "rescanPrivileged": "إعادة الفحص بصلاحيات المسؤول",
     "liveDegraded": "تحديثات دورية",
     "failure": {

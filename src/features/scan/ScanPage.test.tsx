@@ -975,16 +975,37 @@ describe("ScanPage header", () => {
     expect(useAppStore.getState().searchSourceHint).toBe("scan");
   });
 
-  it("floats the scan progress over the chart instead of the header", async () => {
+  it("shows the scan progress in the header and leaves the chart clear", async () => {
     feed.summary = makeSummary("scanning");
     feed.layout = makeLayout("scanning");
     renderScanPage();
 
-    const label = await screen.findByText("Scanning /fixture/bulk");
+    const bar = await screen.findByRole("progressbar", {
+      name: "Scan progress",
+    });
+    const head = bar.closest<HTMLElement>(".scan-head");
 
-    expect(label.closest(".chart-stage")).not.toBeNull();
-    expect(label.closest(".scan-head")).toBeNull();
-    expect(document.querySelector(".scan-head .chart-scan-overlay")).toBeNull();
+    expect(head).not.toBeNull();
+    expect(head).not.toHaveTextContent("/fixture/bulk");
+    expect(head).toHaveTextContent("1.5 s");
+    expect(head).toHaveTextContent("1 issues");
+    expect(head).not.toHaveTextContent("4 files");
+    expect(
+      document.querySelector(".chart-stage [role='progressbar']"),
+    ).toBeNull();
+    expect(screen.queryByText(/Largest so far/)).toBeNull();
+  });
+
+  it("keeps the scan progress in the header on the other tabs", async () => {
+    feed.summary = makeSummary("scanning");
+    feed.layout = makeLayout("scanning");
+    renderScanPage();
+
+    fireEvent.click(await screen.findByRole("tab", { name: "Coverage" }));
+
+    const bar = screen.getByRole("progressbar", { name: "Scan progress" });
+    expect(bar.closest(".scan-head")).not.toBeNull();
+    expect(bar.closest(".scan-head")).not.toHaveTextContent("4 files");
   });
 
   it("fills the bar with the share of the volume it has walked", async () => {
@@ -1103,17 +1124,6 @@ describe("ScanPage header", () => {
     expect(
       screen.getByRole("button", { name: "More scan actions" }),
     ).toBeInTheDocument();
-    expect(
-      (document.querySelector(".scan-head-status")?.textContent ?? "").replace(
-        /[\u2066\u2069]/g,
-        "",
-      ),
-    ).not.toContain("4 files");
-    expect(
-      (
-        document.querySelector(".chart-scan-overlay")?.textContent ?? ""
-      ).replace(/[\u2066\u2069]/g, ""),
-    ).toContain("4 files");
   });
 
   it("keeps the header actions on the title row without a title hint", async () => {
@@ -1359,7 +1369,9 @@ describe("ScanPage header", () => {
     expect(pane).toHaveTextContent("Scan failed");
     expect(pane).toHaveTextContent(/Full Disk Access/);
     expect(pane).toHaveTextContent("permission denied: /private/var/db");
-    expect(document.querySelector(".chart-scan-overlay")).toBeNull();
+    expect(
+      screen.queryByRole("progressbar", { name: "Scan progress" }),
+    ).toBeNull();
     expect(document.querySelector(".inspector")).toBeNull();
     expect(screen.queryByRole("switch", { name: "Live updates" })).toBeNull();
     expect(document.querySelector(".scan-live-state")).toBeNull();
@@ -1400,14 +1412,16 @@ describe("ScanPage header", () => {
     expect(menu).toHaveFocus();
   });
 
-  it("leaves no progress card once the scan completes", async () => {
+  it("leaves no progress bar once the scan completes", async () => {
     feed.summary = makeSummary("complete");
     feed.layout = makeLayout("complete");
     renderScanPage();
 
     await screen.findByText("Scan complete");
 
-    expect(document.querySelector(".chart-scan-overlay")).toBeNull();
+    expect(
+      screen.queryByRole("progressbar", { name: "Scan progress" }),
+    ).toBeNull();
   });
 
   it("names a volume root after its volume instead of the mount path", async () => {
@@ -1445,9 +1459,6 @@ describe("ScanPage header", () => {
     ).toBeInTheDocument();
   });
 });
-
-const bare = (element: HTMLElement) =>
-  (element.textContent ?? "").replace(/[\u2066\u2069]/g, "");
 
 function mountScanPage() {
   const client = new QueryClient({
@@ -1488,30 +1499,6 @@ describe("ScanPage discovery", () => {
     };
     feed.summary = makeSummary("scanning");
     feed.layout = makeLayout("scanning");
-  });
-
-  it("names the largest item found while the scan runs", async () => {
-    mountScanPage();
-
-    const line = await screen.findByText(/Largest so far/);
-    expect(bare(line)).toContain("bulk");
-    expect(bare(line)).toContain("2.05 KB");
-  });
-
-  it("renders Largest so far once when multiple heavy items are found", async () => {
-    const layout = makeLayout("scanning");
-    layout.focus.children.push({
-      ...layout.focus.children[0]!,
-      id: 3,
-      name: "media",
-      allocated: 1024,
-      size: 1024,
-    });
-    feed.layout = layout;
-    mountScanPage();
-
-    expect(await screen.findAllByText(/Largest so far/)).toHaveLength(1);
-    expect(screen.getByText("media")).toBeInTheDocument();
   });
 
   it("teaches the chart once and stops after the first drill", async () => {

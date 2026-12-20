@@ -2877,6 +2877,52 @@ input[type="radio"]:active:not(:disabled) {
   content: none;
 }
 
+.scan-head-progress {
+  container: scan-progress / inline-size;
+  display: flex;
+  flex: 1 1 0;
+  align-items: center;
+  gap: var(--space-2);
+  min-inline-size: 180px;
+  max-inline-size: 460px;
+  margin-inline-start: var(--space-4);
+  color: var(--muted);
+  font-size: var(--fs-micro);
+  line-height: var(--lh-tight);
+  transition: opacity 140ms var(--ease-out);
+}
+
+.scan-head-progress.is-leaving {
+  opacity: 0;
+}
+
+.scan-head-progress-figures {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.scan-head-progress .progress-bar {
+  flex: 1;
+  min-inline-size: 0;
+}
+
+.scan-head-progress-figures {
+  flex: none;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.scan-head-progress-figures .warn {
+  color: var(--warning);
+}
+
+@container scan-progress (max-width: 240px) {
+  .scan-head-speed {
+    display: none;
+  }
+}
+
 .scan-status {
   display: inline-flex;
   align-items: center;
@@ -2960,15 +3006,6 @@ input[type="radio"]:active:not(:disabled) {
   color: var(--muted);
   font-variant-numeric: tabular-nums;
   font-size: var(--fs-micro);
-}
-
-.scan-progress-find {
-  overflow: hidden;
-  margin: 0;
-  color: var(--text-soft);
-  font-size: var(--fs-meta);
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 .scan-tabs {
@@ -3324,23 +3361,6 @@ input[type="radio"]:active:not(:disabled) {
 
 .chart-hint span {
   min-inline-size: 0;
-}
-
-/* Live scan status floats over the chart: it leaves the flow entirely, so the
-   canvas keeps its size when the scan ends. */
-.chart-scan-overlay {
-  position: absolute;
-  z-index: 3;
-  inset-block-start: 12px;
-  inset-inline: 12px;
-  display: flex;
-  flex-direction: column;
-  padding: var(--space-3) var(--space-3-5);
-  border: 0;
-  border-radius: var(--radius-md);
-  background: var(--surface-raised);
-  box-shadow: var(--shadow-soft);
-  pointer-events: auto;
 }
 
 .chart-stage-figures {
@@ -8594,41 +8614,6 @@ button.chip:hover:not(:disabled) svg {
     transparent 2px,
     transparent 4px
   );
-}
-
-.scan-speed-accent {
-  color: var(--warning);
-  font-weight: var(--fw-semibold);
-}
-
-.scan-heavy-finds {
-  display: flex;
-  align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-1-5);
-  margin-block-start: var(--space-1-5);
-}
-
-.scan-heavy-label {
-  color: var(--muted);
-  font-size: var(--fs-micro);
-}
-
-.scan-heavy-chip {
-  max-inline-size: 180px;
-}
-
-.scan-heavy-name {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-soft);
-}
-
-.scan-heavy-chip strong {
-  color: var(--text);
-  font-weight: var(--fw-semibold);
-  flex: 0 0 auto;
 }
 
 .child-row.is-chart-hovered .child-main {

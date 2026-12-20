@@ -282,7 +282,6 @@
     "dirsScanned_other": "{{formatted}} folders",
     "errors": "{{count}} issues",
     "elapsed": "{{duration}} elapsed",
-    "currentPath": "Scanning {{path}}",
     "savingHint": "The results are ready. DustBunny is saving this scan to history.",
     "emptyTitle": "This scan is empty",
     "emptyBody": "No readable entries were found in the selected locations.",
@@ -298,9 +297,7 @@
     "readOnlyVolume": "Read-only volume",
     "nothingToClean": "Nothing to clean",
     "moreActions": "More scan actions",
-    "biggestSoFar": "Largest so far: {{name}} · {{size}}",
     "locations": "{{count}} locations",
-    "heaviestSoFar": "Largest so far",
     "rescanPrivileged": "Rescan as administrator",
     "liveDegraded": "Periodic updates",
     "failure": {

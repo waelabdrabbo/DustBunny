@@ -103,6 +103,40 @@ export const PROBE_WINDOW = { width: 1140, height: 700 };
  * the volume badge, and report the badge's leading inset and its distance from
  * the status word. Leaves no scan record and no mounted image behind.
  */
+async function measureScanHeadProgress(page) {
+  const scan = await appCommand(page, "scan_start", {
+    request: {
+      roots: [isMac() ? "/System/Library" : "/usr"],
+      save: false,
+      include_hidden: true,
+      live_updates: false,
+    },
+  });
+  try {
+    await goRoute(page, `#/scan/${scan.id}?tab=results`, ".scan-head-progress");
+    await page.waitForSelector(".chart-stage", 8000);
+    return await page.evaluate(`(function(){
+      function box(selector) {
+        var el = document.querySelector(selector);
+        if (!el) return null;
+        var r = el.getBoundingClientRect();
+        return { top: r.top, bottom: r.bottom, left: r.left, right: r.right, width: r.width };
+      }
+      return {
+        row: box('.scan-head-top'),
+        status: box('.scan-head-status'),
+        progress: box('.scan-head-progress'),
+        bar: box('.scan-head-progress .progress-bar'),
+        actions: box('.scan-head-actions'),
+        barsOverChart: document.querySelectorAll('.chart-stage [role="progressbar"]').length
+      };
+    })()`);
+  } finally {
+    await appCommand(page, "scan_cancel", { scanId: scan.id }).catch(() => {});
+    await goRoute(page, "#/", ".home-page");
+  }
+}
+
 async function measureReadOnlyBadge(page) {
   const dir = mkdtempSync(join(tmpdir(), "dustbunny-ro-"));
   const image = join(dir, "volume.dmg");
@@ -3720,6 +3754,41 @@ export async function densitySuite(page) {
         );
       }
     }
+  }
+
+  try {
+    const head = await measureScanHeadProgress(page);
+    checks.push(
+      check(
+        "density.scan-head-progress",
+        !!head.row &&
+          !!head.status &&
+          !!head.progress &&
+          !!head.bar &&
+          !!head.actions &&
+          head.progress.top >= head.row.top - 1 &&
+          head.progress.bottom <= head.row.bottom + 1 &&
+          head.progress.left >= head.status.right &&
+          head.progress.right <= head.actions.left &&
+          head.bar.width >= 80 &&
+          head.barsOverChart === 0,
+        {
+          phase: 5,
+          expected:
+            "a running scan shows its bar in the title row, between the status and the actions, with nothing over the chart",
+          actual: head,
+          selector: ".scan-head-progress",
+          target: "src/features/scan/ScanHeadProgress.tsx",
+        },
+      ),
+    );
+  } catch (error) {
+    checks.push(
+      skipped("density.scan-head-progress", {
+        phase: 5,
+        detail: String(error),
+      }),
+    );
   }
 
   const paneScanId = await ensurePaneScan(page);
