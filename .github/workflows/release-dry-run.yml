@@ -11,6 +11,7 @@ on:
       - "scripts/appimage-desktop.mjs"
       - "scripts/verify-appimage.mjs"
       - "src-tauri/linux.desktop.in"
+      - "src-tauri/linux.metainfo.xml.in"
       - "src-tauri/tauri*.conf.json"
       - "src-tauri/Cargo.toml"
       - "Cargo.lock"

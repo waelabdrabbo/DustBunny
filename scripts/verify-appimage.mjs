@@ -128,6 +128,25 @@ try {
       );
     }
   }
+
+  const metainfoPath = join(
+    scratch,
+    "squashfs-root",
+    "usr",
+    "share",
+    "metainfo",
+    `${product}.metainfo.xml`,
+  );
+  const metainfo = readFileSync(metainfoPath, "utf8");
+  for (const expected of [
+    `<id>${product}.desktop</id>`,
+    `<launchable type="desktop-id">${product}.desktop</launchable>`,
+    `<release version="${version}"`,
+  ]) {
+    if (!metainfo.includes(expected)) {
+      throw new Error(`${metainfoPath}: expected ${expected}`);
+    }
+  }
 } finally {
   rmSync(scratch, { recursive: true, force: true });
 }

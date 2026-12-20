@@ -61,7 +61,16 @@
     "linux": {
       "deb": {
         "depends": [],
-        "desktopTemplate": "linux.desktop"
+        "desktopTemplate": "linux.desktop",
+        "files": {
+          "/usr/share/doc/dust-bunny/copyright": "../LICENSE",
+          "/usr/share/metainfo/DustBunny.metainfo.xml": "linux.metainfo.xml"
+        }
+      },
+      "appimage": {
+        "files": {
+          "/usr/share/metainfo/DustBunny.metainfo.xml": "linux.metainfo.xml"
+        }
       }
     },
     "createUpdaterArtifacts": true

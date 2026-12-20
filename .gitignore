@@ -13,6 +13,7 @@ coverage/
 *.snap
 .cargo-home/
 src-tauri/linux.desktop
+src-tauri/linux.metainfo.xml
 
 # macOS UI audit harness
 .ui-session.json

@@ -5,8 +5,6 @@ import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
 const configPath = join(root, "src-tauri", "tauri.conf.json");
-const templatePath = join(root, "src-tauri", "linux.desktop.in");
-const outputPath = join(root, "src-tauri", "linux.desktop");
 
 const architectures = {
   x64: "x86_64",
@@ -45,18 +43,28 @@ const architecture =
   normalizeArchitecture(process.env.TAURI_ENV_ARCH || "") ??
   normalizeArchitecture(process.arch) ??
   process.arch;
-const template = readFileSync(templatePath, "utf8");
+const epoch = process.env.SOURCE_DATE_EPOCH;
+const built = epoch ? new Date(Number(epoch) * 1000) : new Date();
 
-for (const token of ["@VERSION@", "@ARCH@", "@HOMEPAGE@"]) {
-  if (!template.includes(token)) {
-    throw new Error(`src-tauri/linux.desktop.in is missing ${token}`);
+const render = (name, values) => {
+  let rendered = readFileSync(join(root, "src-tauri", `${name}.in`), "utf8");
+  for (const [token, value] of Object.entries(values)) {
+    if (!rendered.includes(token)) {
+      throw new Error(`src-tauri/${name}.in is missing ${token}`);
+    }
+    rendered = rendered.replaceAll(token, value);
   }
-}
+  writeFileSync(join(root, "src-tauri", name), rendered);
+  console.log(`Wrote src-tauri/${name} (${version}, ${architecture})`);
+};
 
-const rendered = template
-  .replaceAll("@VERSION@", version)
-  .replaceAll("@ARCH@", architecture)
-  .replaceAll("@HOMEPAGE@", homepage);
-
-writeFileSync(outputPath, rendered);
-console.log(`Wrote src-tauri/linux.desktop (${version}, ${architecture})`);
+render("linux.desktop", {
+  "@VERSION@": version,
+  "@ARCH@": architecture,
+  "@HOMEPAGE@": homepage,
+});
+render("linux.metainfo.xml", {
+  "@VERSION@": version,
+  "@HOMEPAGE@": homepage.replace(/\/$/, ""),
+  "@DATE@": built.toISOString().slice(0, 10),
+});
