@@ -582,6 +582,12 @@ export default function DebloatPage() {
         kind === "apply" ? "debloat.applySummary" : "debloat.restoreSummary",
         { changed: counts.changed, failed: counts.failed },
       ),
+      failedLabel: t(
+        kind === "apply"
+          ? "debloat.resultApplyFailed"
+          : "debloat.resultRestoreFailed",
+        { count: counts.failed },
+      ),
       tone:
         record.status === "failed"
           ? "error"
@@ -1701,15 +1707,17 @@ export default function DebloatPage() {
                   {t("debloat.resultNoChanges")}
                 </p>
               ) : null}
-              {resultRecord.requires_restart !== "none" ? (
-                <p className="debloat-result-restart">
-                  <ArrowsClockwiseIcon size={13} aria-hidden="true" />
-                  {t("debloat.resultRestartHint", {
-                    action: t(restartKey[resultRecord.requires_restart]),
-                  })}
-                </p>
-              ) : null}
             </>
+          ) : null
+        }
+        notice={
+          resultRecord && resultRecord.requires_restart !== "none" ? (
+            <p className="debloat-result-restart">
+              <ArrowsClockwiseIcon size={13} aria-hidden="true" />
+              {t("debloat.resultRestartHint", {
+                action: t(restartKey[resultRecord.requires_restart]),
+              })}
+            </p>
           ) : null
         }
         actions={

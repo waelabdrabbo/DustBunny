@@ -58,6 +58,8 @@ function useAnimatedNumber(
 export interface CleanupResultSummary {
   title?: string;
   description?: string;
+  /** Replaces the "could not be removed" line when the run removes nothing. */
+  failedLabel?: string;
   /** The outcome drawn by the mark: a completed, partial or failed run. */
   tone?: "success" | "warning" | "error";
   removed: number;
@@ -79,6 +81,8 @@ interface Props {
   actions?: ReactNode;
   /** What the run changed, for a result that is a set of edits, not bytes. */
   details?: ReactNode;
+  /** A follow-up the run needs, kept in view above the buttons. */
+  notice?: ReactNode;
   /** A caller variant of the shared dialog's width or spacing. */
   className?: string;
   /** The caller's dialog slot, when its own component draws the actions. */
@@ -108,6 +112,7 @@ export default function CleanupResultDialog({
   activity: activityProp,
   actions,
   details,
+  notice,
   className,
   feedback: feedbackProp,
 }: Props) {
@@ -296,7 +301,8 @@ export default function CleanupResultDialog({
           {shown && shown.failed > 0 ? (
             <div className="cleanup-result-errors">
               <p className="form-error">
-                {t("cleanup.resultFailed", { count: shown.failed })}
+                {shown.failedLabel ??
+                  t("cleanup.resultFailed", { count: shown.failed })}
               </p>
               {visibleErrors.map((failure, index) => (
                 <div key={`${failure.path}-${index}`}>
@@ -331,6 +337,7 @@ export default function CleanupResultDialog({
             </p>
           ) : null}
         </div>
+        {notice}
         <DialogActions>
           {actions}
           {showTrash ? (

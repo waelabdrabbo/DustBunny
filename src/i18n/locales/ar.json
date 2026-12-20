@@ -2062,7 +2062,19 @@
     "resultChanges": "التغييرات المطبّقة",
     "resultRestored": "الإعدادات المستعادة",
     "resultRestartHint": "{{action}} لإتمام تطبيق هذه التغييرات.",
-    "resultNoChanges": "لم تكن هناك إعدادات بحاجة إلى تغيير."
+    "resultNoChanges": "لم تكن هناك إعدادات بحاجة إلى تغيير.",
+    "resultApplyFailed_zero": "تعذّر تطبيق أي تغيير.",
+    "resultApplyFailed_one": "تعذّر تطبيق تغيير واحد.",
+    "resultApplyFailed_two": "تعذّر تطبيق تغييرين.",
+    "resultApplyFailed_few": "تعذّر تطبيق {{count}} تغييرات.",
+    "resultApplyFailed_many": "تعذّر تطبيق {{count}} تغييرًا.",
+    "resultApplyFailed_other": "تعذّر تطبيق {{count}} تغيير.",
+    "resultRestoreFailed_zero": "تعذّرت استعادة أي إعداد.",
+    "resultRestoreFailed_one": "تعذّرت استعادة إعداد واحد.",
+    "resultRestoreFailed_two": "تعذّرت استعادة إعدادين.",
+    "resultRestoreFailed_few": "تعذّرت استعادة {{count}} إعدادات.",
+    "resultRestoreFailed_many": "تعذّرت استعادة {{count}} إعدادًا.",
+    "resultRestoreFailed_other": "تعذّرت استعادة {{count}} إعداد."
   },
   "extensions": {
     "paneToggle": "عرض الفاحص",

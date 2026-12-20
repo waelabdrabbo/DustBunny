@@ -441,9 +441,21 @@ impl WindowsExecutor {
                         tweak.id.clone(),
                         CapturedState::WinRegistry { values: states },
                     );
-                    probe
-                        .availability
-                        .insert(tweak.id.clone(), Availability::yes());
+                    let protected = data.choice_protection
+                        && values.iter().any(|spec| {
+                            spec.hive == RegistryHive::CurrentUser
+                                && spec.name.eq_ignore_ascii_case("TaskbarDa")
+                        });
+                    probe.availability.insert(
+                        tweak.id.clone(),
+                        if protected {
+                            Availability::no(
+                                "Windows only lets you change this in Settings > Personalization > Taskbar.",
+                            )
+                        } else {
+                            Availability::yes()
+                        },
+                    );
                 }
                 Operation::Windows(WindowsOperation::Appx(op)) => {
                     let entry = appx_by_name.get(&op.package.to_ascii_lowercase());
@@ -692,11 +704,11 @@ impl DebloatExecutor for WindowsExecutor {
                     after_state: after,
                 });
             } else {
-                let failed_output = covering.iter().copied().find(|output| !output.success);
-                let message = match failed_output {
-                    Some(output) => windows_failure_message(output),
-                    None => "The change did not take effect. Another policy or the edition of Windows may override it.".to_owned(),
-                };
+                let message = covering
+                    .iter()
+                    .filter(|output| !output.success)
+                    .find_map(|output| item_failure_message(output, index))
+                    .unwrap_or_else(|| "The change did not take effect. Another policy or the edition of Windows may override it.".to_owned());
                 progress(PlatformProgress {
                     index,
                     total,
@@ -754,8 +766,37 @@ fn restore_point_script(description: &str) -> String {
     )
 }
 
-fn windows_failure_message(output: &CommandOutput) -> String {
+/// What a failed script says about one item, or `None` when every error it
+/// reported belongs to other items.
+fn item_failure_message(output: &CommandOutput, index: usize) -> Option<String> {
     let combined = output.combined();
+    let tagged: Vec<(usize, &str)> = combined
+        .lines()
+        .filter_map(|line| {
+            let (_, rest) = line.split_once("DUSTBUNNY-ERR: [")?;
+            let (tag, message) = rest.split_once("] ")?;
+            Some((tag.parse().ok()?, message.trim()))
+        })
+        .collect();
+    if tagged.is_empty() {
+        return Some(windows_failure_message(output));
+    }
+    let (_, message) = tagged.into_iter().find(|(tag, _)| *tag == index)?;
+    let lower = message.to_ascii_lowercase();
+    Some(
+        if ["denied", "not allowed", "unauthorized"]
+            .iter()
+            .any(|text| lower.contains(text))
+        {
+            "Windows blocked this change because the setting is protected.".to_owned()
+        } else {
+            message.to_owned()
+        },
+    )
+}
+
+fn windows_failure_message(output: &CommandOutput) -> String {
+    let combined = output.combined().replace("DUSTBUNNY-ERR: ", "");
     let lower = combined.to_ascii_lowercase();
     if lower.contains("cancel") {
         "Administrator approval was cancelled. The machine-wide changes were not applied."
@@ -888,13 +929,28 @@ fn ps_quote(value: &str) -> String {
 fn elevation_script(path: &Path) -> String {
     let quoted = format!("\"{}\"", path.to_string_lossy());
     format!(
-        "$ErrorActionPreference = 'Stop'\ntry {{ $p = Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',{}) -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode }} catch {{ Write-Output ('DUSTBUNNY-ERR: ' + $_.Exception.Message); exit 1 }}",
+        "$ErrorActionPreference = 'Stop'\ntry {{ $p = Start-Process -FilePath 'powershell.exe' -WindowStyle Hidden -ArgumentList @('-NoProfile','-NonInteractive','-ExecutionPolicy','Bypass','-File',{},[Security.Principal.WindowsIdentity]::GetCurrent().User.Value) -Verb RunAs -Wait -PassThru -ErrorAction Stop; exit $p.ExitCode }} catch {{ Write-Output ('DUSTBUNNY-ERR: ' + $_.Exception.Message); exit 1 }}",
         ps_quote(&quoted)
     )
 }
 
+/// The PowerShell expression for a value's key. An elevated script can run as
+/// another account, so the user's policy keys are addressed by SID there.
 fn registry_path(spec: &RegistryValueSpec) -> String {
-    format!("{}\\{}", spec.hive.powershell(), spec.key)
+    if spec.hive == RegistryHive::CurrentUser && spec.requires_admin() {
+        format!(
+            "('Registry::HKEY_USERS\\' + $dustbunnyUser + {})",
+            ps_quote(&format!("\\{}", spec.key))
+        )
+    } else {
+        ps_quote(&format!("{}\\{}", spec.hive.powershell(), spec.key))
+    }
+}
+
+/// `New-Item -Force` recreates an existing key, dropping its values and
+/// subkeys, so it only runs when the key is missing.
+fn ensure_key(path: &str) -> String {
+    format!("if (-not (Test-Path -Path {path})) {{ New-Item -Path {path} -Force | Out-Null }}")
 }
 
 fn ps_data(data: &RegistryData) -> String {
@@ -926,10 +982,10 @@ fn ps_data(data: &RegistryData) -> String {
 }
 
 fn set_registry_line(spec: &RegistryValueSpec, data: &RegistryData) -> String {
+    let path = registry_path(spec);
     format!(
-        "New-Item -Path {} -Force | Out-Null; Set-ItemProperty -Path {} -Name {} -Value {} -Force",
-        ps_quote(&registry_path(spec)),
-        ps_quote(&registry_path(spec)),
+        "{}; Set-ItemProperty -Path {path} -Name {} -Value {} -Force",
+        ensure_key(&path),
         ps_quote(&spec.name),
         ps_data(data)
     )
@@ -938,7 +994,7 @@ fn set_registry_line(spec: &RegistryValueSpec, data: &RegistryData) -> String {
 fn delete_registry_line(spec: &RegistryValueSpec) -> String {
     format!(
         "Remove-ItemProperty -Path {} -Name {} -ErrorAction SilentlyContinue",
-        ps_quote(&registry_path(spec)),
+        registry_path(spec),
         ps_quote(&spec.name)
     )
 }
@@ -1046,8 +1102,8 @@ fn startup_line(item: &ExecutionItem) -> String {
                     }
                 };
                 format!(
-                    "New-Item -Path {} -Force | Out-Null; New-ItemProperty -Path {} -Name {} -Value {} -PropertyType {kind} -Force | Out-Null",
-                    ps_quote(&path),
+                    "{}; New-ItemProperty -Path {} -Name {} -Value {} -PropertyType {kind} -Force | Out-Null",
+                    ensure_key(&ps_quote(&path)),
                     ps_quote(&path),
                     ps_quote(&op.value_name),
                     ps_quote(value)
@@ -1153,6 +1209,7 @@ fn apply_script_filtered(
         "$ErrorActionPreference = 'Stop'".to_owned(),
         "$ProgressPreference = 'SilentlyContinue'".to_owned(),
         "$dustbunnyErrors = [System.Collections.Generic.List[string]]::new()".to_owned(),
+        "$dustbunnyUser = if ($args.Count -gt 0) { [string]$args[0] } else { [Security.Principal.WindowsIdentity]::GetCurrent().User.Value }".to_owned(),
     ];
     let mut represented = Vec::new();
     for (index, item) in items {
@@ -1162,8 +1219,8 @@ fn apply_script_filtered(
                 for spec in values {
                     let matches_scope = match scope {
                         None => true,
-                        Some(ScriptScope::User) => spec.hive == RegistryHive::CurrentUser,
-                        Some(ScriptScope::Admin) => spec.hive == RegistryHive::LocalMachine,
+                        Some(ScriptScope::User) => !spec.requires_admin(),
+                        Some(ScriptScope::Admin) => spec.requires_admin(),
                     };
                     if !matches_scope {
                         continue;
@@ -1221,7 +1278,7 @@ fn apply_script_filtered(
             continue;
         }
         lines.push(format!(
-            "try {{ {} }} catch {{ $msg = $_.Exception.Message; if ($msg -notlike 'DUSTBUNNY-ERR:*') {{ $msg = 'DUSTBUNNY-ERR: ' + $msg }}; $dustbunnyErrors.Add($msg) }}",
+            "try {{ {} }} catch {{ $msg = ($_.Exception.Message -replace '^DUSTBUNNY-ERR:\\s*', '') -replace '\\s+', ' '; $dustbunnyErrors.Add('DUSTBUNNY-ERR: [{index}] ' + $msg) }}",
             body.join("; ")
         ));
         represented.push(*index);
@@ -1321,7 +1378,7 @@ fn probe_script(catalog: &super::types::Catalog) -> String {
     script.push_str("\n)\n$taskMap = @{}\n$taskSource = if ($taskSpecs.Count -eq 0) { @() } elseif ($taskSpecs.Count -le 8) { foreach ($spec in $taskSpecs) { Get-ScheduledTask -TaskPath $spec.path -TaskName $spec.name -ErrorAction SilentlyContinue } } else { Get-ScheduledTask -ErrorAction SilentlyContinue }\nforeach ($t in $taskSource) {\n  if ($null -ne $t) { $taskMap[($t.TaskPath + '|' + $t.TaskName).ToLowerInvariant()] = $t }\n}\n$tasks = [System.Collections.Generic.List[object]]::new()\nforeach ($spec in $taskSpecs) {\n  $task = $taskMap[($spec.path + '|' + $spec.name).ToLowerInvariant()]\n  if ($null -eq $task) { $tasks.Add(@{ path=$spec.path; name=$spec.name; present=$false; enabled=$false }) } else { $tasks.Add(@{ path=$spec.path; name=$spec.name; present=$true; enabled=($task.State -ne 'Disabled') }) }\n}\n");
     script.push_str("$startup = [System.Collections.Generic.List[object]]::new()\nforeach ($hive in @('HKCU','HKLM')) {\n  $approvedMap = @{}\n  $approvedKey = Get-Item -Path ($hive + ':\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\StartupApproved\\Run') -ErrorAction SilentlyContinue\n  if ($null -ne $approvedKey) {\n    foreach ($v in $approvedKey.GetValueNames()) {\n      $b = $approvedKey.GetValue($v, $null)\n      if ($b -is [byte[]] -and $b.Length -gt 0 -and ($b[0] -eq 3 -or $b[0] -eq 7)) { $approvedMap[$v.ToLowerInvariant()] = $true }\n    }\n  }\n  foreach ($sub in @('Software\\Microsoft\\Windows\\CurrentVersion\\Run','Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce')) {\n    $key = $hive + ':\\' + $sub\n    $regKey = Get-Item -Path $key -ErrorAction SilentlyContinue\n    if ($null -ne $regKey) {\n      foreach ($valueName in $regKey.GetValueNames()) {\n        if ([string]::IsNullOrEmpty($valueName)) { continue }\n        $kind = [string]$regKey.GetValueKind($valueName)\n        $disabled = $approvedMap.ContainsKey($valueName.ToLowerInvariant())\n        $startup.Add(@{ hive=$hive; key=$sub; source='registry'; name=[string]$valueName; value=[string]$regKey.GetValue($valueName, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames); kind=$kind; disabled_by_approved=$disabled })\n      }\n    }\n  }\n}\nforeach ($pair in @(@('HKCU',[Environment]::GetFolderPath('Startup')), @('HKLM',[Environment]::GetFolderPath('CommonStartup')))) {\n  $dir = $pair[1]\n  if ($dir -and (Test-Path $dir)) {\n    foreach ($file in (Get-ChildItem -LiteralPath $dir -File -ErrorAction SilentlyContinue)) {\n      if ($file.Name -like '*.dustbunny-disabled' -or $file.Name -ieq 'desktop.ini') { continue }\n      $startup.Add(@{ hive=$pair[0]; key='StartupFolder'; source='folder'; name=[string]$file.BaseName; value=[string]$file.FullName; kind='Folder'; disabled_by_approved=$false })\n    }\n  }\n}\n$activeScheme = $null\n$schemeOut = (& powercfg.exe /getactivescheme 2>$null | Out-String)\nif ($schemeOut -match '([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})') { $activeScheme = $Matches[1] }\n");
     script.push_str("$defender = $null\n$d = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows Defender\\Real-Time Protection' -Name 'DisableRealtimeMonitoring' -ErrorAction SilentlyContinue\nif ($null -ne $d) { $defender = [int]$d.DisableRealtimeMonitoring }\n$firewall = $null\n$f = Get-ItemProperty -Path 'HKLM:\\SYSTEM\\CurrentControlSet\\Services\\SharedAccess\\Parameters\\FirewallPolicy\\StandardProfile' -Name 'EnableFirewall' -ErrorAction SilentlyContinue\nif ($null -ne $f) { $firewall = [int]$f.EnableFirewall }\n$uac = $null\n$u = Get-ItemProperty -Path 'HKLM:\\SOFTWARE\\Microsoft\\Windows\\CurrentVersion\\Policies\\System' -Name 'EnableLUA' -ErrorAction SilentlyContinue\nif ($null -ne $u) { $uac = [int]$u.EnableLUA }\n");
-    script.push_str("[pscustomobject]@{ os=@{ display=[string]$os.DisplayVersion; build=[string]$os.CurrentBuild; ubr=$os.UBR }; admin=$admin; powershell=[string]$PSVersionTable.PSVersion; winget=($null -ne (Get-Command winget -ErrorAction SilentlyContinue)); arch=$env:PROCESSOR_ARCHITECTURE; active_power_scheme=$activeScheme; registry=$registry; appx=$appx; services=$services; tasks=$tasks; startup=$startup; security=@{ defender=$defender; firewall=$firewall; uac=$uac } } | ConvertTo-Json -Depth 8 -Compress\n");
+    script.push_str("[pscustomobject]@{ os=@{ display=[string]$os.DisplayVersion; build=[string]$os.CurrentBuild; ubr=$os.UBR }; admin=$admin; powershell=[string]$PSVersionTable.PSVersion; winget=($null -ne (Get-Command winget -ErrorAction SilentlyContinue)); arch=$env:PROCESSOR_ARCHITECTURE; active_power_scheme=$activeScheme; choice_protection=((Get-Service -Name 'UCPD' -ErrorAction SilentlyContinue).Status -eq 'Running'); registry=$registry; appx=$appx; services=$services; tasks=$tasks; startup=$startup; security=@{ defender=$defender; firewall=$firewall; uac=$uac } } | ConvertTo-Json -Depth 8 -Compress\n");
     script
 }
 
@@ -1338,6 +1395,10 @@ struct WindowsProbe {
     arch: Option<String>,
     #[serde(default)]
     active_power_scheme: Option<String>,
+    /// Whether the User Choice Protection Driver, which refuses scripted
+    /// writes to the widgets button, is running.
+    #[serde(default)]
+    choice_protection: bool,
     #[serde(default)]
     registry: Vec<WindowsRegistryProbe>,
     #[serde(default)]
@@ -1634,13 +1695,7 @@ mod tests {
     #[test]
     fn mixed_hkcu_and_hklm_tweaks_split_across_user_and_admin_scripts() {
         let catalog = catalog_for(TargetPlatform::Windows);
-        for id in [
-            "win.ai.copilot",
-            "win.ai.recall",
-            "win.ai.click-to-do",
-            "win.ads.search-bing",
-            "win.features.game-dvr",
-        ] {
+        for id in ["win.ads.desktop-spotlight", "win.features.game-dvr"] {
             let tweak = catalog.tweak(id).unwrap().clone();
             let item = ExecutionItem {
                 tweak,
@@ -1660,12 +1715,109 @@ mod tests {
                 !user_script.contains("HKLM:\\"),
                 "{id} user script leaked HKLM"
             );
-            assert!(admin_script.contains("HKLM:\\"), "{id} admin script");
+            assert!(
+                admin_script.contains("HKLM:\\") || admin_script.contains("HKEY_USERS"),
+                "{id} admin script"
+            );
             assert!(
                 !admin_script.contains("HKCU:\\"),
                 "{id} admin script leaked HKCU"
             );
         }
+    }
+
+    #[test]
+    fn user_policy_values_are_written_by_the_admin_script() {
+        let catalog = catalog_for(TargetPlatform::Windows);
+        let tweak = catalog.tweak("win.ads.start-recommendations").unwrap();
+        assert!(tweak.requires_admin);
+        let item = ExecutionItem {
+            tweak: tweak.clone(),
+            before_state: CapturedState::WinRegistry { values: Vec::new() },
+            restore_state: CapturedState::WinRegistry { values: Vec::new() },
+            desired_enabled: false,
+            restore: false,
+        };
+        let indexed = vec![(0, &item)];
+        let (_, user) = apply_script_filtered(&indexed, Some(ScriptScope::User));
+        let (script, admin) = apply_script_filtered(&indexed, Some(ScriptScope::Admin));
+        assert!(user.is_empty());
+        assert_eq!(admin, vec![0]);
+        assert!(script.contains("'Registry::HKEY_USERS\\' + $dustbunnyUser"));
+        assert!(
+            elevation_script(Path::new("run.ps1")).contains("GetCurrent().User.Value) -Verb RunAs")
+        );
+    }
+
+    #[test]
+    fn a_failure_reports_only_its_own_error() {
+        let output = CommandOutput {
+            success: false,
+            code: 1,
+            stdout: "\u{feff}DUSTBUNNY-ERR: [2] Requested registry access is not allowed.\nDUSTBUNNY-ERR: [5] Something else.".to_owned(),
+            stderr: String::new(),
+        };
+        assert_eq!(
+            item_failure_message(&output, 2).unwrap(),
+            "Windows blocked this change because the setting is protected."
+        );
+        assert_eq!(item_failure_message(&output, 5).unwrap(), "Something else.");
+        assert_eq!(item_failure_message(&output, 1), None);
+        let untagged = CommandOutput::failure(1, "DUSTBUNNY-ERR: Broken.".to_owned());
+        assert_eq!(item_failure_message(&untagged, 1).unwrap(), "Broken.");
+    }
+
+    #[test]
+    fn the_widgets_button_is_unavailable_while_windows_protects_it() {
+        for protected in [false, true] {
+            let mut data: WindowsProbe = serde_json::from_str(&probe_json()).unwrap();
+            data.choice_protection = protected;
+            let runner = TestRunner::new(vec![ok(&serde_json::to_string(&data).unwrap())]);
+            let root = temp_root();
+            let executor = WindowsExecutor::new(Arc::clone(&runner) as SharedRunner, root.clone());
+            let mut catalog = catalog_for(TargetPlatform::Windows);
+            let probe = executor.probe(&mut catalog).unwrap();
+            assert_eq!(
+                probe.availability_for("win.start.hide-widgets").available,
+                !protected
+            );
+            assert!(probe.availability_for("win.start.hide-taskview").available);
+            let _ = fs::remove_dir_all(root);
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn writing_several_values_keeps_the_rest_of_the_key() {
+        let key = format!("Software\\DustBunnyTest-{}", uuid::Uuid::now_v7());
+        let catalog = catalog_for(TargetPlatform::Windows);
+        let mut tweak = catalog.tweak("win.start.hide-taskview").unwrap().clone();
+        tweak.operation = registry(vec![
+            set_dword(RegistryHive::CurrentUser, &key, "First", 1),
+            set_dword(RegistryHive::CurrentUser, &key, "Second", 2),
+        ]);
+        let item = ExecutionItem {
+            tweak,
+            before_state: CapturedState::WinRegistry { values: Vec::new() },
+            restore_state: CapturedState::WinRegistry { values: Vec::new() },
+            desired_enabled: false,
+            restore: false,
+        };
+        let (script, _) = apply_script(&[(0, &item)]);
+        let path = ps_quote(&format!("HKCU:\\{key}"));
+        let script = format!(
+            "New-Item -Path {path} | Out-Null; New-Item -Path (Join-Path {path} 'Sub') | Out-Null; Set-ItemProperty -Path {path} -Name 'Other' -Value 7\n{script}\n$k = Get-Item -Path {path}; Write-Output (@($k.GetValue('Other'), $k.GetValue('First'), $k.GetValue('Second'), $k.SubKeyCount) -join ','); Remove-Item -Path {path} -Recurse -Force"
+        );
+        let output = crate::process::command(POWERSHELL)
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-EncodedCommand",
+                &encode_utf16_base64(&script),
+            ])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8_lossy(&output.stdout).trim(), "7,1,2,1");
     }
 
     #[test]

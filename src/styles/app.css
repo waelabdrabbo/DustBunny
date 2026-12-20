@@ -7285,6 +7285,7 @@ button.chip:hover:not(:disabled) svg {
 }
 
 .result-icon {
+  flex: 0 0 auto;
   inline-size: 44px;
   block-size: 44px;
   border-radius: 50%;

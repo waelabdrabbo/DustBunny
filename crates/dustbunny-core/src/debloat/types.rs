@@ -251,6 +251,15 @@ impl RegistryValueSpec {
     pub fn path(&self) -> String {
         format!("{}\\{}", self.hive.short(), self.key)
     }
+
+    /// Windows lets a standard token read the current user's policy keys but
+    /// not write them, so those values need the same approval as `HKLM`.
+    pub fn requires_admin(&self) -> bool {
+        let key = self.key.to_ascii_lowercase();
+        self.hive == RegistryHive::LocalMachine
+            || key.starts_with("software\\policies\\")
+            || key.starts_with("software\\microsoft\\windows\\currentversion\\policies\\")
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]

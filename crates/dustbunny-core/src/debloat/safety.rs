@@ -574,9 +574,9 @@ pub fn expected_admin(tweak: &Tweak) -> bool {
         Operation::MacOs(MacOperation::Launchd(op)) => op.domain != LaunchdDomain::Gui,
         Operation::MacOs(MacOperation::SpotlightIndex) => true,
         Operation::MacOs(MacOperation::Defaults(_)) => false,
-        Operation::Windows(WindowsOperation::Registry { values }) => values
-            .iter()
-            .any(|spec| spec.hive == RegistryHive::LocalMachine),
+        Operation::Windows(WindowsOperation::Registry { values }) => {
+            values.iter().any(|spec| spec.requires_admin())
+        }
         Operation::Windows(WindowsOperation::Appx(op)) => op.remove_provisioned,
         Operation::Windows(WindowsOperation::Service(_)) => true,
         Operation::Windows(WindowsOperation::ScheduledTask(_)) => true,

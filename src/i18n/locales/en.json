@@ -1842,7 +1842,11 @@
     "resultChanges": "Applied changes",
     "resultRestored": "Restored settings",
     "resultRestartHint": "{{action}} to finish applying these changes.",
-    "resultNoChanges": "No settings needed changing."
+    "resultNoChanges": "No settings needed changing.",
+    "resultApplyFailed_one": "1 change could not be applied.",
+    "resultApplyFailed_other": "{{count}} changes could not be applied.",
+    "resultRestoreFailed_one": "1 setting could not be restored.",
+    "resultRestoreFailed_other": "{{count}} settings could not be restored."
   },
   "extensions": {
     "paneToggle": "Inspector view",

@@ -723,6 +723,11 @@ describe("DebloatPage", () => {
     expect(
       within(dialog).getByText(/to finish applying these changes/),
     ).toBeInTheDocument();
+    expect(
+      within(dialog)
+        .getByText(/to finish applying these changes/)
+        .closest(".dialog-body"),
+    ).toBeNull();
     expect(dialog.querySelector(".result-icon")).not.toHaveClass("is-error");
 
     await user.click(
@@ -765,6 +770,10 @@ describe("DebloatPage", () => {
     expect(
       within(dialog).getByText("Apple diagnostics daemon is protected"),
     ).toBeInTheDocument();
+    expect(
+      within(dialog).getByText("1 change could not be applied."),
+    ).toBeInTheDocument();
+    expect(within(dialog).queryByText(/could not be removed/)).toBeNull();
     expect(dialog.querySelector(".result-icon")).toHaveClass("is-error");
     expect(within(dialog).queryByText("Applied changes")).toBeNull();
     expect(
