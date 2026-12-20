@@ -13,6 +13,7 @@ mod open;
 mod quick_look;
 mod quick_search;
 mod shell_integration;
+mod snap_layouts;
 mod state;
 mod trash_watch;
 mod tray;
@@ -329,6 +330,8 @@ fn main() {
             quick_search::quick_search_fit,
             quick_search::quick_search_reveal,
             quick_search::quick_search_handoff,
+            snap_layouts::snap_layouts_track,
+            snap_layouts::snap_layouts_dismiss,
             commands::trash_open,
             commands::trash_info,
             commands::trash_overview,

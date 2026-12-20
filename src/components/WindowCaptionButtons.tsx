@@ -5,9 +5,10 @@ import { CopyIcon, MinusIcon, SquareIcon, XIcon } from "@phosphor-icons/react";
 import { isTauri } from "@/lib/api";
 import { drawsCaptionButtons } from "@/lib/platform";
 import { useAppStore } from "@/lib/store";
-import { showSnapLayouts } from "@/lib/window";
+import { dismissSnapLayouts, showSnapLayouts } from "@/lib/window";
 
 const SNAP_HOVER_MS = 620;
+const SNAP_DISMISS_MS = 200;
 
 const GLYPH = {
   minimize: "",
@@ -34,6 +35,8 @@ function CaptionButtons({ linux }: { linux: boolean }) {
   const snapTimer = useRef<ReturnType<typeof setTimeout> | undefined>(
     undefined,
   );
+  const snapOpen = useRef(false);
+  const maximizeRef = useRef<HTMLButtonElement>(null);
 
   useEffect(() => {
     const win = getCurrentWindow();
@@ -59,13 +62,40 @@ function CaptionButtons({ linux }: { linux: boolean }) {
       .catch(() => {});
     win
       .onFocusChanged(({ payload }) => {
-        if (!disposed) setFocused(payload);
+        if (disposed) return;
+        setFocused(payload);
+        if (payload) snapOpen.current = false;
       })
       .then(keep)
       .catch(() => {});
+    let dismissTimer: ReturnType<typeof setTimeout> | undefined;
+    const holdSnap = () => {
+      clearTimeout(dismissTimer);
+      dismissTimer = undefined;
+    };
+    const closeSnapOnReturn = (event: PointerEvent) => {
+      if (!snapOpen.current) return;
+      if (maximizeRef.current?.contains(event.target as Node)) {
+        holdSnap();
+        return;
+      }
+      if (dismissTimer !== undefined) return;
+      dismissTimer = setTimeout(() => {
+        dismissTimer = undefined;
+        if (!snapOpen.current) return;
+        snapOpen.current = false;
+        void dismissSnapLayouts();
+      }, SNAP_DISMISS_MS);
+    };
+    const root = document.documentElement;
+    document.addEventListener("pointermove", closeSnapOnReturn);
+    root.addEventListener("mouseleave", holdSnap);
     return () => {
       disposed = true;
       clearTimeout(snapTimer.current);
+      holdSnap();
+      document.removeEventListener("pointermove", closeSnapOnReturn);
+      root.removeEventListener("mouseleave", holdSnap);
       for (const unlisten of unlisteners) unlisten();
       delete document.documentElement.dataset.windowMaximized;
     };
@@ -128,6 +158,7 @@ function CaptionButtons({ linux }: { linux: boolean }) {
         <span aria-hidden="true">{GLYPH.minimize}</span>
       </button>
       <button
+        ref={maximizeRef}
         type="button"
         tabIndex={-1}
         className="window-caption-button"
@@ -135,7 +166,10 @@ function CaptionButtons({ linux }: { linux: boolean }) {
         onPointerEnter={() => {
           cancelSnap();
           snapTimer.current = setTimeout(
-            () => void showSnapLayouts(),
+            () =>
+              void showSnapLayouts().then(() => {
+                snapOpen.current = true;
+              }),
             SNAP_HOVER_MS,
           );
         }}

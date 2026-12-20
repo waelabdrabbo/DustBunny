@@ -9,12 +9,25 @@ export function appReady(): Promise<void> {
     : Promise.resolve();
 }
 
-/** Opens the Windows 11 Snap Layouts flyout for the focused window. */
+/**
+ * Opens the Windows 11 Snap Layouts flyout for the focused window and records
+ * it, so `dismissSnapLayouts` can close it again.
+ */
 export async function showSnapLayouts(): Promise<void> {
   if (!isTauri()) return;
   await getCurrentWindow()
     .setFocus()
     .then(() => invoke("plugin:decorum|show_snap_overlay"))
+    .then(() => new Promise((resolve) => setTimeout(resolve, 150)))
+    .then(() => invoke("snap_layouts_track"))
+    .catch(() => {});
+}
+
+/** Closes the flyout `showSnapLayouts` opened, if it is still in front. */
+export function dismissSnapLayouts(): Promise<void> {
+  if (!isTauri()) return Promise.resolve();
+  return invoke("snap_layouts_dismiss")
+    .then(() => undefined)
     .catch(() => {});
 }
 
