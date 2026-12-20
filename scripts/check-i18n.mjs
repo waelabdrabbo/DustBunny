@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
 
-const root = new URL("..", import.meta.url).pathname;
+const root = fileURLToPath(new URL("..", import.meta.url));
 const dir = join(root, "src/i18n/locales");
 const files = readdirSync(dir)
   .filter((file) => file.endsWith(".json"))
