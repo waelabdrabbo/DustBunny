@@ -604,6 +604,31 @@ html[data-platform="linux"][data-window-maximized="true"] .app-window::after {
   content: none;
 }
 
+html[data-platform="linux"]
+  :is(
+    .app-shell > .window-drag-strip,
+    .rail,
+    .rail-toggle,
+    .rail-brand,
+    .rail-mark,
+    .rail-wordmark,
+    .rail-link span,
+    .rail-utility-row,
+    .rail-version,
+    .search-launcher-label,
+    .search-launcher .kbd
+  ) {
+  transition: none;
+}
+
+html[data-platform="linux"] .rail-link {
+  transition-property: background-color, color;
+}
+
+html[data-platform="linux"] .search-launcher {
+  transition-property: background-color, box-shadow, border-color, color;
+}
+
 html[data-material="vibrancy"] body {
   background: var(--bg);
 }

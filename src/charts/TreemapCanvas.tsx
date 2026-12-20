@@ -8,6 +8,7 @@ import {
   useState,
 } from "react";
 import { hierarchy, treemap, treemapSquarify } from "d3-hierarchy";
+import { flushSync } from "react-dom";
 import { useTranslation } from "react-i18next";
 import {
   cn,
@@ -16,6 +17,7 @@ import {
   percentOf,
   shortName,
 } from "@/lib/format";
+import { detectOs } from "@/lib/platform";
 import { useReducedMotion } from "@/lib/useReducedMotion";
 import type { ChartLens, ChartMetric, LayoutNode } from "@/lib/types";
 import {
@@ -297,16 +299,20 @@ const TreemapCanvas = memo(function TreemapCanvas({
   useEffect(() => {
     const host = hostRef.current;
     if (!host) return;
+    const redrawsAtOnce = detectOs() === "linux";
     const observer = new ResizeObserver((entries) => {
       const entry = entries[0];
       if (!entry) return;
       const width = Math.floor(entry.contentRect.width);
       const height = Math.floor(entry.contentRect.height);
-      setSize((current) =>
-        current.width === width && current.height === height
-          ? current
-          : { width, height },
-      );
+      const resize = () =>
+        setSize((current) =>
+          current.width === width && current.height === height
+            ? current
+            : { width, height },
+        );
+      if (redrawsAtOnce) flushSync(resize);
+      else resize();
     });
     observer.observe(host);
     return () => observer.disconnect();
