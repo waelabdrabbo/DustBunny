@@ -619,6 +619,20 @@ impl Tree {
         }
     }
 
+    /// Derive every partial mark again from the folders still refused.
+    pub fn refresh_partial(&mut self) {
+        let mut refused = Vec::new();
+        for (id, node) in self.nodes.iter_mut().enumerate() {
+            node.flags &= !FLAG_PARTIAL;
+            if !node.dead && node.flags & FLAG_DENIED != 0 {
+                refused.push(id as NodeId);
+            }
+        }
+        for id in refused {
+            self.mark_partial_up(id);
+        }
+    }
+
     pub fn set_denied(&mut self, id: NodeId) {
         if let Some(node) = self.nodes.get_mut(id as usize) {
             node.flags |= FLAG_DENIED;

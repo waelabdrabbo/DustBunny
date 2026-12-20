@@ -19,6 +19,7 @@ pub mod dir_win;
 pub mod disk_health;
 pub mod domain_cleaners;
 pub mod duplicates;
+pub mod elevated;
 pub mod error;
 pub mod export;
 pub mod filetypes;

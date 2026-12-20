@@ -17,8 +17,11 @@ use std::time::Duration;
 #[derive(Debug, Args)]
 pub struct ScanArgs {
     /// Directories or volumes to scan.
-    #[arg(required = true, value_name = "PATH")]
+    #[arg(required_unless_present = "paths_from", value_name = "PATH")]
     pub paths: Vec<PathBuf>,
+    /// Read more paths from a file, one encoded path per line.
+    #[arg(long, hide = true, value_name = "FILE")]
+    pub paths_from: Option<PathBuf>,
     /// Tree depth in terminal and JSON output.
     #[arg(long, default_value_t = 2)]
     pub depth: usize,
@@ -53,7 +56,7 @@ pub fn run(store: &SnapshotStore, args: ScanArgs, _no_color: bool) -> dustbunny_
     options.cross_filesystems = args.cross_filesystems;
     options.live_updates = true;
     let request = ScanRequest {
-        roots: args.paths.clone(),
+        roots: requested_paths(&args)?,
         options,
     };
     let prepared = prepare_scan(request)?;
@@ -178,6 +181,19 @@ pub fn run(store: &SnapshotStore, args: ScanArgs, _no_color: bool) -> dustbunny_
     }
     println!();
     Ok(0)
+}
+
+fn requested_paths(args: &ScanArgs) -> dustbunny_core::Result<Vec<PathBuf>> {
+    let mut paths = args.paths.clone();
+    if let Some(file) = &args.paths_from {
+        for line in std::fs::read_to_string(file)?.lines() {
+            let path = dustbunny_core::store::decode_path(line)?;
+            if path.is_dir() {
+                paths.push(path);
+            }
+        }
+    }
+    Ok(paths)
 }
 
 fn tree_json(tree: &Tree, id: NodeId, depth: usize, top: usize, is_root: bool) -> Value {

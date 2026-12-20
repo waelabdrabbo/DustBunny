@@ -1666,21 +1666,24 @@ fn start_scan(
         .spawn(move || {
             let progress_view = Arc::clone(&view_for_thread);
             let progress_app = app_handle.clone();
-            let outcome = if prepared.options.privileged {
-                run_privileged_scan(&prepared)
-            } else {
-                run_scan(&prepared, move |progress| {
-                    progress_view.set_progress(progress.clone());
-                    let _ = progress_app.emit(
-                        "scan-progress",
-                        json!({
-                            "scan_id": progress_view.id,
-                            "progress": progress,
-                        }),
-                    );
-                })
+            let on_progress = move |progress: &ScanProgress| {
+                progress_view.set_progress(progress.clone());
+                let _ = progress_app.emit(
+                    "scan-progress",
+                    json!({
+                        "scan_id": progress_view.id,
+                        "progress": progress,
+                    }),
+                );
             };
-            match outcome {
+            let outcome = if prepared.options.privileged {
+                run_privileged_scan(&prepared, on_progress, |targets| {
+                    scan_elevated(&prepared, targets)
+                })
+            } else {
+                run_scan(&prepared, on_progress)
+            };
+            match outcome.and_then(|outcome| require_readable(&prepared, outcome)) {
                 Ok(outcome) => {
                     view_for_thread.set_progress(outcome.progress.clone());
                     view_for_thread.set_status(outcome.status);
@@ -6859,7 +6862,7 @@ fn posix_shell_quote(value: &str) -> String {
 
 fn build_privileged_scan_args(
     data_dir: &Path,
-    roots: &[PathBuf],
+    paths_file: &Path,
     options: &ScanOptions,
 ) -> Vec<String> {
     let mut args = vec![
@@ -6877,9 +6880,8 @@ fn build_privileged_scan_args(
         args.push("--exclude".to_owned());
         args.push(pattern.clone());
     }
-    for root in roots {
-        args.push(root.display().to_string());
-    }
+    args.push("--paths-from".to_owned());
+    args.push(paths_file.display().to_string());
     args
 }
 
@@ -7090,18 +7092,101 @@ fn wait_for_privileged_child(
     Ok(PrivilegedWait::Canceled { stopped: false })
 }
 
+/// Folders that administrator rights may open. macOS answers `EPERM` for a
+/// folder its privacy controls protect, and those refuse root as well.
+fn elevation_targets(prepared: &dustbunny_core::scan::PreparedScan) -> Vec<PathBuf> {
+    let refused = prepared
+        .tree
+        .read()
+        .map(|tree| dustbunny_core::elevated::refused_dirs(&tree))
+        .unwrap_or_default();
+    refused
+        .into_iter()
+        .filter(|path| match std::fs::read_dir(path) {
+            Ok(_) => true,
+            Err(err) => {
+                err.kind() == std::io::ErrorKind::PermissionDenied
+                    && !(cfg!(target_os = "macos") && err.raw_os_error() == Some(1))
+            }
+        })
+        .collect()
+}
+
+/// Scan as this user, then read only the refused folders with administrator
+/// rights. The app holds the Full Disk Access grant and an elevated process
+/// does not inherit it, so elevating the whole scan would lose folders.
 fn run_privileged_scan(
     prepared: &dustbunny_core::scan::PreparedScan,
+    on_progress: impl FnMut(&ScanProgress),
+    elevate: impl FnOnce(&[PathBuf]) -> dustbunny_core::Result<dustbunny_core::store::LoadedSnapshot>,
 ) -> dustbunny_core::Result<dustbunny_core::scan::ScanOutcome> {
+    let mut outcome = run_scan(prepared, on_progress)?;
+    if outcome.status != ScanStatus::Complete {
+        return Ok(outcome);
+    }
+    let targets = elevation_targets(prepared);
+    if targets.is_empty() {
+        return Ok(outcome);
+    }
+    match elevate(&targets) {
+        Ok(elevated) => dustbunny_core::elevated::graft(prepared, &mut outcome, &elevated)?,
+        Err(Error::Canceled) => {}
+        Err(err) => {
+            tracing::warn!(?err, "administrator scan failed");
+            outcome
+                .coverage
+                .issues
+                .insert(0, elevation_issue(&targets[0], &err));
+            outcome.coverage.issue_count += 1;
+        }
+    }
+    Ok(outcome)
+}
+
+fn elevation_issue(path: &Path, err: &Error) -> dustbunny_core::coverage::CoverageIssue {
+    dustbunny_core::coverage::CoverageIssue {
+        path_b64: dustbunny_core::store::encode_path(path),
+        display_path: path.display().to_string(),
+        kind: dustbunny_core::coverage::IssueKind::Other,
+        message: Some(err.to_string()),
+    }
+}
+
+/// A local scan that was refused every folder it tried has nothing to show,
+/// so it failed rather than completed.
+fn require_readable(
+    prepared: &dustbunny_core::scan::PreparedScan,
+    outcome: dustbunny_core::scan::ScanOutcome,
+) -> dustbunny_core::Result<dustbunny_core::scan::ScanOutcome> {
+    let refused = outcome.status == ScanStatus::Complete
+        && !prepared.is_remote()
+        && outcome.progress.dirs_visited == 0
+        && outcome.progress.dirs_denied > 0;
+    if !refused {
+        return Ok(outcome);
+    }
+    let roots: Vec<String> = prepared
+        .roots
+        .iter()
+        .map(|root| root.path.display().to_string())
+        .collect();
+    Err(Error::Permission(roots.join(", ")))
+}
+
+fn scan_elevated(
+    prepared: &dustbunny_core::scan::PreparedScan,
+    targets: &[PathBuf],
+) -> dustbunny_core::Result<dustbunny_core::store::LoadedSnapshot> {
     let exe = std::env::current_exe().map_err(Error::Io)?;
     let staging = std::env::temp_dir().join(format!("dustbunny-privileged-{}", prepared.id));
     std::fs::create_dir_all(&staging).map_err(Error::Io)?;
-    let roots: Vec<PathBuf> = prepared
-        .roots
+    let paths_file = staging.join("paths");
+    let encoded: Vec<String> = targets
         .iter()
-        .map(|root| root.path.clone())
+        .map(|path| dustbunny_core::store::encode_path(path))
         .collect();
-    let args = build_privileged_scan_args(&staging, &roots, &prepared.options);
+    std::fs::write(&paths_file, encoded.join("\n")).map_err(Error::Io)?;
+    let args = build_privileged_scan_args(&staging, &paths_file, &prepared.options);
     let stdout_path = staging.join("privileged-scan.stdout");
     let stderr_path = staging.join("privileged-scan.stderr");
 
@@ -7133,7 +7218,7 @@ fn run_privileged_scan(
         }
     };
 
-    let result = (|| -> dustbunny_core::Result<dustbunny_core::scan::ScanOutcome> {
+    let result = (|| -> dustbunny_core::Result<dustbunny_core::store::LoadedSnapshot> {
         if !status.success() {
             let stderr = std::fs::read_to_string(&stderr_path)
                 .unwrap_or_default()
@@ -7160,53 +7245,7 @@ fn run_privileged_scan(
         let latest = snapshots
             .first()
             .ok_or_else(|| Error::internal("administrator scan produced no snapshot"))?;
-        let loaded = temp_store.load(&latest.id)?;
-        let progress = ScanProgress {
-            status: loaded.meta.status,
-            dirs_visited: loaded.coverage.counts.dirs_visited,
-            dirs_denied: loaded.coverage.counts.dirs_denied,
-            dirs_errored: loaded.coverage.counts.dirs_errored,
-            files: loaded.coverage.counts.files,
-            symlinks: loaded.coverage.counts.symlinks,
-            special: loaded.coverage.counts.special,
-            hardlinks: loaded.coverage.counts.hardlinks,
-            cow_clones: loaded.coverage.counts.cow_clones,
-            cow_shared_bytes: loaded.coverage.counts.cow_shared_bytes,
-            placeholders: loaded.coverage.counts.placeholders,
-            excluded_entries: loaded.coverage.counts.excluded_entries,
-            skipped_mounts: loaded.coverage.counts.skipped_mounts,
-            errors: loaded.coverage.counts.errors,
-            current_path: String::new(),
-            elapsed_ms: loaded.coverage.duration_ms,
-            files_per_sec: if loaded.coverage.duration_ms > 0 {
-                loaded.coverage.counts.files as f64 / (loaded.coverage.duration_ms as f64 / 1000.0)
-            } else {
-                0.0
-            },
-            logical: loaded.tree.total_logical,
-            allocated: loaded.tree.total_allocated,
-            total_files: loaded.tree.total_files,
-            total_dirs: loaded.tree.total_dirs,
-            dirs_pending: 0,
-            expected_bytes: 0,
-        };
-        {
-            let mut tree = prepared
-                .tree
-                .write()
-                .map_err(|_| Error::internal("scan tree lock poisoned"))?;
-            *tree = loaded.tree;
-        }
-        if let Ok(mut slot) = prepared.progress.lock() {
-            *slot = progress.clone();
-        }
-        Ok(dustbunny_core::scan::ScanOutcome {
-            scan_id: prepared.id.to_string(),
-            status: loaded.meta.status,
-            progress,
-            duration_ms: loaded.coverage.duration_ms,
-            coverage: loaded.coverage,
-        })
+        temp_store.load(&latest.id)
     })();
 
     let _ = std::fs::remove_dir_all(&staging);
@@ -7479,7 +7518,7 @@ mod privileged_scan_tests {
         };
         let args = build_privileged_scan_args(
             Path::new("/tmp/db data"),
-            &[PathBuf::from("/Users/o'neil/Work")],
+            Path::new("/Users/o'neil/paths"),
             &opts,
         );
         assert_eq!(args[0], "scan");
@@ -7679,6 +7718,95 @@ mod privileged_scan_tests {
             other => panic!("the child finishes on its own: {other:?}"),
         }
         let _ = std::fs::remove_dir_all(&staging);
+    }
+
+    #[cfg(unix)]
+    struct LockedFixture {
+        dir: PathBuf,
+        locked: PathBuf,
+    }
+
+    #[cfg(unix)]
+    impl LockedFixture {
+        fn new(label: &str) -> Option<Self> {
+            let dir = staging_dir(label);
+            let locked = dir.join("locked");
+            std::fs::create_dir_all(&locked).unwrap();
+            std::fs::write(locked.join("inside.bin"), vec![1u8; 9000]).unwrap();
+            std::fs::write(dir.join("open.bin"), vec![1u8; 5000]).unwrap();
+            let fixture = Self { dir, locked };
+            fixture.lock(0o000);
+            std::fs::read_dir(&fixture.locked)
+                .is_err()
+                .then_some(fixture)
+        }
+
+        fn lock(&self, mode: u32) {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&self.locked, std::fs::Permissions::from_mode(mode)).unwrap();
+        }
+    }
+
+    #[cfg(unix)]
+    impl Drop for LockedFixture {
+        fn drop(&mut self) {
+            self.lock(0o755);
+            let _ = std::fs::remove_dir_all(&self.dir);
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn an_admin_scan_reports_progress_and_elevates_only_refused_folders() {
+        let Some(fixture) = LockedFixture::new("admin-targets") else {
+            return;
+        };
+        let prepared = prepare_scan(ScanRequest::new(vec![fixture.dir.clone()])).unwrap();
+        let mut ticks = 0;
+        let mut asked = Vec::new();
+
+        let outcome = run_privileged_scan(
+            &prepared,
+            |_| ticks += 1,
+            |targets| {
+                asked = targets.to_vec();
+                Err(Error::Canceled)
+            },
+        )
+        .unwrap();
+
+        assert!(ticks > 0);
+        assert_eq!(asked.len(), 1);
+        assert!(asked[0].ends_with("locked"), "{asked:?}");
+        assert_eq!(outcome.status, ScanStatus::Complete);
+        assert_eq!(outcome.progress.total_files, 1);
+    }
+
+    #[test]
+    fn an_admin_scan_with_nothing_refused_never_asks() {
+        let dir = staging_dir("admin-open");
+        std::fs::write(dir.join("open.bin"), vec![1u8; 5000]).unwrap();
+        let prepared = prepare_scan(ScanRequest::new(vec![dir.clone()])).unwrap();
+
+        let outcome =
+            run_privileged_scan(&prepared, |_| {}, |_| panic!("nothing needs elevation")).unwrap();
+
+        assert_eq!(outcome.progress.total_files, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_scan_refused_at_its_root_fails_instead_of_completing_empty() {
+        let Some(fixture) = LockedFixture::new("admin-refused") else {
+            return;
+        };
+        let prepared = prepare_scan(ScanRequest::new(vec![fixture.locked.clone()])).unwrap();
+        let outcome = run_scan(&prepared, |_| {}).unwrap();
+
+        let err = require_readable(&prepared, outcome).unwrap_err();
+
+        assert_eq!(err.kind(), ErrorKind::Permission);
     }
 
     #[test]
