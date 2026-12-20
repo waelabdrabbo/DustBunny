@@ -558,16 +558,25 @@ html:is([data-platform="macos"], [data-platform="windows"]) .rail-toggle {
   inset-inline-start: var(--rail-toggle-start);
 }
 
+html:not(:is([data-platform="macos"], [data-platform="windows"])) .rail-toggle {
+  inset-block-start: calc(
+    var(--space-4-5) + (var(--control-lg) - var(--control-sm)) / 2
+  );
+  inset-inline-start: calc(
+    var(--rail-width) - var(--space-3) - var(--control-sm)
+  );
+}
+
 html:not(:is([data-platform="macos"], [data-platform="windows"]))
   .app-shell.rail-collapsed
   .rail-toggle {
-  inset-inline-start: 28px;
+  inset-inline-start: calc((64px - var(--control-sm)) / 2);
 }
 
 html:not(:is([data-platform="macos"], [data-platform="windows"]))
   .rail.is-collapsed
   .rail-brand {
-  margin-block-start: 30px;
+  margin-block-start: calc(var(--control-sm) + var(--space-2));
 }
 
 .rail {
@@ -3191,29 +3200,29 @@ input[type="radio"]:active:not(:disabled) {
 
 .chart-hint {
   position: absolute;
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
   z-index: 2;
   inset-block-end: 14px;
   inset-inline: 0;
   inline-size: max-content;
   max-inline-size: calc(100% - 24px);
   margin-inline: auto;
-  padding-block: var(--space-1-5);
-  padding-inline: var(--space-3) var(--space-1-5);
+  padding-block: var(--space-1);
+  padding-inline: var(--space-3) var(--space-1);
   border: 0;
   border-radius: var(--radius-pill);
   background: var(--surface-raised);
+  box-shadow: var(--shadow-raised);
   color: var(--muted);
   font-size: var(--fs-micro);
-  pointer-events: none;
+  line-height: var(--lh-tight);
+  pointer-events: auto;
 }
 
 .chart-hint span {
-  display: inline-block;
-  vertical-align: middle;
-}
-
-.chart-hint button {
-  pointer-events: auto;
+  min-inline-size: 0;
 }
 
 /* Live scan status floats over the chart: it leaves the flow entirely, so the

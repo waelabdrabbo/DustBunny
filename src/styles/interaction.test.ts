@@ -43,10 +43,8 @@ describe("button skin", () => {
     );
   });
 
-  it("keeps chart-hint dismiss button clickable", () => {
-    expect(appCss).toMatch(
-      /\.chart-hint\s+button\s*\{[^}]*pointer-events:\s*auto/,
-    );
+  it("keeps the chart hint between the pointer and the chart", () => {
+    expect(appCss).toMatch(/\.chart-hint\s*\{[^}]*pointer-events:\s*auto/);
   });
 
   it("keeps the scan overlay between the pointer and the chart", () => {
