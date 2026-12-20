@@ -1,7 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Fragment, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
-import { PushPinIcon, TrashIcon } from "@phosphor-icons/react";
+import {
+  FolderIcon,
+  GlobeSimpleIcon,
+  HardDriveIcon,
+  PushPinIcon,
+  TrashIcon,
+} from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
 import { useNavigate } from "react-router-dom";
 import { api, isTauri } from "@/lib/api";
@@ -15,7 +21,7 @@ import {
   formatPercent,
   signedText,
 } from "@/lib/format";
-import { runsByLocation } from "@/lib/history";
+import { locationKey, runsByLocation, volumeLocationKeys } from "@/lib/history";
 import { volumeName } from "@/lib/volumes";
 import { liveLabelKey, liveState } from "@/lib/live";
 import { useHeldValue } from "@/lib/useHeldValue";
@@ -40,6 +46,7 @@ import { LiveMark } from "@/components/LiveMark";
 import TextButton from "@/components/TextButton";
 import Tag from "@/components/Tag";
 import RowFeedback from "@/components/RowFeedback";
+import RowMark from "@/components/RowMark";
 import LoadingState from "@/components/LoadingState";
 import type { HistoryEntry } from "@/lib/types";
 
@@ -80,6 +87,11 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
 
   const scans = useMemo(() => history.data ?? [], [history.data]);
   const locations = useMemo(() => [...runsByLocation(scans).values()], [scans]);
+  const driveKeys = useMemo(
+    () =>
+      volumeLocationKeys((volumes.data ?? []).map((volume) => volume.mount)),
+    [volumes.data],
+  );
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null);
   const rowActionRefs = useRef(new Map<string, HTMLButtonElement>());
   const changeMenu = (
@@ -264,46 +276,59 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
                         aria-label={`${action}: ${rootsLabel} — ${formatBytes(scan.totals.allocated, locale)}`}
                         onClick={() => openScan(scan)}
                       />
-                      <span className="history-table-cell history-table-identity">
-                        <span className="history-table-path">
-                          {runs.some((run) => run.pinned) ? (
-                            <>
-                              <PushPinIcon
-                                size={12}
-                                className="history-table-pin"
-                                aria-hidden="true"
-                              />
-                              <span className="sr-only">
-                                {t("history.pinned")}
-                              </span>
-                            </>
-                          ) : null}
-                          <span aria-hidden="true">{shownRoots}</span>
-                        </span>
-                        <span className="history-table-sub">
-                          {remote && scan.roots[0] ? (
-                            <Tag tone="quiet">{sourceLabel(scan.roots[0])}</Tag>
-                          ) : null}
-                          <span>{formatDate(scan.created_at, locale)}</span>
-                          <span aria-hidden="true">·</span>
-                          <span>
-                            {t("home.coverageLabel", {
-                              percent: formatPercent(
-                                scan.coverage.scope_completeness,
-                                locale,
-                              ),
-                            })}
+                      <span className="history-table-cell history-table-location">
+                        <RowMark tile size="md">
+                          {remote ? (
+                            <GlobeSimpleIcon size={15} />
+                          ) : driveKeys.has(locationKey(scan)) ? (
+                            <HardDriveIcon size={15} />
+                          ) : (
+                            <FolderIcon size={15} />
+                          )}
+                        </RowMark>
+                        <span className="history-table-identity">
+                          <span className="history-table-path">
+                            {runs.some((run) => run.pinned) ? (
+                              <>
+                                <PushPinIcon
+                                  size={12}
+                                  className="history-table-pin"
+                                  aria-hidden="true"
+                                />
+                                <span className="sr-only">
+                                  {t("history.pinned")}
+                                </span>
+                              </>
+                            ) : null}
+                            <span aria-hidden="true">{shownRoots}</span>
                           </span>
-                          {scan.coverage.confidence !== "high" ? (
-                            <span
-                              className={cn(
-                                "history-table-confidence",
-                                scan.coverage.confidence,
-                              )}
-                            >
-                              {t(`coverage.${scan.coverage.confidence}`)}
+                          <span className="history-table-sub">
+                            {remote && scan.roots[0] ? (
+                              <Tag tone="quiet">
+                                {sourceLabel(scan.roots[0])}
+                              </Tag>
+                            ) : null}
+                            <span>{formatDate(scan.created_at, locale)}</span>
+                            <span aria-hidden="true">·</span>
+                            <span>
+                              {t("home.coverageLabel", {
+                                percent: formatPercent(
+                                  scan.coverage.scope_completeness,
+                                  locale,
+                                ),
+                              })}
                             </span>
-                          ) : null}
+                            {scan.coverage.confidence !== "high" ? (
+                              <span
+                                className={cn(
+                                  "history-table-confidence",
+                                  scan.coverage.confidence,
+                                )}
+                              >
+                                {t(`coverage.${scan.coverage.confidence}`)}
+                              </span>
+                            ) : null}
+                          </span>
                         </span>
                       </span>
                       <span className="history-table-cell history-table-size">
@@ -340,13 +365,14 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
                                 formatBytes(Math.abs(delta), locale),
                               )}
                         </strong>
-                        {delta != null && delta !== 0 ? (
-                          <small>{t("home.changeVsPrevious")}</small>
-                        ) : null}
                       </span>
                       <span className="history-table-cell history-table-state">
-                        <LiveMark state={scanLive} />
-                        {t(liveLabelKey(scanLive))}
+                        {scanLive === "record_only" ? null : (
+                          <>
+                            <LiveMark state={scanLive} />
+                            {t(liveLabelKey(scanLive))}
+                          </>
+                        )}
                       </span>
                       <span className="history-table-cell history-table-actions">
                         <TextButton

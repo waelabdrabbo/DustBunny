@@ -892,7 +892,7 @@ describe("HomePage disk runs", () => {
     renderHome();
 
     expect(
-      await screen.findByText("Volume scans are shown on their disks above."),
+      await screen.findByText("Drive scans show on their disk above."),
     ).toBeInTheDocument();
     expect(document.querySelectorAll(".recent-row")).toHaveLength(0);
     expect(screen.getByRole("button", { name: "History" })).toBeInTheDocument();
@@ -1240,7 +1240,7 @@ describe("HomePage start panel", () => {
       await screen.findByRole("button", { name: /Downloads/ }),
     ).toBeInTheDocument();
     expect(
-      await screen.findByRole("heading", { name: /Recent scans/i }),
+      await screen.findByRole("heading", { name: /Recent folders/i }),
     ).toBeInTheDocument();
     expect(
       await screen.findByText(i18n.t("home.noScansBody"), { exact: false }),

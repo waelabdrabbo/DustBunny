@@ -809,6 +809,16 @@ html:not(
   gap: var(--space-1);
 }
 
+.history-table-identity {
+  min-inline-size: 0;
+}
+
+.history-table-location {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2-5);
+}
+
 .rail-link {
   display: flex;
   align-items: center;
@@ -4660,6 +4670,10 @@ input[type="radio"]:active:not(:disabled) {
   text-align: end;
 }
 
+.history-table-head > span:first-child {
+  padding-inline-start: calc(28px + var(--space-2-5));
+}
+
 .history-table-row {
   position: relative;
   display: grid;
@@ -4758,12 +4772,6 @@ input[type="radio"]:active:not(:disabled) {
   font-variant-numeric: tabular-nums;
   font-size: var(--fs-body);
   font-weight: 500;
-}
-
-.history-table-change small {
-  display: block;
-  color: var(--muted);
-  font-size: var(--fs-micro);
 }
 
 .history-table-state {

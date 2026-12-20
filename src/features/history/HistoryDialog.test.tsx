@@ -152,7 +152,7 @@ describe("HistoryDialog", () => {
     expect(await screen.findByText("No saved scans yet.")).toBeInTheDocument();
     expect(screen.queryByText("Location")).not.toBeInTheDocument();
     expect(screen.queryByText("Size")).not.toBeInTheDocument();
-    expect(screen.queryByText("Change")).not.toBeInTheDocument();
+    expect(screen.queryByText("Since last scan")).not.toBeInTheDocument();
     expect(screen.queryByText("State")).not.toBeInTheDocument();
   });
 
@@ -226,7 +226,13 @@ describe("HistoryDialog", () => {
     expect(rows[0]!.querySelector(".live-dot")).toBeNull();
     expect(within(rows[1]!).getByText("Live")).toBeInTheDocument();
     expect(rows[1]!.querySelectorAll(".live-dot")).toHaveLength(1);
-    expect(within(rows[2]!).getByText("Summary only")).toBeInTheDocument();
+    expect(
+      rows[2]!.querySelector(".history-table-state"),
+    ).toBeEmptyDOMElement();
+    expect(rows[2]).not.toHaveTextContent("Summary only");
+    expect(
+      within(rows[2]!).getAllByRole("button", { name: /^Scan again/ }).length,
+    ).toBeGreaterThan(0);
   });
 
   it("compares each card with its own location's previous run", async () => {
