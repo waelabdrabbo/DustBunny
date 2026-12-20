@@ -28,6 +28,7 @@ const WIDTH: f64 = 640.0;
 const INITIAL_HEIGHT: f64 = 420.0;
 const MIN_HEIGHT: f64 = 96.0;
 const MAX_HEIGHT: f64 = 640.0;
+const RESIZE_DURATION: Duration = Duration::from_millis(180);
 
 static LAUNCHED_FOR_PANEL: AtomicBool = AtomicBool::new(false);
 static SHOWN: AtomicBool = AtomicBool::new(false);
@@ -213,8 +214,12 @@ pub fn quick_search_hide(app: AppHandle) {
 }
 
 #[tauri::command]
-pub fn quick_search_fit(app: AppHandle, height: f64) {
-    native::set_height(&app, height.clamp(MIN_HEIGHT, max_height()));
+pub fn quick_search_fit(app: AppHandle, height: f64, animate: Option<bool>) {
+    native::set_height(
+        &app,
+        height.clamp(MIN_HEIGHT, max_height()),
+        animate.unwrap_or(false),
+    );
 }
 
 #[tauri::command]
@@ -237,9 +242,9 @@ pub fn quick_search_handoff(app: AppHandle, handoff: serde_json::Value) -> ApiRe
 
 #[cfg(target_os = "macos")]
 mod macos {
-    use super::{INITIAL_HEIGHT, LABEL, TITLE, URL, WIDTH};
-    use objc2::msg_send;
+    use super::{INITIAL_HEIGHT, LABEL, RESIZE_DURATION, TITLE, URL, WIDTH};
     use objc2::runtime::AnyObject;
+    use objc2::{class, msg_send};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
     use tauri::{
         AppHandle, PhysicalPosition, TitleBarStyle, WebviewUrl, WebviewWindow, WebviewWindowBuilder,
@@ -337,7 +342,9 @@ mod macos {
     }
 
     /// Resizes the panel with its top edge fixed; AppKit frames grow upward.
-    pub fn set_height(app: &AppHandle, height: f64) {
+    /// The animator retargets an animation already in flight, and a
+    /// zero-length one cancels it before an immediate resize.
+    pub fn set_height(app: &AppHandle, height: f64, animate: bool) {
         let Some(panel) = panel(app) else {
             return;
         };
@@ -352,7 +359,24 @@ mod macos {
                 NSPoint::new(frame.origin.x, top - height),
                 NSSize::new(frame.size.width, height),
             );
-            let _: () = msg_send![ns_panel, setFrame: next, display: true];
+            let duration = if animate {
+                RESIZE_DURATION.as_secs_f64()
+            } else {
+                0.0
+            };
+            let _: () = msg_send![class!(NSAnimationContext), beginGrouping];
+            let context: *mut AnyObject = msg_send![class!(NSAnimationContext), currentContext];
+            if let Some(context) = context.as_ref() {
+                let _: () = msg_send![context, setDuration: duration];
+            }
+            let animator: *mut AnyObject = msg_send![ns_panel, animator];
+            if let Some(animator) = animator.as_ref() {
+                let _: () = msg_send![animator, setFrame: next, display: true];
+            }
+            let _: () = msg_send![class!(NSAnimationContext), endGrouping];
+            if !animate {
+                let _: () = msg_send![ns_panel, setFrame: next, display: true];
+            }
         }
     }
 
@@ -381,7 +405,7 @@ mod macos {
             let _ = window.set_position(position);
         }
         let current: NSRect = unsafe { msg_send![panel.as_panel(), frame] };
-        set_height(app, current.size.height.min(max));
+        set_height(app, current.size.height.min(max), false);
         if hidden_until_ready {
             set_alpha(app, 0.0);
         }
@@ -406,7 +430,9 @@ mod macos {
 
 #[cfg(not(target_os = "macos"))]
 mod portable {
-    use super::{INITIAL_HEIGHT, LABEL, TITLE, URL, WIDTH};
+    use super::{INITIAL_HEIGHT, LABEL, RESIZE_DURATION, TITLE, URL, WIDTH};
+    use std::sync::atomic::{AtomicU64, Ordering};
+    use std::time::{Duration, Instant};
     use tauri::{
         AppHandle, LogicalSize, Manager, PhysicalPosition, WebviewUrl, WebviewWindow,
         WebviewWindowBuilder, WindowEvent,
@@ -445,11 +471,54 @@ mod portable {
         Ok(())
     }
 
+    static RESIZE_GEN: AtomicU64 = AtomicU64::new(0);
+
+    fn logical_height(window: &WebviewWindow) -> Option<f64> {
+        let scale = window.scale_factor().ok()?;
+        let size = window.inner_size().ok()?;
+        Some(f64::from(size.height) / scale)
+    }
+
     /// Window origins are the top-left corner here, so a resize keeps the top.
-    pub fn set_height(app: &AppHandle, height: f64) {
-        if let Some(window) = window(app) {
-            let _ = window.set_size(LogicalSize::new(WIDTH, height));
+    /// Each step lands on the main thread behind a generation check, so a
+    /// newer resize always wins over a step still in flight. WebKitGTK paints
+    /// blank frames while a window resizes repeatedly, so Linux snaps.
+    pub fn set_height(app: &AppHandle, height: f64, animate: bool) {
+        let generation = RESIZE_GEN.fetch_add(1, Ordering::SeqCst).wrapping_add(1);
+        let Some(window) = window(app) else {
+            return;
+        };
+        let from = match logical_height(&window) {
+            Some(from) if animate && !cfg!(target_os = "linux") => from,
+            _ => {
+                let _ = window.set_size(LogicalSize::new(WIDTH, height));
+                return;
+            }
+        };
+        if (from - height).abs() < 0.5 {
+            return;
         }
+        std::thread::spawn(move || {
+            let start = Instant::now();
+            loop {
+                if RESIZE_GEN.load(Ordering::SeqCst) != generation {
+                    return;
+                }
+                let t = (start.elapsed().as_secs_f64() / RESIZE_DURATION.as_secs_f64()).min(1.0);
+                let eased = 1.0 - (1.0 - t).powi(3);
+                let step = from + (height - from) * eased;
+                let target = window.clone();
+                let _ = window.run_on_main_thread(move || {
+                    if RESIZE_GEN.load(Ordering::SeqCst) == generation {
+                        let _ = target.set_size(LogicalSize::new(WIDTH, step));
+                    }
+                });
+                if t >= 1.0 {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(8));
+            }
+        });
     }
 
     pub fn reveal(_app: &AppHandle) {}
@@ -468,7 +537,7 @@ mod portable {
         if let Ok(size) = window.inner_size() {
             let height = f64::from(size.height) / scale;
             if height > max {
-                set_height(app, max);
+                set_height(app, max, false);
             }
         }
         window.show()?;
@@ -477,6 +546,7 @@ mod portable {
     }
 
     pub fn hide(app: &AppHandle) {
+        RESIZE_GEN.fetch_add(1, Ordering::SeqCst);
         if let Some(window) = window(app) {
             let _ = window.hide();
         }

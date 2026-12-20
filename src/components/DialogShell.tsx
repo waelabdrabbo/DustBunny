@@ -1,9 +1,5 @@
 import * as Dialog from "@radix-ui/react-dialog";
-import {
-  useEffect,
-  type ComponentPropsWithoutRef,
-  type ReactNode,
-} from "react";
+import { useEffect, type ComponentPropsWithRef, type ReactNode } from "react";
 import { cn } from "@/lib/format";
 import {
   FeedbackProvider,
@@ -17,7 +13,7 @@ import DialogHeader from "./DialogHeader";
 import InlineFeedback from "./InlineFeedback";
 
 type ContentProps = Omit<
-  ComponentPropsWithoutRef<typeof Dialog.Content>,
+  ComponentPropsWithRef<typeof Dialog.Content>,
   "title" | "children"
 >;
 

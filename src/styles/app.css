@@ -1740,7 +1740,6 @@ input[type="radio"]:active:not(:disabled) {
 }
 
 .segmented.wide button,
-.search-index-note > span,
 .cleanup-error span {
   flex: 1;
 }
@@ -6153,18 +6152,12 @@ button.chip:hover:not(:disabled) svg {
   margin-block-start: var(--space-1);
 }
 
-.search-index-note {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  padding: var(--space-2) var(--space-4-5);
+.text-button.search-index-note {
+  flex: 0 0 auto;
+  white-space: nowrap;
   color: var(--muted);
-  font-variant-numeric: tabular-nums;
-  font-size: var(--fs-micro);
-}
-
-.search-index-note .text-button {
   font-family: var(--font-ui);
+  font-variant-numeric: tabular-nums;
   font-size: var(--fs-micro);
 }
 

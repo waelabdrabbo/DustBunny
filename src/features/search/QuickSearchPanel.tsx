@@ -76,7 +76,11 @@ function useFitToDialog(open: boolean) {
         const height = dialog.offsetHeight;
         if (height <= 0 || height === last) return;
         last = height;
-        const fitted = api.quickSearchFit(height).catch(() => {});
+        const animate =
+          revealed &&
+          window.matchMedia?.("(prefers-reduced-motion: reduce)")?.matches !==
+            true;
+        const fitted = api.quickSearchFit(height, animate).catch(() => {});
         if (!revealed) void fitted.then(revealAfterPaint);
       };
       observer = new ResizeObserver(fit);

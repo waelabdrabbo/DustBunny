@@ -51,6 +51,7 @@ import { useAppStore } from "@/lib/store";
 import { useFeedbackState } from "@/lib/feedback";
 import { useRowFeedback } from "@/lib/useRowFeedback";
 import { usePresence } from "@/lib/usePresence";
+import { useAnimatedHeight } from "@/lib/useAnimatedHeight";
 import SearchField from "@/components/SearchField";
 import ProgressBar from "@/components/ProgressBar";
 import Notice from "@/components/Notice";
@@ -79,6 +80,7 @@ import Button from "@/components/Button";
 import SegmentedControl from "@/components/SegmentedControl";
 import IconButton from "@/components/IconButton";
 import TextButton from "@/components/TextButton";
+import Tooltip from "@/components/Tooltip";
 import Spinner from "@/components/Spinner";
 import DialogShell from "@/components/DialogShell";
 import InlineLoading from "@/components/InlineLoading";
@@ -138,6 +140,7 @@ function SearchOverlayContent({ open }: { open: boolean }) {
   });
   const [recent, setRecent] = useState<RecentSearch[]>([]);
   const inputRef = useRef<HTMLInputElement>(null);
+  const dialogRef = useAnimatedHeight<HTMLDivElement>(open && !host.panel);
   /** Whether the last source choice was the user's, so the default leaves it be. */
   const pickedSource = useRef(false);
   const mod = useModifierLabel();
@@ -248,7 +251,7 @@ function SearchOverlayContent({ open }: { open: boolean }) {
           action.keywords.includes(commandQuery),
       );
     }
-    if (commandQuery.length < 2) return [];
+    if (host.panel || commandQuery.length < 2) return [];
     return paletteActions
       .filter(
         (action) =>
@@ -256,7 +259,7 @@ function SearchOverlayContent({ open }: { open: boolean }) {
           action.keywords.includes(commandQuery),
       )
       .slice(0, 3);
-  }, [commandQuery, isCommandMode, paletteActions]);
+  }, [commandQuery, host.panel, isCommandMode, paletteActions]);
 
   const index = useQuery({
     queryKey: ["indexStatus"],
@@ -272,6 +275,28 @@ function SearchOverlayContent({ open }: { open: boolean }) {
   );
   const indexSyncing = index.data?.live_state === "syncing";
   const indexTimestamp = indexFreshnessTimestamp(index.data);
+  const indexCountText = t("search.indexedCount", {
+    files: formatCount(index.data?.totals?.files ?? 0, i18n.language),
+  });
+  const indexStateText =
+    index.data?.live_state === "watching"
+      ? t("search.indexLive")
+      : indexSyncing
+        ? t("search.indexSyncing")
+        : indexTimestamp &&
+            !(
+              isIndexStatusStale(index.data) &&
+              index.data?.live_state !== "out_of_sync"
+            )
+          ? t("search.builtAt", {
+              when: formatRelative(indexTimestamp, i18n.language),
+            })
+          : null;
+  const indexSummaryLabel = t("search.manageIndexStatus", {
+    status: indexStateText
+      ? `${indexCountText} · ${indexStateText}`
+      : indexCountText,
+  });
 
   const history = useQuery({
     queryKey: ["history"],
@@ -546,6 +571,7 @@ function SearchOverlayContent({ open }: { open: boolean }) {
   return (
     <Dialog.Root open={open} onOpenChange={setOpen}>
       <DialogShell
+        ref={dialogRef}
         className="search-dialog"
         feedback={feedback}
         onKeyDown={onKeyDown}
@@ -576,6 +602,36 @@ function SearchOverlayContent({ open }: { open: boolean }) {
             trailing={
               queryActive && search.isFetching ? (
                 <Spinner size={16} className="muted" />
+              ) : source === "index" && indexReady && query === "" ? (
+                <Tooltip hint={t("search.manageIndex")}>
+                  <TextButton
+                    className="search-index-note"
+                    aria-label={indexSummaryLabel}
+                    onClick={() =>
+                      handoff({ kind: "settings", section: "index" })
+                    }
+                  >
+                    {indexCountText}
+                    {index.data?.live_state === "watching" ? (
+                      <>
+                        {" · "}
+                        <span className="search-index-live is-watching">
+                          <LiveMark state="watching" />
+                          {indexStateText}
+                        </span>
+                      </>
+                    ) : indexSyncing ? (
+                      <>
+                        {" · "}
+                        <span className="search-index-live is-syncing">
+                          {indexStateText}
+                        </span>
+                      </>
+                    ) : indexStateText ? (
+                      ` · ${indexStateText}`
+                    ) : null}
+                  </TextButton>
+                </Tooltip>
               ) : null
             }
           />
@@ -689,47 +745,6 @@ function SearchOverlayContent({ open }: { open: boolean }) {
 
         {source === "index" && indexReady ? (
           <>
-            <div className="search-index-note">
-              <DatabaseIcon size={12} />
-              <span>
-                {t("search.indexedCount", {
-                  files: formatCount(
-                    index.data?.totals?.files ?? 0,
-                    i18n.language,
-                  ),
-                })}
-                {index.data?.live_state === "watching" ? (
-                  <>
-                    {" · "}
-                    <span className="search-index-live is-watching">
-                      <LiveMark state="watching" />
-                      {t("search.indexLive")}
-                    </span>
-                  </>
-                ) : indexSyncing ? (
-                  <>
-                    {" · "}
-                    <span className="search-index-live is-syncing">
-                      {t("search.indexSyncing")}
-                    </span>
-                  </>
-                ) : indexTimestamp &&
-                  !(
-                    isIndexStatusStale(index.data) &&
-                    index.data?.live_state !== "out_of_sync"
-                  ) ? (
-                  ` · ${t("search.builtAt", {
-                    when: formatRelative(indexTimestamp, i18n.language),
-                  })}`
-                ) : null}
-              </span>
-              <TextButton
-                type="button"
-                onClick={() => handoff({ kind: "settings", section: "index" })}
-              >
-                {t("search.manage")}
-              </TextButton>
-            </div>
             {isIndexStatusStale(index.data) ? (
               <Notice
                 variant="note"
@@ -834,28 +849,30 @@ function SearchOverlayContent({ open }: { open: boolean }) {
 
         {!isCommandMode && debounced.length === 0 && sourceAvailable ? (
           <>
-            <section
-              className="search-quick"
-              aria-labelledby="search-quick-title"
-            >
-              <div className="search-recent-head">
-                <h4 id="search-quick-title">{t("search.quickActions")}</h4>
-                <span className="search-quick-hint">
-                  {t("search.commandTip")}
-                </span>
-              </div>
-              <div className="search-quick-chips">
-                {paletteActions.slice(0, 6).map((action) => (
-                  <ChipButton
-                    key={action.id}
-                    className="search-quick-chip"
-                    onClick={action.run}
-                  >
-                    <span>{action.label}</span>
-                  </ChipButton>
-                ))}
-              </div>
-            </section>
+            {host.panel ? null : (
+              <section
+                className="search-quick"
+                aria-labelledby="search-quick-title"
+              >
+                <div className="search-recent-head">
+                  <h4 id="search-quick-title">{t("search.quickActions")}</h4>
+                  <span className="search-quick-hint">
+                    {t("search.commandTip")}
+                  </span>
+                </div>
+                <div className="search-quick-chips">
+                  {paletteActions.slice(0, 6).map((action) => (
+                    <ChipButton
+                      key={action.id}
+                      className="search-quick-chip"
+                      onClick={action.run}
+                    >
+                      <span>{action.label}</span>
+                    </ChipButton>
+                  ))}
+                </div>
+              </section>
+            )}
             {recent.length > 0 ? (
               <section
                 className="search-recent"

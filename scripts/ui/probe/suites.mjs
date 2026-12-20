@@ -3612,12 +3612,12 @@ export async function densitySuite(page) {
     return !!button;
   })()`);
   try {
-    await page.waitForSelector(".search-index-note .text-button", 6000);
+    await page.waitForSelector(".search-index-note", 6000);
   } catch {
     // the check reports a missing index note
   }
   try {
-    await page.click(".search-index-note .text-button");
+    await page.click(".search-index-note");
   } catch {
     // the check reports a missing index note
   }
@@ -7149,6 +7149,10 @@ export async function rtlSuite(page) {
     );
 
     await openSearch(page);
+    const manageLabel = await page.evaluate(`(function(){
+      var manage = document.querySelector('.search-index-note');
+      return manage ? manage.getAttribute('aria-label') : null;
+    })()`);
     await page.fill(".search-bar input", "photo");
     try {
       await page.waitForSelector(".search-result", 6000);
@@ -7159,14 +7163,12 @@ export async function rtlSuite(page) {
     const search = await page.evaluate(`(function(){
       var meta = document.querySelector('.search-result-meta');
       var kind = document.querySelector('.search-result-figures small');
-      var manage = document.querySelector('.search-index-note .text-button');
       var footer = document.querySelector('.search-footer');
       var sources = Array.from(document.querySelectorAll('.search-sources button')).map(function(el){ return el.textContent.trim(); });
       var input = document.querySelector('.search-bar input');
       return {
         meta: meta ? meta.innerText : null,
         kind: kind ? kind.textContent.trim() : null,
-        manage: manage ? manage.textContent.trim() : null,
         footer: footer ? footer.innerText : null,
         sources: sources,
         placeholder: input ? input.getAttribute('placeholder') : null
@@ -7185,7 +7187,8 @@ export async function rtlSuite(page) {
           !!search.kind &&
           !englishKinds.includes(search.kind) &&
           /[\u0600-\u06FF]/.test(search.kind) &&
-          search.manage === "إدارة" &&
+          !!manageLabel &&
+          manageLabel.startsWith("إدارة الفهرس") &&
           !search.sources.some((source) =>
             /this scan|all indexed/i.test(source),
           ) &&
@@ -7195,7 +7198,7 @@ export async function rtlSuite(page) {
           phase: 5,
           expected:
             "search meta, kind, Manage, sources, and placeholder are Arabic",
-          actual: search,
+          actual: { ...search, manage: manageLabel },
           selector: ".search-results",
           target: "src/features/search/SearchOverlay.tsx",
         },

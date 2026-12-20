@@ -295,6 +295,47 @@ describe("SearchOverlay", () => {
     ).not.toBeInTheDocument();
   });
 
+  it("hides the index summary while typing", async () => {
+    apiMock.indexStatus.mockResolvedValue({
+      state: "ready",
+      totals: { files: 3 },
+      built_at: new Date().toISOString(),
+      live_state: "watching",
+      roots: [],
+      progress: null,
+      error: null,
+    });
+    useAppStore.setState({
+      searchOpen: true,
+      activeScanId: null,
+      searchSeed: "",
+      searchSourceHint: "index",
+      searchFolder: null,
+    });
+    renderOverlay();
+
+    expect(
+      await screen.findByText(/3\u2069? files indexed/),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", {
+        name: /^Manage the index \(.*3.* files indexed · Live\)$/,
+      }),
+    ).toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "p" },
+    });
+
+    expect(
+      screen.queryByText(/3\u2069? files indexed/),
+    ).not.toBeInTheDocument();
+    expect(screen.queryByText("Live")).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /^Manage the index/ }),
+    ).not.toBeInTheDocument();
+  });
+
   it("warns when live sync falls behind", async () => {
     apiMock.indexStatus.mockResolvedValue({
       state: "ready",
@@ -606,11 +647,34 @@ describe("SearchOverlay in the quick search panel", () => {
     expect(screen.queryByRole("group")).not.toBeInTheDocument();
   });
 
-  it("hands quick actions to the main window", async () => {
+  it("leaves out the quick action chips", async () => {
+    renderOverlay({ panel: true, handoff: vi.fn() });
+
+    expect(await screen.findByRole("combobox")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("heading", { name: "Quick actions" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Cleanup" }),
+    ).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByRole("combobox"), {
+      target: { value: "cleanup" },
+    });
+    expect(await screen.findByText("photo.jpg")).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: /Cleanup/ }),
+    ).not.toBeInTheDocument();
+  });
+
+  it("hands commands to the main window", async () => {
     const handoff = vi.fn();
     renderOverlay({ panel: true, handoff });
 
-    fireEvent.click(await screen.findByRole("button", { name: "Cleanup" }));
+    fireEvent.change(await screen.findByRole("combobox"), {
+      target: { value: ">cleanup" },
+    });
+    fireEvent.click(await screen.findByRole("option", { name: /Cleanup/ }));
 
     expect(handoff).toHaveBeenCalledWith({ kind: "navigate", to: "/cleanup" });
   });
@@ -619,7 +683,9 @@ describe("SearchOverlay in the quick search panel", () => {
     const handoff = vi.fn();
     renderOverlay({ panel: true, handoff });
 
-    fireEvent.click(await screen.findByRole("button", { name: "Manage" }));
+    fireEvent.click(
+      await screen.findByRole("button", { name: /^Manage the index/ }),
+    );
 
     expect(handoff).toHaveBeenCalledWith({
       kind: "settings",
