@@ -4,17 +4,20 @@
   <metadata_license>CC0-1.0</metadata_license>
   <project_license>MIT</project_license>
   <name>DustBunny</name>
-  <summary>See what is using your disk, and clean it up safely</summary>
+  <summary>Explore storage, search files, manage apps, and optimize your system</summary>
   <developer id="io.github.waelabdrabbo">
     <name>Wael Abdrabbo</name>
   </developer>
   <description>
-    <p>DustBunny shows where your disk space goes with live sunburst and treemap views, and helps you clean up through a reviewed workflow that moves items to the Trash first.</p>
+    <p>DustBunny is a local-first toolkit for your disk and system. Explore storage, find files, track changes over time, manage applications and developer runtimes, and tune the system from one app.</p>
     <ul>
-      <li>Fast scans with history, comparison and coverage reporting</li>
-      <li>Cleanup for caches, leftovers, duplicates and large files</li>
+      <li>Live sunburst, treemap, table and column views</li>
       <li>Search across the whole computer from a local index</li>
+      <li>Scan history with comparison and coverage reporting</li>
+      <li>Read-only scans of SSH servers and cloud drives</li>
+      <li>Application, AI model, container and package cache management</li>
       <li>System tweaks that can be reviewed and restored</li>
+      <li>Reviewed cleanup that moves items to the Trash by default</li>
       <li>No telemetry or analytics</li>
     </ul>
   </description>

@@ -50,8 +50,8 @@
       "icons/icon.ico"
     ],
     "category": "Utility",
-    "shortDescription": "See what is using your disk, and clean it up safely.",
-    "longDescription": "DustBunny is a fast, cross-platform disk analyzer and cleaner with live sunburst and treemap views, history comparison, coverage reporting, global search, and a command-line interface.",
+    "shortDescription": "Explore storage, search files, manage apps, and optimize your system.",
+    "longDescription": "DustBunny is a local-first, cross-platform toolkit for your disk and system. Explore storage with live sunburst and treemap views, search files across the computer, compare scans over time, scan SSH servers and cloud drives, manage applications and developer runtimes, apply reversible system optimizations, and clean up with review first. Includes a command-line interface.",
     "homepage": "https://github.com/waelabdrabbo/DustBunny",
     "copyright": "Copyright © 2026 Wael Abdrabbo and DustBunny contributors",
     "macOS": {

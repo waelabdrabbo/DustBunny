@@ -15,9 +15,16 @@
 
 </div>
 
-A cross-platform disk analyzer, cleaner, and whole-disk search index built with **Rust + Tauri 2** and **React + TypeScript**.
+A local-first desktop toolkit for your disk and system on macOS, Windows, and Linux: explore storage, search every file, track changes over time, manage apps and developer runtimes, and tune the OS with undo. Built with **Rust + Tauri 2** and **React + TypeScript**.
 
-DustBunny shows where disk space actually goes with a sunburst, treemap, table, or column view, keeps the active scan live as files change, records every scan with coverage and history, and lets you clean up through a reviewed Trash-first workflow. Applications, developer and AI runtimes, and OS tweaks each get their own reviewed page.
+DustBunny brings these jobs into one app:
+
+- **Explore** any disk, folder, SSH server, or cloud drive as a sunburst, treemap, table, or columns, kept live on local disks as files change.
+- **Search** file names and metadata across the whole computer from a global shortcut.
+- **Compare** scans over time, with coverage that explains what could not be measured.
+- **Manage** applications, startup items, AI models, containers, Xcode data, and package caches.
+- **Optimize** macOS, Windows, and Linux with tweaks that record the original state and can be restored.
+- **Clean up** through a reviewed, Trash-first workflow.
 
 ![DustBunny scan view](docs/screenshots/scan-sunburst.png)
 
@@ -157,7 +164,7 @@ macOS production updates require a signed/notarized app; unsigned local builds c
 
 ## Support DustBunny
 
-DustBunny is free, local-first, and has no ads or telemetry. If it saves you some disk space, you can support its development:
+DustBunny is free, local-first, and has no ads or telemetry. If you find it useful, you can support its development:
 
 - [Sponsor on GitHub](https://github.com/sponsors/waelabdrabbo) — monthly or one-time
 - [Buy me a coffee on Ko-fi](https://ko-fi.com/waelabdrabbo) — one-time tips, no account needed

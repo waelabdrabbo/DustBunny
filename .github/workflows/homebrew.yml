@@ -52,7 +52,7 @@ jobs:
 
             url "https://github.com/$GITHUB_REPOSITORY/releases/download/v#{version}/DustBunny_#{version}_universal.dmg"
             name "DustBunny"
-            desc "Disk usage analyzer and safe cleaner"
+            desc "Storage explorer, file search, app manager and system optimizer"
             homepage "https://github.com/$GITHUB_REPOSITORY"
 
             livecheck do

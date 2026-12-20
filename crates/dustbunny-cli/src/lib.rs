@@ -22,8 +22,8 @@ pub fn reset_sigpipe() {}
 #[command(
     name = "dustbunny",
     version,
-    about = "See what is using your disk, and clean it up safely.",
-    long_about = "DustBunny is a cross-platform disk analyzer, cleaner, and whole-disk index.\n\nRun without a subcommand to open the desktop app."
+    about = "Explore storage, search files, manage apps, and optimize your system.",
+    long_about = "DustBunny is a cross-platform toolkit to explore storage, search files, compare scans, manage apps and runtimes, optimize the system, and clean up.\n\nRun without a subcommand to open the desktop app."
 )]
 pub struct Cli {
     /// Use a different data directory.
