@@ -42,7 +42,7 @@ describe("WindowCaptionButtons", () => {
     vi.useRealTimers();
   });
 
-  it("is absent outside Windows", () => {
+  it("is absent on macOS, which keeps its native traffic lights", () => {
     useAppStore.setState({ platform: "macos" });
     const { container } = render(<WindowCaptionButtons />);
     expect(container).toBeEmptyDOMElement();
@@ -92,6 +92,35 @@ describe("WindowCaptionButtons", () => {
     fireEvent.pointerEnter(maximize);
     act(() => vi.advanceTimersByTime(620));
     expect(snap).toHaveBeenCalledOnce();
+  });
+
+  it("draws the same controls on Linux, without Snap Layouts", async () => {
+    vi.useFakeTimers();
+    useAppStore.setState({ platform: "linux" });
+    const { container } = render(<WindowCaptionButtons />);
+    await act(async () => {});
+    expect(container.querySelector(".window-caption.is-linux")).not.toBeNull();
+
+    const maximize = screen.getByRole("button", { name: "Maximize" });
+    fireEvent.pointerEnter(maximize);
+    act(() => vi.advanceTimersByTime(1000));
+    expect(snap).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "Minimize" }));
+    fireEvent.click(maximize);
+    fireEvent.click(screen.getByRole("button", { name: "Close" }));
+    expect(win.minimize).toHaveBeenCalledOnce();
+    expect(win.toggleMaximize).toHaveBeenCalledOnce();
+    expect(win.close).toHaveBeenCalledOnce();
+  });
+
+  it("marks the document while the window is maximized", async () => {
+    win.isMaximized.mockResolvedValue(true);
+    const { unmount } = render(<WindowCaptionButtons />);
+    await screen.findByRole("button", { name: "Restore" });
+    expect(document.documentElement.dataset.windowMaximized).toBe("true");
+    unmount();
+    expect(document.documentElement.dataset.windowMaximized).toBeUndefined();
   });
 
   it("dims when the window loses focus", async () => {

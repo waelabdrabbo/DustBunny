@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   detectOs,
+  drawsCaptionButtons,
+  drawsTitleRow,
   formatShortcutChord,
   isEditableTarget,
   isModalOpen,
@@ -19,6 +21,22 @@ describe("normalizeOs", () => {
     expect(normalizeOs("linux")).toBe("linux");
     expect(normalizeOs("x86_64-unknown-linux-gnu")).toBe("linux");
     expect(normalizeOs("freebsd")).toBe("other");
+  });
+});
+
+describe("window chrome", () => {
+  it("draws the title row wherever the app owns the top of the window", () => {
+    expect(drawsTitleRow("macos")).toBe(true);
+    expect(drawsTitleRow("windows")).toBe(true);
+    expect(drawsTitleRow("linux")).toBe(true);
+    expect(drawsTitleRow("other")).toBe(false);
+  });
+
+  it("draws caption buttons only where there is no native frame", () => {
+    expect(drawsCaptionButtons("macos")).toBe(false);
+    expect(drawsCaptionButtons("windows")).toBe(true);
+    expect(drawsCaptionButtons("linux")).toBe(true);
+    expect(drawsCaptionButtons("other")).toBe(false);
   });
 });
 

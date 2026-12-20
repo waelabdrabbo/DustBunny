@@ -34,7 +34,7 @@
     ],
     "security": {
       "csp": null,
-      "capabilities": ["default", "windows-caption"]
+      "capabilities": ["default", "windows-caption", "linux-caption"]
     }
   },
   "bundle": {

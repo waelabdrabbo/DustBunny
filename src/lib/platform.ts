@@ -19,6 +19,16 @@ export function detectOs(): Os {
   return normalizeOs(`${navigator.userAgent} ${navigator.platform ?? ""}`);
 }
 
+/** The app draws its own title row here: macOS overlays it, Windows and Linux have no native frame. */
+export function drawsTitleRow(os: Os): boolean {
+  return os === "macos" || os === "windows" || os === "linux";
+}
+
+/** No native frame, so the window draws its own minimize, maximize and close. */
+export function drawsCaptionButtons(os: Os): boolean {
+  return os === "windows" || os === "linux";
+}
+
 export function modifierLabel(os: Os): string {
   return os === "macos" ? "⌘" : "Ctrl";
 }

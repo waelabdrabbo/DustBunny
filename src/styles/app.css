@@ -413,7 +413,11 @@ html[data-platform="macos"][dir="rtl"] :is(.page-head, .scan-head) {
   padding-inline-end: max(var(--traffic-lights-clearance), var(--page-pad));
 }
 
-html:is([data-platform="macos"], [data-platform="windows"])
+html:is(
+    [data-platform="macos"],
+    [data-platform="windows"],
+    [data-platform="linux"]
+  )
   .rail-collapsed
   :is(.page-head, .scan-head) {
   padding-inline-start: max(
@@ -422,22 +426,34 @@ html:is([data-platform="macos"], [data-platform="windows"])
   );
 }
 
-html[data-platform="windows"] {
+html:is([data-platform="windows"], [data-platform="linux"]) {
   --titlebar-height: 48px;
-  --caption-button-width: 46px;
   --rail-toggle-start: calc((64px - var(--control-sm)) / 2);
 }
 
-html[data-platform="windows"] .app-main {
+html[data-platform="windows"] {
+  --caption-button-width: 46px;
+  --caption-area: calc(3 * var(--caption-button-width));
+}
+
+html[data-platform="linux"] {
+  --caption-button-size: 24px;
+  --caption-gap: 12px;
+  --caption-area: calc(3 * var(--caption-button-size) + 4 * var(--caption-gap));
+}
+
+html:is([data-platform="windows"], [data-platform="linux"]) .app-main {
   padding-block-start: 0;
 }
 
-html[data-platform="windows"] .rail {
+html:is([data-platform="windows"], [data-platform="linux"]) .rail {
   padding-block-start: 0;
 }
 
-html[data-platform="windows"] .rail-brand,
-html[data-platform="windows"] .rail.is-collapsed .rail-brand {
+html:is([data-platform="windows"], [data-platform="linux"]) .rail-brand,
+html:is([data-platform="windows"], [data-platform="linux"])
+  .rail.is-collapsed
+  .rail-brand {
   block-size: var(--titlebar-height);
   margin-block-end: var(--space-2);
   padding-inline: calc(
@@ -448,42 +464,47 @@ html[data-platform="windows"] .rail.is-collapsed .rail-brand {
   gap: var(--space-2);
 }
 
-html[data-platform="windows"] .rail-mark {
+html:is([data-platform="windows"], [data-platform="linux"]) .rail-mark {
   width: 24px;
   height: 24px;
   transition: opacity var(--motion-fast) var(--ease-out);
 }
 
-html[data-platform="windows"] .rail.is-collapsed .rail-mark {
+html:is([data-platform="windows"], [data-platform="linux"])
+  .rail.is-collapsed
+  .rail-mark {
   opacity: 0;
 }
 
-html[data-platform="windows"] .rail-toggle {
+html:is([data-platform="windows"], [data-platform="linux"]) .rail-toggle {
   inset-block-start: calc((var(--titlebar-height) - var(--control-sm)) / 2);
 }
 
-html[data-platform="windows"] :is(.page-head, .scan-head) {
+html:is([data-platform="windows"], [data-platform="linux"])
+  :is(.page-head, .scan-head) {
   display: flex;
   align-items: center;
   block-size: var(--titlebar-height);
   padding-block: 0;
   padding-inline-end: max(
-    calc(3 * var(--caption-button-width) + var(--space-3)),
+    calc(var(--caption-area) + var(--space-3)),
     var(--page-pad)
   );
 }
 
-html[data-platform="windows"] .scan-head-top {
+html:is([data-platform="windows"], [data-platform="linux"]) .scan-head-top {
   flex: 1;
   min-inline-size: 0;
 }
 
-html[data-platform="windows"] :is(.page-head, .scan-head) .display-title {
+html:is([data-platform="windows"], [data-platform="linux"])
+  :is(.page-head, .scan-head)
+  .display-title {
   font-size: var(--fs-heading);
   letter-spacing: -0.01em;
 }
 
-html[data-platform="windows"] .page-body {
+html:is([data-platform="windows"], [data-platform="linux"]) .page-body {
   padding-block-start: var(--space-2);
 }
 
@@ -527,6 +548,62 @@ html[data-platform="windows"] .page-body {
   color: var(--muted);
 }
 
+.window-caption.is-linux {
+  align-items: center;
+  gap: var(--caption-gap);
+  block-size: var(--titlebar-height);
+  padding-inline: var(--caption-gap);
+}
+
+.window-caption.is-linux .window-caption-button {
+  inline-size: var(--caption-button-size);
+  block-size: var(--caption-button-size);
+  border-radius: 50%;
+  background: var(--hover-overlay);
+}
+
+.window-caption.is-linux .window-caption-button:hover,
+.window-caption.is-linux .window-caption-button.is-close:hover {
+  background: var(--press-overlay);
+  color: var(--text);
+}
+
+.window-caption.is-linux .window-caption-button:active {
+  background: var(--press-overlay);
+}
+
+html[data-platform="linux"] {
+  --window-radius: var(--radius-md);
+}
+
+html[data-platform="linux"][data-window-maximized="true"] {
+  --window-radius: 0px;
+}
+
+/* A body background spreads to the whole canvas, past the rounded corners. */
+html[data-platform="linux"] .app-window {
+  background: none;
+  clip-path: inset(0 round var(--window-radius));
+}
+
+html[data-platform="linux"] .app-window > #root {
+  background: var(--bg);
+}
+
+html[data-platform="linux"] .app-window::after {
+  content: "";
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-window-caption);
+  border-radius: var(--window-radius);
+  box-shadow: inset 0 0 0 1px var(--border-strong);
+  pointer-events: none;
+}
+
+html[data-platform="linux"][data-window-maximized="true"] .app-window::after {
+  content: none;
+}
+
 html[data-material="vibrancy"] body {
   background: var(--bg);
 }
@@ -554,11 +631,23 @@ html[data-material="vibrancy"] .app-main {
   transition: inset-inline-start var(--motion-layout) var(--ease-out);
 }
 
-html:is([data-platform="macos"], [data-platform="windows"]) .rail-toggle {
+html:is(
+    [data-platform="macos"],
+    [data-platform="windows"],
+    [data-platform="linux"]
+  )
+  .rail-toggle {
   inset-inline-start: var(--rail-toggle-start);
 }
 
-html:not(:is([data-platform="macos"], [data-platform="windows"])) .rail-toggle {
+html:not(
+    :is(
+      [data-platform="macos"],
+      [data-platform="windows"],
+      [data-platform="linux"]
+    )
+  )
+  .rail-toggle {
   inset-block-start: calc(
     var(--space-4-5) + (var(--control-lg) - var(--control-sm)) / 2
   );
@@ -567,13 +656,25 @@ html:not(:is([data-platform="macos"], [data-platform="windows"])) .rail-toggle {
   );
 }
 
-html:not(:is([data-platform="macos"], [data-platform="windows"]))
+html:not(
+    :is(
+      [data-platform="macos"],
+      [data-platform="windows"],
+      [data-platform="linux"]
+    )
+  )
   .app-shell.rail-collapsed
   .rail-toggle {
   inset-inline-start: calc((64px - var(--control-sm)) / 2);
 }
 
-html:not(:is([data-platform="macos"], [data-platform="windows"]))
+html:not(
+    :is(
+      [data-platform="macos"],
+      [data-platform="windows"],
+      [data-platform="linux"]
+    )
+  )
   .rail.is-collapsed
   .rail-brand {
   margin-block-start: calc(var(--control-sm) + var(--space-2));

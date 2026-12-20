@@ -14,6 +14,7 @@ import {
   type FeedbackApi,
 } from "@/lib/feedback";
 import InlineFeedback from "@/components/InlineFeedback";
+import { drawsTitleRow } from "@/lib/platform";
 import { useAppStore } from "@/lib/store";
 
 /** Each route keeps where it was scrolled to, like its own window would. */
@@ -48,9 +49,7 @@ function PageFrame({ className, header, mode = "scroll", children }: Props) {
   const appFeedback = useAppFeedback();
   const pageFeedback = useFeedback();
   const location = useLocation();
-  const titleRow = useAppStore(
-    (state) => state.platform === "macos" || state.platform === "windows",
-  );
+  const titleRow = useAppStore((state) => drawsTitleRow(state.platform));
   const scrollRef = useRef<HTMLDivElement>(null);
   const bodyRef = useRef<HTMLDivElement>(null);
   const [scrolled, setScrolled] = useState(false);
