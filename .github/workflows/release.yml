@@ -44,7 +44,12 @@ jobs:
       contents: write
     outputs:
       release_id: ${{ steps.draft.outputs.id }}
+      notes: ${{ steps.notes.outputs.notes }}
     steps:
+      - uses: actions/checkout@v7
+        with:
+          sparse-checkout: scripts/release-notes.mjs
+          sparse-checkout-cone-mode: false
       - id: draft
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -65,6 +70,19 @@ jobs:
               --jq .id)
           fi
           echo "id=$id" >> "$GITHUB_OUTPUT"
+      - id: notes
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          notes=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
+            -f tag_name="$TAG" --jq .body | node scripts/release-notes.mjs)
+          printf '%s\n' "$notes"
+          {
+            echo "notes<<DUSTBUNNY_NOTES_EOF"
+            printf '%s\n' "$notes"
+            echo "DUSTBUNNY_NOTES_EOF"
+          } >> "$GITHUB_OUTPUT"
 
   build:
     needs: draft
@@ -141,6 +159,7 @@ jobs:
         with:
           releaseId: ${{ needs.draft.outputs.release_id }}
           tagName: ${{ github.ref_name }}
+          releaseBody: ${{ needs.draft.outputs.notes }}
           releaseDraft: true
           updaterJsonPreferNsis: true
           retryAttempts: 1
