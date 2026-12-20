@@ -304,6 +304,21 @@ describe("SettingsDialog", () => {
     useUpdateStore.getState().reset();
   });
 
+  it("says the app is up to date beside the check button", async () => {
+    feed.settingsFails = false;
+    useUpdateStore.setState({ status: "upToDate" });
+    renderPage("/settings#about");
+
+    const button = await screen.findByRole("button", {
+      name: "Check for updates",
+    });
+    const note = screen.getByText("You are up to date");
+    expect(note).toHaveAttribute("role", "status");
+    expect(note.parentElement).toBe(button.parentElement);
+
+    useUpdateStore.getState().reset();
+  });
+
   it("keeps showing a download that outlived a closed dialog", async () => {
     feed.settingsFails = false;
     useUpdateStore.setState({

@@ -1736,42 +1736,45 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                         </p>
                       </div>
                     </div>
-                    {updateState === "downloading" ? null : updateState ===
-                      "installed" ? (
-                      <Button
-                        type="button"
-                        variant="primary"
-                        size="sm"
-                        onClick={restartForUpdate}
-                      >
-                        {t("settings.restart")}
-                      </Button>
-                    ) : updateKnown ? (
-                      <Button
-                        type="button"
-                        variant="primary"
-                        size="sm"
-                        onClick={() => void installUpdate()}
-                      >
-                        {t("settings.updateTo", { version: updateVersion })}
-                      </Button>
-                    ) : (
-                      <Button
-                        type="button"
-                        size="sm"
-                        loading={updateState === "checking"}
-                        onClick={() => void checkUpdate()}
-                      >
-                        {t("settings.checkUpdates")}
-                      </Button>
-                    )}
+                    <div className="about-update-action">
+                      {updateState === "upToDate" ? (
+                        <p className="update-note" role="status">
+                          <CheckIcon size={14} aria-hidden="true" />
+                          {t("settings.upToDate")}
+                        </p>
+                      ) : null}
+                      {updateState === "downloading" ? null : updateState ===
+                        "installed" ? (
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          onClick={restartForUpdate}
+                        >
+                          {t("settings.restart")}
+                        </Button>
+                      ) : updateKnown ? (
+                        <Button
+                          type="button"
+                          variant="primary"
+                          size="sm"
+                          onClick={() => void installUpdate()}
+                        >
+                          {t("settings.updateTo", { version: updateVersion })}
+                        </Button>
+                      ) : (
+                        <Button
+                          type="button"
+                          size="sm"
+                          loading={updateState === "checking"}
+                          onClick={() => void checkUpdate()}
+                        >
+                          {t("settings.checkUpdates")}
+                        </Button>
+                      )}
+                    </div>
                   </div>
 
-                  {updateState === "upToDate" ? (
-                    <p className="update-note">
-                      <CheckIcon size={14} /> {t("settings.upToDate")}
-                    </p>
-                  ) : null}
                   {updateState === "error" ? (
                     <p className="form-error">
                       {updateError ?? t("settings.updateError")}
