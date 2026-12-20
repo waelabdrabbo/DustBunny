@@ -797,7 +797,29 @@ describe("ScanPage toolbar", () => {
     expect(up.nextElementSibling).toBe(nav);
   });
 
-  it("collapses middle breadcrumbs into an ellipsis menu when deep", async () => {
+  function stubCrumbWidths(available: number) {
+    const rect = vi
+      .spyOn(HTMLElement.prototype, "getBoundingClientRect")
+      .mockImplementation(function (this: HTMLElement) {
+        const width = this.parentElement?.classList.contains(
+          "crumb-measure-row",
+        )
+          ? 120
+          : 0;
+        return { width, height: 0, top: 0, left: 0 } as DOMRect;
+      });
+    const client = vi
+      .spyOn(HTMLElement.prototype, "clientWidth", "get")
+      .mockImplementation(function (this: HTMLElement) {
+        return this.classList.contains("breadcrumb") ? available : 0;
+      });
+    return () => {
+      rect.mockRestore();
+      client.mockRestore();
+    };
+  }
+
+  function deepLayout() {
     const ancestor = (id: number, name: string, parent_id: number) => ({
       id,
       parent_id,
@@ -814,7 +836,7 @@ describe("ScanPage toolbar", () => {
       is_root: parent_id === 0,
     });
     const base = makeLayout("complete");
-    feed.layout = {
+    return {
       ...base,
       ancestors: [
         ancestor(1, "fixture", 0),
@@ -823,13 +845,41 @@ describe("ScanPage toolbar", () => {
       ],
       focus: { ...base.focus, id: 12, name: "src" },
     };
+  }
+
+  const shownCrumbs = (nav: HTMLElement) =>
+    Array.from(nav.querySelectorAll(".crumb")).map((el) =>
+      el.textContent?.trim(),
+    );
+
+  it("shows every breadcrumb level when the trail has room", async () => {
+    const restore = stubCrumbWidths(1000);
+    feed.layout = deepLayout();
     renderScanPage();
 
     const nav = await screen.findByRole("navigation", { name: "Scope" });
-    const visibleCrumbs = Array.from(nav.querySelectorAll(".crumb")).map((el) =>
-      el.textContent?.trim(),
+    await waitFor(() =>
+      expect(shownCrumbs(nav)).toEqual([
+        "fixture",
+        "projects",
+        "dustbunny",
+        "src",
+      ]),
     );
-    expect(visibleCrumbs).toEqual(["fixture", "src"]);
+    expect(
+      screen.queryByRole("button", { name: "Earlier path levels" }),
+    ).not.toBeInTheDocument();
+    restore();
+  });
+
+  it("collapses middle breadcrumbs into an ellipsis menu when deep", async () => {
+    const restore = stubCrumbWidths(300);
+    feed.layout = deepLayout();
+    renderScanPage();
+
+    const nav = await screen.findByRole("navigation", { name: "Scope" });
+    await waitFor(() => expect(shownCrumbs(nav)).toEqual(["fixture", "src"]));
+    restore();
 
     const ellipsis = screen.getByRole("button", {
       name: "Earlier path levels",

@@ -3183,6 +3183,25 @@ input[type="radio"]:active:not(:disabled) {
   flex: none;
 }
 
+.crumb-measure {
+  position: absolute;
+  inline-size: 0;
+  block-size: 0;
+  overflow: hidden;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.crumb-measure-row {
+  display: flex;
+  inline-size: max-content;
+}
+
+.crumb-measure .crumb,
+.crumb-measure .crumb-ellipsis {
+  display: inline-block;
+}
+
 .crumb {
   border: 0;
   background: none;

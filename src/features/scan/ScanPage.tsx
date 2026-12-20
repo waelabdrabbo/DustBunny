@@ -123,6 +123,7 @@ import IconButton from "@/components/IconButton";
 import Tag from "@/components/Tag";
 import Spinner from "@/components/Spinner";
 import SegmentedControl from "@/components/SegmentedControl";
+import { useCrumbFit } from "./crumbFit";
 const SCAN_TABS = ["results", "coverage", "history", "cleanup"] as const;
 type Tab = (typeof SCAN_TABS)[number];
 
@@ -132,6 +133,11 @@ export default function ScanPage() {
   const locale = i18n.language;
   const navigate = useNavigate();
   const theme = useResolvedTheme();
+  const {
+    setNav: setCrumbNav,
+    setMeasure: setCrumbMeasure,
+    hidden: crumbsHidden,
+  } = useCrumbFit();
   const chart = useAppStore((state) => state.chart);
   const setChart = useAppStore((state) => state.setChart);
   const chartLens = useAppStore((state) => state.chartLens);
@@ -1150,9 +1156,10 @@ export default function ScanPage() {
           onClick: () => setGroupStack((stack) => stack.slice(0, index + 1)),
         })),
       ];
-  const collapsedCrumbs = crumbs.length > 3 ? crumbs.slice(1, -1) : [];
+  const foldedCount = Math.min(crumbsHidden, Math.max(0, crumbs.length - 2));
+  const collapsedCrumbs = crumbs.slice(1, 1 + foldedCount);
   const headCrumb = crumbs[0];
-  const tailCrumb = crumbs[crumbs.length - 1];
+  const trailingCrumbs = crumbs.slice(1 + foldedCount);
   const hasCustomDisplay =
     chartMetric !== "allocated" ||
     (!listView && (activeLens !== "structure" || chartDepth !== 4));
@@ -1353,8 +1360,12 @@ export default function ScanPage() {
                 <ArrowUpRightIcon className="back-up-icon" />
               </IconButton>
             ) : null}
-            <nav className="breadcrumb" aria-label={t("scan.scope")}>
-              {collapsedCrumbs.length > 0 && headCrumb && tailCrumb ? (
+            <nav
+              ref={setCrumbNav}
+              className="breadcrumb"
+              aria-label={t("scan.scope")}
+            >
+              {collapsedCrumbs.length > 0 && headCrumb ? (
                 <>
                   {renderCrumb(headCrumb, true)}
                   <span className="crumb-wrap is-ellipsis">
@@ -1390,7 +1401,9 @@ export default function ScanPage() {
                     </DropdownMenu.Root>
                     <span className="crumb-sep">{crumbSep}</span>
                   </span>
-                  {renderCrumb(tailCrumb, false)}
+                  {trailingCrumbs.map((entry, index) =>
+                    renderCrumb(entry, index < trailingCrumbs.length - 1),
+                  )}
                 </>
               ) : (
                 crumbs.map((entry, index) =>
@@ -1398,6 +1411,30 @@ export default function ScanPage() {
                 )
               )}
             </nav>
+            <div className="crumb-measure" aria-hidden="true">
+              <div ref={setCrumbMeasure} className="crumb-measure-row">
+                {crumbs.map((entry, index) => (
+                  <span
+                    key={entry.key}
+                    className={cn("crumb-wrap", entry.current && "is-current")}
+                  >
+                    <span
+                      className={cn("crumb", entry.current && "current")}
+                      dir={entry.dir}
+                    >
+                      {trimSeparators(entry.label)}
+                    </span>
+                    {index < crumbs.length - 1 ? (
+                      <span className="crumb-sep">{crumbSep}</span>
+                    ) : null}
+                  </span>
+                ))}
+                <span className="crumb-wrap is-ellipsis">
+                  <span className="icon-button sm crumb-ellipsis" />
+                  <span className="crumb-sep">{crumbSep}</span>
+                </span>
+              </div>
+            </div>
           </div>
           <div className="explorer-controls">
             {focus && !hiddenFocus ? (
