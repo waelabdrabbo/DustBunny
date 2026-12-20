@@ -8269,42 +8269,43 @@ button.chip:hover:not(:disabled) svg {
   font-size: var(--fs-meta);
 }
 
-.update-available {
+.update-panel {
   display: flex;
-  align-items: flex-start;
-  gap: var(--space-3);
-  padding: var(--space-2-5);
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
   border-radius: var(--radius-md);
   background: var(--surface-sunken);
 }
 
-.update-available > div {
+.update-panel-title {
   display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-  flex: 1;
-  min-width: 0;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text);
+  font-size: var(--fs-meta);
+  font-weight: 600;
 }
 
-.update-available strong {
-  font-family: var(--font-display);
-  font-size: var(--fs-section);
-  letter-spacing: -0.02em;
+.update-panel-title.is-done {
+  color: var(--positive);
 }
 
-.update-available p {
+.update-panel-dot {
+  inline-size: 7px;
+  block-size: 7px;
+  flex: none;
+  border-radius: 50%;
+  background: var(--info);
+}
+
+.update-notes {
   color: var(--muted);
   font-size: var(--fs-meta);
   line-height: var(--lh-body);
   white-space: pre-line;
   max-height: 120px;
   overflow: auto;
-}
-
-.update-progress {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
 }
 
 .update-progress-head {
@@ -8316,20 +8317,9 @@ button.chip:hover:not(:disabled) svg {
   font-variant-numeric: tabular-nums;
 }
 
-.update-installed {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
-  justify-content: space-between;
-  flex-wrap: wrap;
-}
-
-.update-installed p {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  color: var(--positive);
-  font-size: var(--fs-meta);
+.update-progress-note {
+  color: var(--muted);
+  font-size: var(--fs-micro);
 }
 
 .drop-overlay {

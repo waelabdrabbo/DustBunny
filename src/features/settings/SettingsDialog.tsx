@@ -26,19 +26,26 @@ import {
   XIcon,
 } from "@phosphor-icons/react";
 import { useTranslation } from "react-i18next";
-import { api, isTauri, onUpdateProgress } from "@/lib/api";
+import { api, isTauri } from "@/lib/api";
 import { scanShare, useSteadyShare } from "@/lib/progress";
 import { copyPath } from "@/lib/clipboard";
 import { errorMessage } from "@/lib/errors";
 import { confirmDestructive } from "@/lib/confirm";
 import { locales } from "@/i18n";
-import { cn, formatBytes, formatCount, formatRelative } from "@/lib/format";
+import {
+  cn,
+  formatBytes,
+  formatCount,
+  formatPercent,
+  formatRelative,
+} from "@/lib/format";
 import { formatShortcutChord } from "@/lib/platform";
 import {
   indexFreshnessTimestamp,
   isIndexStatusStale,
 } from "@/lib/indexFreshness";
 import { useAppStore, type SettingsSection } from "@/lib/store";
+import { updateShare, useUpdateStore } from "@/lib/updates";
 import { useFeedback, useFeedbackState } from "@/lib/feedback";
 import { useRevealLabel } from "@/lib/useNativeLabels";
 import { useHeldValue } from "@/lib/useHeldValue";
@@ -55,7 +62,6 @@ import type { ChartKind, IndexStatus, Settings, Theme } from "@/lib/types";
 import BrandIllustration from "@/components/BrandIllustration";
 import Button from "@/components/Button";
 import IconButton from "@/components/IconButton";
-import Tag from "@/components/Tag";
 import Tabs, { type TabItem } from "@/components/Tabs";
 import Spinner from "@/components/Spinner";
 import DialogCloseButton from "@/components/DialogCloseButton";
@@ -314,26 +320,25 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
   const [draft, setDraft] = useState<Settings | null>(() => query.data ?? null);
   const [indexRoots, setIndexRoots] = useState<string[]>([]);
   const [, setRelativeTick] = useState(0);
-  const [updateInfo, setUpdateInfo] = useState<
-    import("@/lib/types").UpdateInfo | null
-  >(null);
-  const [updateState, setUpdateState] = useState<
-    | "idle"
-    | "checking"
-    | "upToDate"
-    | "available"
-    | "downloading"
-    | "installed"
-    | "error"
-  >("idle");
-  const [updateProgress, setUpdateProgress] = useState<{
-    downloaded: number;
-    total: number | null;
-  }>({
-    downloaded: 0,
-    total: null,
-  });
-  const [updateError, setUpdateError] = useState<string | null>(null);
+  const updateState = useUpdateStore((state) => state.status);
+  const updateVersion = useUpdateStore((state) => state.version);
+  const updateNotes = useUpdateStore((state) => state.notes);
+  const updateProgress = useUpdateStore((state) => state.progress);
+  const updateError = useUpdateStore((state) => state.error);
+  const checkUpdate = useUpdateStore((state) => state.check);
+  const installUpdate = useUpdateStore((state) => state.install);
+  const updateFraction = updateShare(updateProgress);
+  const updateKnown =
+    (updateState === "available" || updateState === "error") &&
+    updateVersion !== null;
+  const restartForUpdate = () =>
+    void api.updateRestart().catch((error) =>
+      feedback.notifySection("settings-update-restart", {
+        title: t("errors.generic"),
+        message: errorMessage(error),
+        tone: "error",
+      }),
+    );
   const [thresholdPctText, setThresholdPctText] = useState<string | null>(null);
   const [thresholdGbText, setThresholdGbText] = useState<string | null>(null);
   const [maxSnapshotsText, setMaxSnapshotsText] = useState<string | null>(null);
@@ -459,61 +464,14 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
     if (confirmed) clearHistory.mutate();
   };
 
+  const needsNotes =
+    activeTab === "about" &&
+    updateState === "available" &&
+    updateVersion !== null &&
+    updateNotes === null;
   useEffect(() => {
-    let disposed = false;
-    let dispose: (() => void) | undefined;
-    void onUpdateProgress((event) => {
-      if (disposed) return;
-      if (event.state === "downloading") {
-        setUpdateState("downloading");
-        setUpdateProgress({
-          downloaded: event.downloaded ?? 0,
-          total: event.total ?? null,
-        });
-      } else if (event.state === "installed") {
-        setUpdateState("installed");
-      }
-    })
-      .then((cleanup) => {
-        if (disposed) cleanup();
-        else dispose = cleanup;
-      })
-      .catch((error) => console.warn("event listener unavailable", error));
-    return () => {
-      disposed = true;
-      dispose?.();
-    };
-  }, []);
-
-  const checkUpdate = useMutation({
-    mutationFn: api.updateCheck,
-    onMutate: () => {
-      setUpdateState("checking");
-      setUpdateError(null);
-    },
-    onSuccess: (nextInfo) => {
-      setUpdateInfo(nextInfo);
-      setUpdateState(nextInfo ? "available" : "upToDate");
-      useAppStore.getState().setAvailableUpdate(nextInfo?.version ?? null);
-    },
-    onError: (error) => {
-      setUpdateState("error");
-      setUpdateError(errorMessage(error));
-    },
-  });
-
-  const installUpdate = useMutation({
-    mutationFn: api.updateInstall,
-    onMutate: () => {
-      setUpdateState("downloading");
-      setUpdateProgress({ downloaded: 0, total: null });
-    },
-    onSuccess: () => setUpdateState("installed"),
-    onError: (error) => {
-      setUpdateState("error");
-      setUpdateError(errorMessage(error));
-    },
-  });
+    if (needsNotes && isTauri()) void checkUpdate({ quiet: true });
+  }, [needsNotes, checkUpdate]);
 
   const clearIndex = useMutation({
     mutationFn: () => api.indexClear(),
@@ -815,7 +773,10 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
       value: "about",
       label: t("settings.about"),
       icon: <InfoIcon size={15} aria-hidden="true" />,
-      dot: updateState === "available" ? "accent" : undefined,
+      dot:
+        updateState === "available" || updateState === "installed"
+          ? "accent"
+          : undefined,
     },
   ];
 
@@ -1773,15 +1734,35 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                         </p>
                       </div>
                     </div>
-                    <Button
-                      type="button"
-                      size="sm"
-                      loading={updateState === "checking"}
-                      disabled={updateState === "downloading"}
-                      onClick={() => checkUpdate.mutate()}
-                    >
-                      {t("settings.checkUpdates")}
-                    </Button>
+                    {updateState === "downloading" ? null : updateState ===
+                      "installed" ? (
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        onClick={restartForUpdate}
+                      >
+                        {t("settings.restart")}
+                      </Button>
+                    ) : updateKnown ? (
+                      <Button
+                        type="button"
+                        variant="primary"
+                        size="sm"
+                        onClick={() => void installUpdate()}
+                      >
+                        {t("settings.updateTo", { version: updateVersion })}
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        loading={updateState === "checking"}
+                        onClick={() => void checkUpdate()}
+                      >
+                        {t("settings.checkUpdates")}
+                      </Button>
+                    )}
                   </div>
 
                   {updateState === "upToDate" ? (
@@ -1794,68 +1775,60 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                       {updateError ?? t("settings.updateError")}
                     </p>
                   ) : null}
-                  {updateState === "available" && updateInfo ? (
-                    <div className="update-available">
-                      <div>
-                        <Tag>{t("settings.updateAvailable")}</Tag>
-                        <strong>DustBunny {updateInfo.version}</strong>
-                        {updateInfo.body ? <p>{updateInfo.body}</p> : null}
-                      </div>
-                      <Button
-                        type="button"
-                        onClick={() => installUpdate.mutate()}
-                        variant="primary"
-                        size="sm"
-                      >
-                        {t("settings.updateNow")}
-                      </Button>
-                    </div>
-                  ) : null}
-                  {updateState === "downloading" ? (
-                    <div className="update-progress">
-                      <div className="update-progress-head">
-                        <span>{t("settings.downloading")}</span>
-                        <span>
-                          {formatBytes(
-                            updateProgress.downloaded,
-                            i18n.language,
-                          )}
-                          {updateProgress.total
-                            ? ` / ${formatBytes(updateProgress.total, i18n.language)}`
-                            : ""}
-                        </span>
-                      </div>
-                      {updateProgress.total ? (
-                        <ProgressBar
-                          value={
-                            updateProgress.downloaded / updateProgress.total
-                          }
-                          label={t("settings.downloading")}
-                        />
+                  {updateKnown ? (
+                    <div className="update-panel">
+                      <p className="update-panel-title">
+                        <span className="update-panel-dot" aria-hidden="true" />
+                        {t("settings.updateReady", { version: updateVersion })}
+                      </p>
+                      {updateNotes ? (
+                        <p className="update-notes">{updateNotes}</p>
                       ) : null}
                     </div>
                   ) : null}
-                  {updateState === "installed" ? (
-                    <div className="update-installed">
-                      <p>
-                        <CheckIcon size={14} /> {t("settings.installRestart")}
+                  {updateState === "downloading" ? (
+                    <div className="update-panel">
+                      <div className="update-progress-head">
+                        <span className="update-panel-title">
+                          {updateVersion
+                            ? t("settings.downloadingVersion", {
+                                version: updateVersion,
+                              })
+                            : t("settings.downloading")}
+                        </span>
+                        <span>
+                          {updateFraction !== null
+                            ? formatPercent(updateFraction, i18n.language, 0)
+                            : formatBytes(
+                                updateProgress.downloaded,
+                                i18n.language,
+                              )}
+                        </span>
+                      </div>
+                      {updateFraction !== null ? (
+                        <ProgressBar
+                          value={updateFraction}
+                          label={t("settings.downloading")}
+                        />
+                      ) : null}
+                      <p className="update-progress-note">
+                        {updateProgress.total
+                          ? `${formatBytes(updateProgress.downloaded, i18n.language)} / ${formatBytes(updateProgress.total, i18n.language)} · `
+                          : ""}
+                        {t("settings.downloadContinues")}
                       </p>
-                      <Button
-                        type="button"
-                        onClick={() =>
-                          void api.updateRestart().catch((error) =>
-                            feedback.notifySection("settings-update-restart", {
-                              title: t("errors.generic"),
-                              message: errorMessage(error),
-                              tone: "error",
-                            }),
-                          )
-                        }
-                        variant="primary"
-                        size="sm"
-                      >
-                        {t("settings.restart")}
-                      </Button>
+                    </div>
+                  ) : null}
+                  {updateState === "installed" ? (
+                    <div className="update-panel">
+                      <p className="update-panel-title is-done">
+                        <CheckIcon size={14} aria-hidden="true" />
+                        {updateVersion
+                          ? t("settings.installedVersion", {
+                              version: updateVersion,
+                            })
+                          : t("settings.installRestart")}
+                      </p>
                     </div>
                   ) : null}
                   <SectionFeedback anchor="settings-update-restart" />

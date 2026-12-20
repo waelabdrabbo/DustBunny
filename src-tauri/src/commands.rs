@@ -480,8 +480,24 @@ pub async fn update_check(app: AppHandle) -> ApiResult<Option<UpdateInfo>> {
     }))
 }
 
+static UPDATE_INSTALLING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct InstallGuard;
+
+impl Drop for InstallGuard {
+    fn drop(&mut self) {
+        UPDATE_INSTALLING.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 #[tauri::command]
 pub async fn update_install(app: AppHandle) -> ApiResult<()> {
+    if UPDATE_INSTALLING.swap(true, std::sync::atomic::Ordering::SeqCst) {
+        return Err(ApiError::from(
+            "an update is already being downloaded".to_owned(),
+        ));
+    }
+    let _guard = InstallGuard;
     let updater = app
         .updater()
         .map_err(|err| ApiError::from(format!("updater is not configured: {err}")))?;

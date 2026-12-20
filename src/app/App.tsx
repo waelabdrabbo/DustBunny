@@ -59,6 +59,7 @@ import {
   signalBackgroundCompletion,
 } from "@/lib/window";
 import { applyTheme, settingsSectionFromHash, useAppStore } from "@/lib/store";
+import { listenForUpdateProgress, useUpdateStore } from "@/lib/updates";
 import { useScanActions } from "@/lib/scan-actions";
 import { isRemoteSummary } from "@/lib/remote";
 import { scanFailureKey } from "@/lib/scanFailure";
@@ -365,8 +366,14 @@ export default function App() {
     const store = useAppStore.getState();
     if (running && store.availableUpdate === running) {
       store.setAvailableUpdate(null);
+      useUpdateStore.getState().reset();
     }
   }, [appInfo.data?.version]);
+
+  useEffect(() => {
+    if (!isTauri()) return;
+    return listenForUpdateProgress();
+  }, []);
 
   useEffect(() => {
     const settings = settingsQuery.data;
@@ -376,12 +383,7 @@ export default function App() {
     );
     if (Date.now() - last < 24 * 60 * 60 * 1000) return;
     localStorage.setItem("dustbunny.lastUpdateCheck", String(Date.now()));
-    void api
-      .updateCheck()
-      .then((update) => {
-        useAppStore.getState().setAvailableUpdate(update?.version ?? null);
-      })
-      .catch(() => {});
+    void useUpdateStore.getState().check({ quiet: true });
   }, [settingsQuery.data]);
 
   const [launch, setLaunch] = useState<StartupLaunch | null>();

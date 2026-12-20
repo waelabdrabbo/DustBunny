@@ -12,8 +12,9 @@ import {
   SidebarSimpleIcon,
   SlidersHorizontalIcon,
 } from "@phosphor-icons/react";
-import { cn } from "@/lib/format";
+import { cn, formatPercent } from "@/lib/format";
 import { useAppStore } from "@/lib/store";
+import { updateShare, useUpdateStore } from "@/lib/updates";
 import SearchLauncher from "@/features/search/SearchLauncher";
 import SearchOverlay from "@/features/search/SearchOverlay";
 import HelpDialog from "@/features/help/HelpDialog";
@@ -43,7 +44,7 @@ interface Props {
 }
 
 export default function AppShell({ version }: Props) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const collapsed = useAppStore((state) => state.railCollapsed);
   const setRailCollapsed = useAppStore((state) => state.setRailCollapsed);
   const { scan } = useStartScan();
@@ -52,7 +53,30 @@ export default function AppShell({ version }: Props) {
   const settingsOpen = useAppStore((state) => state.settingsSection !== null);
   const openSettings = useAppStore((state) => state.openSettings);
   const availableUpdate = useAppStore((state) => state.availableUpdate);
-  const gearMarksUpdate = collapsed && availableUpdate !== null;
+  const updateStatus = useUpdateStore((state) => state.status);
+  const updateVersion = useUpdateStore((state) => state.version);
+  const updateFraction = useUpdateStore((state) => updateShare(state.progress));
+  const updateHint =
+    updateStatus === "downloading"
+      ? {
+          label: t("settings.downloading"),
+          value:
+            updateFraction === null
+              ? `DustBunny ${updateVersion ?? ""}`.trim()
+              : formatPercent(updateFraction, i18n.language, 0),
+        }
+      : updateStatus === "installed"
+        ? {
+            label: t("settings.restartToUpdate"),
+            value: `DustBunny ${updateVersion ?? ""}`.trim(),
+          }
+        : availableUpdate
+          ? {
+              label: t("settings.updateAvailable"),
+              value: `DustBunny ${availableUpdate}`,
+            }
+          : null;
+  const gearMarksUpdate = collapsed && updateHint !== null;
   const helpOpen = useAppStore((state) => state.helpOpen);
   const openHelp = useAppStore((state) => state.openHelp);
   const shortcutsOpen = useAppStore((state) => state.shortcutsOpen);
@@ -181,15 +205,12 @@ export default function AppShell({ version }: Props) {
                 <span>{t("help.shortcutsTitle")}</span>
               </button>
             </Tooltip>
-            {availableUpdate ? (
-              <Tooltip
-                label={t("settings.updateAvailable")}
-                value={`DustBunny ${availableUpdate}`}
-              >
+            {updateHint ? (
+              <Tooltip label={updateHint.label} value={updateHint.value}>
                 <button
                   type="button"
                   className="rail-version has-update"
-                  aria-label={`v${version} · ${t("settings.updateAvailable")}`}
+                  aria-label={`v${version} · ${updateHint.label}`}
                   tabIndex={collapsed ? -1 : undefined}
                   aria-hidden={collapsed || undefined}
                   onClick={() => openSettings("about")}

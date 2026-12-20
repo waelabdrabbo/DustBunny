@@ -11,6 +11,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { settingsSectionFromHash, useAppStore } from "@/lib/store";
+import { useUpdateStore } from "@/lib/updates";
 import type {
   AccessStatus,
   AppInfo,
@@ -22,7 +23,6 @@ import type {
 import SettingsDialog from "./SettingsDialog";
 
 const feed = vi.hoisted(() => ({
-  listenerFails: false,
   settingsFails: true,
   settingsSetFails: false,
   savedSettings: [] as Settings[],
@@ -109,10 +109,6 @@ vi.mock("@/lib/api", async (importOriginal) => {
   return {
     ...actual,
     isTauri: () => true,
-    onUpdateProgress: async () => {
-      if (feed.listenerFails) throw new Error("event bridge unavailable");
-      return () => {};
-    },
     api: {
       ...actual.api,
       settingsGet: async () => {
@@ -193,7 +189,6 @@ const daysAgo = (days: number) =>
 describe("SettingsDialog", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
-    feed.listenerFails = false;
     feed.settingsFails = true;
     feed.settingsSetFails = false;
     feed.savedSettings = [];
@@ -287,6 +282,48 @@ describe("SettingsDialog", () => {
     expect(
       screen.getByRole("button", { name: "Check for updates" }),
     ).toBeInTheDocument();
+  });
+
+  it("shows an update the app already found without a new check", async () => {
+    feed.settingsFails = false;
+    useAppStore.getState().setAvailableUpdate("0.1.1");
+    useUpdateStore.setState({ status: "available", version: "0.1.1" });
+    renderPage("/settings#about");
+
+    expect(
+      await screen.findByText("DustBunny 0.1.1 is available"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Check for updates" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Update to 0.1.1" }),
+    ).toBeInTheDocument();
+
+    useAppStore.getState().setAvailableUpdate(null);
+    useUpdateStore.getState().reset();
+  });
+
+  it("keeps showing a download that outlived a closed dialog", async () => {
+    feed.settingsFails = false;
+    useUpdateStore.setState({
+      status: "downloading",
+      version: "0.1.1",
+      progress: { downloaded: 50, total: 100 },
+    });
+    renderPage("/settings#about");
+
+    expect(
+      await screen.findByText("Downloading DustBunny 0.1.1"),
+    ).toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Check for updates" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Update to 0.1.1" }),
+    ).not.toBeInTheDocument();
+
+    useUpdateStore.getState().reset();
   });
 
   it("opens as a dialog with a vertical section list and closes from the store", async () => {
@@ -710,21 +747,6 @@ describe("SettingsDialog", () => {
       await waitFor(() =>
         expect(feed.savedSettings.at(-1)?.maintenance_reminder_days).toBe(days),
       );
-    }
-  });
-
-  it("renders when the event bridge cannot be subscribed", async () => {
-    feed.listenerFails = true;
-    feed.settingsFails = false;
-    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
-    try {
-      renderPage();
-      await waitFor(() => expect(warn).toHaveBeenCalled());
-      expect(
-        await screen.findByRole("group", { name: "Theme" }),
-      ).toBeInTheDocument();
-    } finally {
-      warn.mockRestore();
     }
   });
 });
