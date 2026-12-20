@@ -415,6 +415,25 @@ describe("SettingsDialog", () => {
     expect(feed.savedSettings[0]?.chart).toBe("treemap");
   });
 
+  it("offers the table and columns views as the default", async () => {
+    const user = userEvent.setup();
+    feed.settingsFails = false;
+    renderPage();
+
+    const group = await screen.findByRole("group", { name: "Default chart" });
+    const columns = within(group).getByRole("button", { name: "Columns" });
+    expect(
+      within(group).getByRole("button", { name: "Table" }),
+    ).toBeInTheDocument();
+
+    await user.click(columns);
+
+    expect(columns).toHaveAttribute("aria-pressed", "true");
+    expect(useAppStore.getState().chart).toBe("columns");
+    await waitFor(() => expect(feed.savedSettings).toHaveLength(1));
+    expect(feed.savedSettings[0]?.chart).toBe("columns");
+  });
+
   it("captures a shortcut chord while the recorder is not focused", async () => {
     const user = userEvent.setup();
     feed.settingsFails = false;

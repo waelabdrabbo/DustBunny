@@ -415,6 +415,31 @@ describe("CoveragePanel issue list", () => {
       within(fda).getByRole("button", { name: "Open System Settings" }),
     ).toBeInTheDocument();
   });
+
+  it("shows the whole path of a clipped issue on hover", async () => {
+    const user = userEvent.setup();
+    const path =
+      "C:\\Users\\me\\AppData\\Local\\pnpm\\package-manager-store\\v10\\index";
+    feed.report = report({
+      issues: [
+        {
+          path_b64: btoa("long"),
+          display_path: path,
+          kind: "other",
+          message: "Access is denied. (os error 5)",
+        },
+      ],
+      issue_count: 1,
+    });
+    renderPanel();
+
+    const shown = await screen.findByText(path);
+    Object.defineProperty(shown, "scrollWidth", { value: 480 });
+    Object.defineProperty(shown, "clientWidth", { value: 240 });
+    await user.hover(shown);
+
+    expect(await screen.findByRole("tooltip")).toHaveTextContent(path);
+  });
 });
 
 describe("CoveragePanel hidden space breakdown", () => {

@@ -153,6 +153,7 @@ function cleanupScan(overrides: Partial<CleanupScan> = {}): CleanupScan {
     ],
     truncated: false,
     duplicates_truncated: false,
+    truncated_categories: [],
     ...overrides,
   };
 }

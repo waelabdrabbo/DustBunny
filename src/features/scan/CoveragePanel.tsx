@@ -646,9 +646,11 @@ export default function CoveragePanel({
                     className="issue-row"
                     key={`${issue.path_b64}-${issue.kind}`}
                   >
-                    <span className="issue-path" dir="ltr">
-                      {issue.display_path}
-                    </span>
+                    <Tooltip value={issue.display_path}>
+                      <span className="issue-path" dir="ltr">
+                        {issue.display_path}
+                      </span>
+                    </Tooltip>
                     {issue.message && issue.message !== group.common ? (
                       <span className="issue-message">{issue.message}</span>
                     ) : null}

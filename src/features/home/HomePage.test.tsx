@@ -922,6 +922,7 @@ describe("HomePage disk runs", () => {
       items: [],
       truncated: false,
       duplicates_truncated: false,
+      truncated_categories: [],
     };
     const rows = await renderRecentRows(cleanup);
 
@@ -1065,6 +1066,7 @@ describe("HomePage recent scans", () => {
       items: [],
       truncated: false,
       duplicates_truncated: false,
+      truncated_categories: [],
     };
     const rows = await renderRecentRows(cleanup);
 

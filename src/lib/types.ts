@@ -1,5 +1,5 @@
 export type Theme = "system" | "dark" | "light";
-export type ChartKind = "sunburst" | "treemap";
+export type ChartKind = "sunburst" | "treemap" | "table" | "columns";
 export type ChartMetric = "allocated" | "logical";
 export type ChartLens = "structure" | "age" | "type" | "reclaimable";
 export type DeleteMode = "trash" | "permanent";
@@ -890,6 +890,7 @@ export interface CleanupScan {
   items: CleanupItem[];
   truncated: boolean;
   duplicates_truncated: boolean;
+  truncated_categories: CleanupCategory[];
 }
 
 /** The last measured reclaimable total, kept between launches. */

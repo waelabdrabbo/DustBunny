@@ -125,6 +125,16 @@ pub struct CleanupScan {
     /// item cap, so the duplicates category is a subset of the real ones.
     #[serde(default)]
     pub duplicates_truncated: bool,
+    /// The categories that lost items to the cap, so a list that kept every
+    /// item does not claim it is partial.
+    #[serde(default)]
+    pub truncated_categories: Vec<CleanupCategory>,
+}
+
+fn mark_truncated(categories: &mut Vec<CleanupCategory>, category: CleanupCategory) {
+    if !categories.contains(&category) {
+        categories.push(category);
+    }
 }
 
 /// What the last cleanup scan found, kept so a screen can show a reclaimable
@@ -521,7 +531,7 @@ struct Accumulator<'a> {
     scan_id: &'a str,
     environment: &'a CleanupEnvironment,
     heap: std::collections::BinaryHeap<HeapCandidate>,
-    truncated: bool,
+    truncated_categories: Vec<CleanupCategory>,
 }
 
 impl<'a> Accumulator<'a> {
@@ -531,7 +541,7 @@ impl<'a> Accumulator<'a> {
             scan_id,
             environment,
             heap: std::collections::BinaryHeap::new(),
-            truncated: false,
+            truncated_categories: Vec::new(),
         }
     }
 
@@ -551,12 +561,14 @@ impl<'a> Accumulator<'a> {
         }
         let allocated = self.tree.nodes[id as usize].allocated;
         if self.heap.len() >= MAX_CLEANUP_ITEMS {
-            self.truncated = true;
             let smallest = self.heap.peek().map(|item| item.allocated).unwrap_or(0);
             if allocated <= smallest {
+                mark_truncated(&mut self.truncated_categories, category);
                 return;
             }
-            self.heap.pop();
+            if let Some(dropped) = self.heap.pop() {
+                mark_truncated(&mut self.truncated_categories, dropped.category);
+            }
         }
         self.heap.push(HeapCandidate {
             allocated,
@@ -621,8 +633,9 @@ impl<'a> Accumulator<'a> {
             scan_id: self.scan_id.to_owned(),
             categories,
             items,
-            truncated: self.truncated,
+            truncated: !self.truncated_categories.is_empty(),
             duplicates_truncated: false,
+            truncated_categories: self.truncated_categories,
         }
     }
 }
@@ -1269,6 +1282,7 @@ pub fn apply_duplicates(scan: &mut CleanupScan, duplicates: DuplicateScan) {
         items.truncate(room);
         scan.truncated = true;
         scan.duplicates_truncated = true;
+        mark_truncated(&mut scan.truncated_categories, CleanupCategory::Duplicates);
     }
     scan.items.extend(items);
     scan.categories = summarize_categories(&scan.items);
@@ -1342,6 +1356,7 @@ pub fn apply_structural_clutter(
     if additions.len() > room {
         additions.truncate(room);
         scan.truncated = true;
+        mark_truncated(&mut scan.truncated_categories, CleanupCategory::Structural);
     }
     scan.items.extend(additions);
     scan.categories = summarize_categories(&scan.items);
@@ -2282,6 +2297,7 @@ mod tests {
             items: Vec::new(),
             truncated: false,
             duplicates_truncated: false,
+            truncated_categories: Vec::new(),
         }
     }
 
@@ -2771,6 +2787,10 @@ mod tests {
 
         let scan = scan_tree_for_cleanup(&fixture.tree, "scan", &structural());
         assert!(scan.truncated);
+        assert_eq!(
+            scan.truncated_categories,
+            vec![CleanupCategory::DeveloperArtifacts]
+        );
         assert_eq!(scan.items.len(), MAX_CLEANUP_ITEMS);
         let summary = scan
             .categories
@@ -2778,6 +2798,26 @@ mod tests {
             .find(|summary| summary.category == CleanupCategory::DeveloperArtifacts)
             .unwrap();
         assert_eq!(summary.count, MAX_CLEANUP_ITEMS);
+    }
+
+    #[test]
+    fn cap_flags_only_the_categories_that_lost_items() {
+        let now = now_seconds();
+        let old = now - 40 * 24 * 60 * 60;
+        let mut fixture = Fixture::new();
+        let root = fixture.root;
+        fixture.file(root, "disk.vhdx", 2 * LARGE_FILE_BYTES, now);
+        for index in 0..=MAX_CLEANUP_ITEMS {
+            fixture.file(root, &format!("tiny-{index}.log"), 1024, old);
+        }
+
+        let scan = scan_tree_for_cleanup(&fixture.tree, "scan", &structural());
+        assert_eq!(
+            item(&scan, "disk.vhdx").map(|item| item.category),
+            Some(CleanupCategory::LargeFiles)
+        );
+        assert!(scan.truncated);
+        assert_eq!(scan.truncated_categories, vec![CleanupCategory::Logs]);
     }
 
     #[test]

@@ -9,6 +9,7 @@ import {
   shortName,
   isUnder,
   tildePath,
+  trimSeparators,
 } from "./format";
 
 const plain = (value: string) => value.replace(/[\u2066\u2069]/g, "");
@@ -46,6 +47,13 @@ describe("format", () => {
     expect(shortName("/Users/me/Documents/report.pdf")).toBe("report.pdf");
     expect(shortName("C:\\Users\\me\\report.pdf")).toBe("report.pdf");
     expect(shortName("plain")).toBe("plain");
+  });
+
+  it("trims trailing separators but keeps a bare root", () => {
+    expect(trimSeparators("C:\\")).toBe("C:");
+    expect(trimSeparators("/Volumes/Data/")).toBe("/Volumes/Data");
+    expect(trimSeparators("Users")).toBe("Users");
+    expect(trimSeparators("/")).toBe("/");
   });
 
   it("clamps fractions and formats durations", () => {

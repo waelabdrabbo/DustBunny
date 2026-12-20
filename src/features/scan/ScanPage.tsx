@@ -59,6 +59,7 @@ import {
   formatRelative,
   shortName,
   percentOf,
+  trimSeparators,
 } from "@/lib/format";
 import {
   buildHiddenNode,
@@ -80,8 +81,18 @@ import { useRevealLabel } from "@/lib/useNativeLabels";
 import * as DropdownMenu from "@radix-ui/react-dropdown-menu";
 import * as Popover from "@radix-ui/react-popover";
 import { useResolvedTheme } from "@/lib/useResolvedTheme";
-import { isEditableTarget, isModalOpen, matchesModifier } from "@/lib/platform";
-import type { ChartLens, ChartMetric, LayoutNode } from "@/lib/types";
+import {
+  isEditableTarget,
+  isModalOpen,
+  matchesModifier,
+  pathSeparator,
+} from "@/lib/platform";
+import type {
+  ChartKind,
+  ChartLens,
+  ChartMetric,
+  LayoutNode,
+} from "@/lib/types";
 import CoveragePanel from "./CoveragePanel";
 import ExtensionsPanel from "./ExtensionsPanel";
 import HistoryPanel from "./HistoryPanel";
@@ -137,9 +148,7 @@ export default function ScanPage() {
   const metricId = useId();
   const platform = useAppStore((state) => state.platform);
   const [tab, setTab] = useState<Tab>("results");
-  const [viewMode, setViewMode] = useState<
-    "sunburst" | "treemap" | "table" | "columns"
-  >(chart);
+  const [viewMode, setViewMode] = useState<ChartKind>(chart);
   const listSort = useListSort();
   const [chartFilterExpr, setChartFilterExpr] = useState("");
   const [panelFilter, setPanelFilter] = useState<InspectorFilterState>({
@@ -1147,6 +1156,7 @@ export default function ScanPage() {
   const hasCustomDisplay =
     chartMetric !== "allocated" ||
     (!listView && (activeLens !== "structure" || chartDepth !== 4));
+  const crumbSep = pathSeparator(platform);
   const renderCrumb = (entry: BreadcrumbEntry, trailingSep: boolean) => (
     <span
       className={cn("crumb-wrap", entry.current && "is-current")}
@@ -1159,13 +1169,13 @@ export default function ScanPage() {
           onClick={entry.onClick}
           dir={entry.dir}
         >
-          {entry.label}
+          {trimSeparators(entry.label)}
         </button>
       </Tooltip>
       {entry.current ? (
         <SectionFeedback anchor="scan.copy-path" calloutPlacement="center" />
       ) : null}
-      {trailingSep ? <span className="crumb-sep">/</span> : null}
+      {trailingSep ? <span className="crumb-sep">{crumbSep}</span> : null}
     </span>
   );
   return (
@@ -1378,7 +1388,7 @@ export default function ScanPage() {
                         </DropdownMenu.Content>
                       </DropdownMenu.Portal>
                     </DropdownMenu.Root>
-                    <span className="crumb-sep">/</span>
+                    <span className="crumb-sep">{crumbSep}</span>
                   </span>
                   {renderCrumb(tailCrumb, false)}
                 </>
@@ -1569,9 +1579,8 @@ export default function ScanPage() {
               value={viewMode}
               onChange={(next) => {
                 setViewMode(next);
-                if (next === "sunburst" || next === "treemap") {
-                  setChart(next);
-                } else {
+                setChart(next);
+                if (next === "table" || next === "columns") {
                   setGroupStack([]);
                 }
               }}

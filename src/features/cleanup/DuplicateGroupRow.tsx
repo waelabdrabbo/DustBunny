@@ -602,7 +602,6 @@ export interface DuplicateGroupListProps {
   expandedGroups: ReadonlySet<number>;
   selected: ReadonlySet<number>;
   locale: string;
-  truncated: boolean;
   loading?: boolean;
   resetKey?: string | null;
   emptyLabel?: string;
@@ -620,7 +619,6 @@ export default function DuplicateGroupList({
   expandedGroups,
   selected,
   locale,
-  truncated,
   loading = false,
   resetKey,
   emptyLabel,
@@ -776,9 +774,6 @@ export default function DuplicateGroupList({
           title={emptyLabel ?? t("cleanup.noItems")}
           action={emptyAction}
         />
-      ) : null}
-      {truncated ? (
-        <div className="empty-inline">{t("cleanup.truncated")}</div>
       ) : null}
       {compareGroup && compareCandidate ? (
         <DuplicateCompareDialog

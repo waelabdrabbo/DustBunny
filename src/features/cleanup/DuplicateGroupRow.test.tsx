@@ -184,6 +184,7 @@ function cleanupScan(): CleanupScan {
     items: [oldFile],
     truncated: false,
     duplicates_truncated: false,
+    truncated_categories: [],
   };
 }
 
@@ -242,7 +243,6 @@ describe("DuplicateGroupRow", () => {
         expandedGroups={new Set([1])}
         selected={new Set()}
         locale="en"
-        truncated={false}
         onToggleGroup={() => {}}
         onToggleMember={onToggleMember}
         onKeep={() => {}}
@@ -327,7 +327,6 @@ describe("DuplicateGroupRow", () => {
         expandedGroups={new Set()}
         selected={new Set()}
         locale="en"
-        truncated={false}
         onToggleGroup={() => {}}
         onToggleMember={() => {}}
         onKeep={() => {}}
@@ -388,7 +387,6 @@ describe("DuplicateGroupRow", () => {
         expandedGroups={new Set([1])}
         selected={new Set()}
         locale="en"
-        truncated={false}
         onToggleGroup={() => {}}
         onToggleMember={() => {}}
         onKeep={() => {}}
@@ -419,7 +417,6 @@ describe("DuplicateGroupRow", () => {
         expandedGroups={new Set([1])}
         selected={new Set()}
         locale="en"
-        truncated={false}
         onToggleGroup={() => {}}
         onToggleMember={() => {}}
         onKeep={() => {}}
@@ -464,7 +461,6 @@ describe("DuplicateGroupRow", () => {
         expandedGroups={new Set([1])}
         selected={new Set()}
         locale="en"
-        truncated={false}
         onToggleGroup={() => {}}
         onToggleMember={() => {}}
         onKeep={() => {}}

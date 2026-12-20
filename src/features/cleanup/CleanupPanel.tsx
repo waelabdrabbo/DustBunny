@@ -2280,7 +2280,6 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
                 expandedGroups={expandedGroups}
                 selected={selected}
                 locale={locale}
-                truncated={duplicatesTruncated}
                 loading={
                   duplicateBusy === "scan" &&
                   duplicateGroupsForView.length === 0
@@ -2315,7 +2314,10 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
               rows={rows}
               selected={selected}
               locale={locale}
-              truncated={Boolean(cleanup.data?.truncated)}
+              truncated={Boolean(
+                category &&
+                cleanup.data?.truncated_categories.includes(category),
+              )}
               resetKey={category}
               emptyLabel={
                 listFiltered && hasCategoryItems

@@ -756,7 +756,7 @@
     "comparePath": "Path",
     "compareSizeDelta": "Size difference",
     "leftoverWarning": "Leftover app data may still contain settings or documents.",
-    "truncated": "Some items were left out to keep the list responsive.",
+    "truncated": "Showing the largest items. Smaller ones aren't listed.",
     "mode": "Delete method",
     "done": "Done",
     "failedList": "Failures",

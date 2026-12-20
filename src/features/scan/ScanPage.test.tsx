@@ -295,6 +295,10 @@ function renderScanPage() {
   );
 }
 
+beforeEach(() => {
+  useAppStore.setState({ chart: "sunburst" });
+});
+
 describe("ScanPage hidden space", () => {
   beforeEach(async () => {
     await i18n.changeLanguage("en");
@@ -305,6 +309,7 @@ describe("ScanPage hidden space", () => {
       items: [],
       truncated: false,
       duplicates_truncated: false,
+      truncated_categories: [],
     };
     useAppStore.setState({ chartMetric: "allocated" });
     feed.summary = makeSummary("complete");
@@ -460,6 +465,7 @@ describe("ScanPage chart transitions", () => {
       items: [],
       truncated: false,
       duplicates_truncated: false,
+      truncated_categories: [],
     };
     feed.summary = makeSummary("complete");
     feed.layout = makeLayout("complete");
@@ -589,6 +595,7 @@ describe("ScanPage filter", () => {
       items: [],
       truncated: false,
       duplicates_truncated: false,
+      truncated_categories: [],
     };
     feed.summary = makeSummary("complete");
     const layout = makeLayout("complete");
@@ -739,6 +746,7 @@ describe("ScanPage toolbar", () => {
       items: [],
       truncated: false,
       duplicates_truncated: false,
+      truncated_categories: [],
     };
     feed.summary = makeSummary("complete");
     feed.layout = makeLayout("complete");
@@ -907,6 +915,7 @@ describe("ScanPage header", () => {
       items: [],
       truncated: false,
       duplicates_truncated: false,
+      truncated_categories: [],
     };
     feed.volumes = [];
     window.matchMedia = ((query: string) => ({
@@ -1183,6 +1192,7 @@ describe("ScanPage header", () => {
       items: [],
       truncated: false,
       duplicates_truncated: false,
+      truncated_categories: [],
     };
     renderScanPage();
 
@@ -1496,6 +1506,7 @@ describe("ScanPage discovery", () => {
       items: [],
       truncated: false,
       duplicates_truncated: false,
+      truncated_categories: [],
     };
     feed.summary = makeSummary("scanning");
     feed.layout = makeLayout("scanning");
@@ -1531,6 +1542,7 @@ describe("ScanPage remote scans", () => {
       items: [],
       truncated: false,
       duplicates_truncated: false,
+      truncated_categories: [],
     };
     feed.summary = {
       ...makeSummary("complete"),
@@ -1622,6 +1634,7 @@ describe("ScanPage list views", () => {
       items: [],
       truncated: false,
       duplicates_truncated: false,
+      truncated_categories: [],
     };
     feed.summary = makeSummary("complete");
     feed.layout = makeLayout("complete");

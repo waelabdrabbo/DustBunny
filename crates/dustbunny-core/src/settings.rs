@@ -23,6 +23,8 @@ pub enum Theme {
 pub enum ChartKind {
     Sunburst,
     Treemap,
+    Table,
+    Columns,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -353,6 +355,19 @@ fn stored_format(path: &Path) -> Option<u32> {
 mod tests {
     use super::*;
     use std::path::PathBuf;
+
+    #[test]
+    fn every_chart_kind_round_trips_as_snake_case() {
+        for (kind, text) in [
+            (ChartKind::Sunburst, "\"sunburst\""),
+            (ChartKind::Treemap, "\"treemap\""),
+            (ChartKind::Table, "\"table\""),
+            (ChartKind::Columns, "\"columns\""),
+        ] {
+            assert_eq!(serde_json::to_string(&kind).unwrap(), text);
+            assert_eq!(serde_json::from_str::<ChartKind>(text).unwrap(), kind);
+        }
+    }
 
     #[test]
     fn retires_the_content_search_setting_without_a_load_failure() {

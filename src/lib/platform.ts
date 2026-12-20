@@ -29,6 +29,10 @@ export function drawsCaptionButtons(os: Os): boolean {
   return os === "windows" || os === "linux";
 }
 
+export function pathSeparator(os: Os): string {
+  return os === "windows" ? "\\" : "/";
+}
+
 export function modifierLabel(os: Os): string {
   return os === "macos" ? "⌘" : "Ctrl";
 }

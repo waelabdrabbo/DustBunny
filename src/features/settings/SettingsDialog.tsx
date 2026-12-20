@@ -916,6 +916,8 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                       options={[
                         { value: "sunburst", label: t("chart.sunburst") },
                         { value: "treemap", label: t("chart.treemap") },
+                        { value: "table", label: t("chart.tableView") },
+                        { value: "columns", label: t("chart.columnsView") },
                       ]}
                     />
                   </SettingsRow>

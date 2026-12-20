@@ -155,6 +155,7 @@ function scan(overrides: Partial<CleanupScan> = {}): CleanupScan {
     items: [kept, copy],
     truncated: false,
     duplicates_truncated: false,
+    truncated_categories: [],
     ...overrides,
   };
 }
@@ -1113,6 +1114,7 @@ describe("CleanupPanel", () => {
         ],
         items: [kept],
         duplicates_truncated: true,
+        truncated_categories: [],
       }),
     );
     renderPanel();
@@ -1129,6 +1131,49 @@ describe("CleanupPanel", () => {
       screen.getByText("No reclaimable items in this category."),
     ).toBeInTheDocument();
   });
+
+  it("notes a partial list only on the categories that lost items", async () => {
+    const large = item({
+      node_id: 30,
+      category: "large_files",
+      name: "disk.vhdx",
+      path: "/fixture/disk.vhdx",
+    });
+    apiMock.cleanupScan.mockResolvedValue(
+      scan({
+        categories: [
+          {
+            category: "old_files",
+            label: "Old files",
+            count: 1,
+            bytes: 12,
+            safe_bytes: 0,
+          },
+          {
+            category: "large_files",
+            label: "Large files",
+            count: 1,
+            bytes: 12,
+            safe_bytes: 0,
+          },
+        ],
+        items: [kept, large],
+        truncated: true,
+        truncated_categories: ["old_files"],
+      }),
+    );
+    renderPanel();
+
+    fireEvent.click(
+      await screen.findByRole("button", { name: /Large files/ }),
+    );
+    expect(await screen.findByText("disk.vhdx")).toBeInTheDocument();
+    expect(screen.queryByText(/Smaller ones aren.t listed/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: /Old files/ }));
+    expect(await screen.findByText(/Smaller ones aren.t listed/)).toBeInTheDocument();
+  });
+
   it("shows the new categories with selected totals and a definition on hover", async () => {
     const ai = item({
       node_id: 20,

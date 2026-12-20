@@ -8,6 +8,7 @@ import {
   isModalOpen,
   matchesModifier,
   modifierLabel,
+  pathSeparator,
   normalizeOs,
 } from "./platform";
 
@@ -131,5 +132,13 @@ describe("detectOs", () => {
     document.documentElement.dataset.platform = "windows";
     expect(detectOs()).toBe("windows");
     delete document.documentElement.dataset.platform;
+  });
+});
+
+describe("pathSeparator", () => {
+  it("uses a backslash on Windows only", () => {
+    expect(pathSeparator("windows")).toBe("\\");
+    expect(pathSeparator("macos")).toBe("/");
+    expect(pathSeparator("linux")).toBe("/");
   });
 });

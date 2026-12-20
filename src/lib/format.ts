@@ -192,6 +192,11 @@ export function shortName(name: string): string {
   return parts[parts.length - 1] || name;
 }
 
+/** A path segment without trailing separators; a bare `/` stays as it is. */
+export function trimSeparators(label: string): string {
+  return label.replace(/[\\/]+$/, "") || label;
+}
+
 export function parentPath(path: string): string {
   const clean = path.replace(/[\\/]+$/, "");
   const index = Math.max(clean.lastIndexOf("/"), clean.lastIndexOf("\\"));
