@@ -78,6 +78,8 @@ pub struct Settings {
     pub low_disk_alert_enabled: bool,
     pub low_disk_threshold_pct: u8,
     pub low_disk_threshold_gb: u32,
+    pub growth_alert_enabled: bool,
+    pub growth_alert_gb: u32,
     pub maintenance_reminder_days: u32,
     pub disk_health_enabled: bool,
     pub scheduled_scan: ScheduledScanConfig,
@@ -121,6 +123,8 @@ impl Default for Settings {
             low_disk_alert_enabled: false,
             low_disk_threshold_pct: 10,
             low_disk_threshold_gb: 15,
+            growth_alert_enabled: false,
+            growth_alert_gb: 5,
             maintenance_reminder_days: 0,
             disk_health_enabled: true,
             scheduled_scan: ScheduledScanConfig::default(),
@@ -199,6 +203,7 @@ impl Settings {
         self.cleanup_old_download_days = self.cleanup_old_download_days.clamp(7, 3650);
         self.low_disk_threshold_pct = self.low_disk_threshold_pct.clamp(2, 40);
         self.low_disk_threshold_gb = self.low_disk_threshold_gb.clamp(1, 500);
+        self.growth_alert_gb = self.growth_alert_gb.clamp(1, 1000);
         self.maintenance_reminder_days = self.maintenance_reminder_days.clamp(0, 365);
         let mut seen_protected = std::collections::HashSet::new();
         self.protect_user_paths.retain(|path| {

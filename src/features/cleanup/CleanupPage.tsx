@@ -383,6 +383,11 @@ export default function CleanupPage() {
       {smart && results && scanId && summary ? (
         <CleanupPanel
           scanId={scanId}
+          roots={
+            singleRoot && !(homeDir && singleRoot === homeDir)
+              ? roots
+              : undefined
+          }
           scanContext={{
             scope,
             rootPath,

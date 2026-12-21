@@ -259,6 +259,7 @@ export default function StartupItemsView({
       void queryClient.invalidateQueries({ queryKey: ["appsExtensions"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupReceipts"] });
     },
     onError: () => {},
   });
@@ -471,6 +472,7 @@ export default function StartupItemsView({
       await queryClient.invalidateQueries({ queryKey: ["startupItems"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupReceipts"] });
       setResultSummary({
         title: t(
           result.failed === 0

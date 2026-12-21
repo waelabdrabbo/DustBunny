@@ -448,6 +448,7 @@ function AppReviewDialog({
       void queryClient.invalidateQueries({ queryKey: ["apps"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupReceipts"] });
       setPlanState(null);
       onClose();
       onResult({
@@ -479,6 +480,7 @@ function AppReviewDialog({
       void queryClient.invalidateQueries({ queryKey: ["apps"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupReceipts"] });
       setPlanState(null);
       onClose();
       onResult({
@@ -1607,6 +1609,7 @@ function AppsContent() {
       void queryClient.invalidateQueries({ queryKey: ["apps"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupReceipts"] });
     },
     onError: () => {},
   });

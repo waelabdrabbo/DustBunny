@@ -616,6 +616,7 @@ function RuntimeReviewDialog({
       void queryClient.invalidateQueries({ queryKey: runtimesQueryKey });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupReceipts"] });
       const hasOutputs = Object.keys(outputs).length > 0;
       if (!hasOutputs) {
         const errors = result.steps

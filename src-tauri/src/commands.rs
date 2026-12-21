@@ -19,11 +19,12 @@ use dustbunny_core::automation::{
     execute_hygiene_rule,
 };
 use dustbunny_core::cleanup::{
-    CleanupActivity, CleanupCategory, CleanupJournalPage, CleanupPlan, CleanupResult, CleanupScan,
-    CleanupSummaryRecord, CleanupThresholds, CleanupValidator, DeleteProgress, DuplicateOptions,
-    RemovalOutline, SafetyLevel, TrashProgress, apply_structural_clutter, clear_summary,
-    delete_paths_permanently_with_progress, plan_from_selection, read_journal_page, read_summary,
-    removal_outline, scan_tree_for_cleanup_with_thresholds, select_plan_nodes, summarize_journal,
+    CleanupActivity, CleanupCategory, CleanupJournalEntry, CleanupJournalPage, CleanupPlan,
+    CleanupResult, CleanupScan, CleanupSummaryRecord, CleanupThresholds, CleanupValidator,
+    DeleteProgress, DuplicateOptions, RemovalOutline, SafetyLevel, TrashProgress,
+    apply_structural_clutter, clear_summary, delete_paths_permanently_with_progress,
+    journal_page_from_entries, plan_from_selection, read_journal_entries, read_summary,
+    removal_outline, scan_tree_for_cleanup_with_thresholds, select_plan_nodes, summarize_entries,
     trash_paths_with_progress, write_summary,
 };
 use dustbunny_core::cleanup_env::path_is_under;
@@ -952,6 +953,18 @@ pub async fn volumes_list() -> Vec<VolumeInfo> {
             tracing::warn!(?err, "cannot list volumes");
             Vec::new()
         })
+}
+
+#[tauri::command]
+pub async fn space_forecasts(
+    app: AppHandle,
+) -> ApiResult<Vec<dustbunny_core::forecast::SpaceForecast>> {
+    off_thread("space forecast", move || {
+        let volumes = dustbunny_core::volumes::list_volume_capacity();
+        let now = crate::alerts::now_unix();
+        Ok(app.state::<AppState>().space_forecasts(&volumes, now, true))
+    })
+    .await
 }
 
 #[tauri::command]
@@ -2544,10 +2557,34 @@ fn compute_history_comparison(
     base_id: &str,
     target_id: &str,
 ) -> ApiResult<HistoryComparisonResponse> {
-    let base = state.store.load_meta(base_id)?;
-    let target = state.store.load_meta(target_id)?;
     let base_view = state.get_loaded(base_id);
     let target_view = state.get_loaded(target_id);
+    let base_rev = base_view
+        .as_ref()
+        .map_or(0, |view| view.revision.load(Ordering::Relaxed));
+    let target_rev = target_view
+        .as_ref()
+        .map_or(0, |view| view.revision.load(Ordering::Relaxed));
+    let base_available = base_view.is_some() || state.store.keeps_tree(base_id);
+    let target_available = target_view.is_some() || state.store.keeps_tree(target_id);
+    let cache_key = (
+        base_id.to_owned(),
+        base_rev,
+        target_id.to_owned(),
+        target_rev,
+    );
+    if let Ok(cache) = state.comparison_cache.lock()
+        && let Some(cached) = cache.get(&cache_key)
+    {
+        return Ok(HistoryComparisonResponse {
+            comparison: cached.clone(),
+            base_available,
+            target_available,
+        });
+    }
+
+    let base = state.store.load_meta(base_id)?;
+    let target = state.store.load_meta(target_id)?;
     let base_disk = if base_view.is_none() && state.store.keeps_tree(base_id) {
         state.store.load(base_id).ok().map(|snap| snap.tree)
     } else {
@@ -2579,6 +2616,13 @@ fn compute_history_comparison(
         }
         _ => dustbunny_core::diff::compare_history(&base, &target),
     };
+
+    if let Ok(mut cache) = state.comparison_cache.lock() {
+        if cache.len() >= 16 {
+            cache.clear();
+        }
+        cache.insert(cache_key, comparison.clone());
+    }
 
     Ok(HistoryComparisonResponse {
         comparison,
@@ -3129,11 +3173,54 @@ pub async fn cleanup_last_summary(app: AppHandle) -> ApiResult<Option<CleanupSum
     .await
 }
 
+fn journal_entries(data_root: &Path) -> Vec<CleanupJournalEntry> {
+    let path = data_root.join("cleanup").join("journal.jsonl");
+    match std::fs::File::open(path) {
+        Ok(file) => read_journal_entries(std::io::BufReader::new(file)),
+        Err(_) => Vec::new(),
+    }
+}
+
+fn scoped_journal(data_root: &Path, roots: &[String]) -> Vec<CleanupJournalEntry> {
+    let roots: Vec<PathBuf> = roots
+        .iter()
+        .map(|root| root.trim())
+        .filter(|root| !root.is_empty())
+        .map(PathBuf::from)
+        .collect();
+    dustbunny_core::cleanup::filter_journal_entries(journal_entries(data_root), &roots)
+}
+
 #[tauri::command]
-pub async fn cleanup_activity(app: AppHandle) -> ApiResult<CleanupActivity> {
+pub async fn cleanup_activity(
+    app: AppHandle,
+    roots: Option<Vec<String>>,
+) -> ApiResult<CleanupActivity> {
     off_thread("cleanup activity", move || {
         let state = app.state::<AppState>();
-        Ok(read_activity(&state))
+        let entries = scoped_journal(&state.store.paths.root, &roots.unwrap_or_default());
+        Ok(summarize_entries(&entries))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn cleanup_receipts(
+    app: AppHandle,
+    roots: Option<Vec<String>>,
+) -> ApiResult<dustbunny_core::receipts::CleanupReceipts> {
+    off_thread("cleanup receipts", move || {
+        let state = app.state::<AppState>();
+        let entries = scoped_journal(&state.store.paths.root, &roots.unwrap_or_default());
+        let mut receipts = dustbunny_core::receipts::analyze(
+            &entries,
+            dustbunny_core::receipts::REFILL_LIMIT,
+            dustbunny_core::receipts::MIN_REFILL_BYTES,
+        );
+        for candidate in &mut receipts.refills {
+            candidate.present_now = std::path::Path::new(&candidate.path).exists();
+        }
+        Ok(receipts)
     })
     .await
 }
@@ -3143,15 +3230,13 @@ pub async fn cleanup_journal(
     app: AppHandle,
     offset: Option<usize>,
     limit: Option<usize>,
+    roots: Option<Vec<String>>,
 ) -> ApiResult<CleanupJournalPage> {
     off_thread("cleanup journal", move || {
         let state = app.state::<AppState>();
-        let path = state.store.paths.root.join("cleanup").join("journal.jsonl");
-        let Ok(file) = std::fs::File::open(path) else {
-            return Ok(CleanupJournalPage::default());
-        };
-        Ok(read_journal_page(
-            std::io::BufReader::new(file),
+        let entries = scoped_journal(&state.store.paths.root, &roots.unwrap_or_default());
+        Ok(journal_page_from_entries(
+            entries,
             offset.unwrap_or(0),
             limit.unwrap_or(30),
         ))
@@ -3164,15 +3249,13 @@ pub async fn cleanup_journal_export(
     app: AppHandle,
     dest_path: String,
     format: ExportFormat,
+    roots: Option<Vec<String>>,
 ) -> ApiResult<ExportStats> {
     off_thread("cleanup journal export", move || {
         use std::io::Write;
         let state = app.state::<AppState>();
-        let path = state.store.paths.root.join("cleanup").join("journal.jsonl");
-        let entries = match std::fs::File::open(path) {
-            Ok(file) => read_journal_page(std::io::BufReader::new(file), 0, usize::MAX).entries,
-            Err(_) => Vec::new(),
-        };
+        let mut entries = scoped_journal(&state.store.paths.root, &roots.unwrap_or_default());
+        entries.reverse();
         let mut out = Vec::new();
         match format {
             ExportFormat::Json => {
@@ -3272,14 +3355,6 @@ pub async fn cleanup_ignore_remove(app: AppHandle, path: String) -> ApiResult<Se
         Ok(settings)
     })
     .await
-}
-
-fn read_activity(state: &AppState) -> CleanupActivity {
-    let path = state.store.paths.root.join("cleanup").join("journal.jsonl");
-    let Ok(file) = std::fs::File::open(path) else {
-        return CleanupActivity::default();
-    };
-    summarize_journal(std::io::BufReader::new(file))
 }
 
 fn cleanup_summary_path(state: &AppState) -> PathBuf {
@@ -4320,6 +4395,20 @@ pub async fn history_list(app: AppHandle) -> ApiResult<Vec<HistoryEntry>> {
 }
 
 #[tauri::command]
+pub async fn growth_report(
+    app: AppHandle,
+    window_days: Option<u32>,
+) -> ApiResult<dustbunny_core::growth::GrowthReport> {
+    let store = app.state::<AppState>().store.clone();
+    let window_days = window_days.unwrap_or(7).clamp(1, 365);
+    off_thread("growth report", move || {
+        let metas = store.list()?;
+        Ok(dustbunny_core::growth::report(&metas, window_days, 5))
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn history_delete(app: AppHandle, scan_id: String) -> ApiResult<()> {
     off_thread("history delete", move || {
         let state = app.state::<AppState>();
@@ -5159,6 +5248,7 @@ pub fn run_scheduled_scan_sync(app: &AppHandle) -> ApiResult<SnapshotMeta> {
         .save_record(&prepared, &outcome, &finished)
         .map_err(ApiError::from)?;
     let _ = app.emit("scheduled-scan-finished", &meta);
+    crate::alerts::check_growth_after_scan(app, &meta);
     Ok(meta)
 }
 

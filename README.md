@@ -34,11 +34,11 @@ DustBunny brings these jobs into one app:
 
 - **Fast, cancellable scans** with a compact mutable tree, on-disk allocation sizes, hardlink dedupe, symlink and mount safety, and coverage tracking.
 - **Administrator scans** — rescan a local location with administrator rights to measure folders a normal scan cannot read.
-- **Home disk cards** group partitions by physical disk, follow attached and ejected volumes without a reload, and open read-only S.M.A.R.T. health on macOS NVMe drives.
+- **Home disk cards** group partitions by physical disk, follow attached and ejected volumes without a reload, show a disk-full forecast when free space is shrinking, and open read-only S.M.A.R.T. health on macOS NVMe drives.
 - **Sunburst and treemap** exploration on a canvas renderer, with drill-down, breadcrumbs, top-N grouping, animated transitions, keyboard controls, and an accessible ledger. **Table**, **columns**, and **extension** views share the same inspector and filter.
 - **Live scan tree** — add, remove, rename, or resize files while the app is open and the chart, totals, ledgers, search results, and coverage update without a rescan. A Live updates switch pauses and resumes the watcher.
 - **Results / Coverage / History / Cleanup** on every scan. Coverage distinguishes scope completeness from volume coverage and explains denied folders, skipped mounts, exclusions, snapshots and purgeable space, and confidence.
-- **History comparison** with added/removed/changed counts, scope and coverage warnings, trend sparklines, and a bounded list of the biggest changes. Whole locations or single runs can be deleted from History.
+- **History comparison** with added/removed/changed counts, scope and coverage warnings, trend sparklines, a per-location "What grew?" digest that names the folders and child that grew most, and a bounded list of the biggest changes. Whole locations or single runs can be deleted from History.
 - **Exports** of a scan to CSV, JSON, or Markdown, and non-destructive reclaim (verified move, `.zip`/`.tar.zst` archive, cloud local-copy eviction).
 - **Remote scans** — connect to an SSH server over SFTP, or to Google Drive, OneDrive, Dropbox, S3, WebDAV, and other providers through rclone. Remote runs are read-only, point-in-time, and appear in History with a source badge; passwords and cloud tokens are never stored by DustBunny.
 
@@ -49,7 +49,7 @@ DustBunny brings these jobs into one app:
 
 ### Cleaning up
 
-- **Standalone smart cleanup** that scans the home folder (or a chosen folder) for developer and AI tool caches, app caches and logs, uninstalled-app leftovers, system data, temporary and log files, installers, old downloads, duplicates, and large files. Duplicates are confirmed with full-file BLAKE3 hashes and grouped with a keep rule. Browser, mail and messages, and iOS backup cleaners, a Trash browser, and Trash-first folder hygiene rules sit beside it. Review and preflight come first, OS Trash is the default, permanent deletion sits behind a typed confirmation, and every execution lands in a local journal.
+- **Standalone smart cleanup** that scans the home folder (or a chosen folder) for developer and AI tool caches, app caches and logs, uninstalled-app leftovers, system data, temporary and log files, installers, old downloads, duplicates, and large files. Duplicates are confirmed with full-file BLAKE3 hashes and grouped with a keep rule. Browser, mail and messages, and iOS backup cleaners, a Trash browser, and Trash-first folder hygiene rules sit beside it. Review and preflight come first, OS Trash is the default, permanent deletion sits behind a typed confirmation, and every execution lands in a local journal. **Impact receipts** fold that journal into lifetime space freed by category and flag paths that keep refilling, with one-click ignore. History and receipts scope themselves to the scanned folder they were opened from.
 - **Applications** — an installed-app inventory with native icons and footprint sizes, reviewed uninstall and reset plans that find each app's companion files, orphaned leftovers, and Login Items, LaunchAgents, and app extensions.
 - **Dev & AI runtimes** — local AI model stores, container engines, Xcode data, and package-manager caches, grouped by tool with cached sizes measured in the background, plus a project artifact sweeper for `node_modules`, `target/`, `.venv`, and other build output. Tool-owned state is released through the tool's own command.
 - **System Optimization** for macOS 13+, Windows 10/11, and systemd-based Linux. The page detects the host version and architecture, loads only that platform's catalog, verifies every tweak against the live system, and refuses protected security, update, and networking services. Essential, Balanced, and Aggressive presets are cumulative and opt-in; high-risk and app-removal changes need explicit consent. Every change captures its original state first, is written to a local history, and can be restored individually or all at once. Startup items are managed on the same page.
@@ -58,7 +58,7 @@ DustBunny brings these jobs into one app:
 
 - **CLI** for scanning, history, coverage, diff, export, search (scan and index), cleanup, apps, runtimes, debloat, snapshots, index management, completions, and info.
 - **Full RTL UI** with Arabic (including bidi path isolation, logical CSS, mirrored chrome, and RTL-aware charts) and English. Locale files are ready for additional languages.
-- **Native desktop chrome** — light and dark themes, native menus, a tray with disk-space alerts, Quick Look previews, and keyboard shortcuts.
+- **Native desktop chrome** — light and dark themes, native menus, a tray with free-space readout, fill forecast and disk-space alerts, Quick Look previews, and keyboard shortcuts.
 - **Offline Help** with contextual troubleshooting, and **signed self-update** plumbing (Tauri updater) with a configurable release feed.
 - **Local-first by default**: no telemetry, analytics, or remote content. Update checks, an SSH server you choose, and the `rclone` process you configure are the only network callers. See [remote scanning](docs/remote-scanning.md) for setup and limits.
 

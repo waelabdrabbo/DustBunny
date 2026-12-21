@@ -274,16 +274,38 @@ fn diff_dirs(
     heap: &mut BinaryHeap<Reverse<RankedChange>>,
 ) {
     let mut stack = vec![(base_root_dir, target_root_dir)];
+    let mut target_children: HashMap<&[u8], NodeId> = HashMap::new();
     while let Some((base_dir, target_dir)) = stack.pop() {
+        let base_raw = base.children(base_dir);
         let target_raw = target.children(target_dir);
-        let mut target_children: HashMap<&[u8], NodeId> = HashMap::with_capacity(target_raw.len());
+        if target_raw.is_empty() {
+            for &base_id in base_raw {
+                if !base.nodes[base_id as usize].dead {
+                    remove_subtree_summary(base, base_id, summary, heap);
+                }
+            }
+            continue;
+        }
+        if base_raw.is_empty() {
+            for &target_id in target_raw {
+                if !target.nodes[target_id as usize].dead {
+                    add_subtree_summary(target, target_id, summary, heap);
+                }
+            }
+            continue;
+        }
+
+        target_children.clear();
+        if target_children.capacity() < target_raw.len() {
+            target_children.reserve(target_raw.len() - target_children.capacity());
+        }
         for &id in target_raw {
             if !target.nodes[id as usize].dead {
                 target_children.insert(target.name_bytes(id), id);
             }
         }
 
-        for &base_id in base.children(base_dir) {
+        for &base_id in base_raw {
             let base_node = &base.nodes[base_id as usize];
             if base_node.dead {
                 continue;
@@ -326,7 +348,7 @@ fn diff_dirs(
                 }
             }
         }
-        for target_id in target_children.into_values() {
+        for (_, target_id) in target_children.drain() {
             add_subtree_summary(target, target_id, summary, heap);
         }
     }
@@ -503,9 +525,19 @@ pub fn compare_history_with_trees(
             file_changes.push(entry);
         }
     }
-    let base_catalog = crate::catalog::build(base_tree);
-    let target_catalog = crate::catalog::build(target_tree);
-    comparison.type_changes = compare_types(&base_catalog.types, &target_catalog.types);
+    if base_meta.catalog.is_none() || target_meta.catalog.is_none() {
+        let base_types = base_meta
+            .catalog
+            .as_ref()
+            .map(|catalog| catalog.types.clone())
+            .unwrap_or_else(|| crate::catalog::build(base_tree).types);
+        let target_types = target_meta
+            .catalog
+            .as_ref()
+            .map(|catalog| catalog.types.clone())
+            .unwrap_or_else(|| crate::catalog::build(target_tree).types);
+        comparison.type_changes = compare_types(&base_types, &target_types);
+    }
     comparison.folder_changes = folder_changes;
     comparison.file_changes = file_changes;
     comparison.detail_recorded = true;

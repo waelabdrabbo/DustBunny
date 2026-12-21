@@ -131,6 +131,7 @@ export interface CleanupScanContext {
 interface Props {
   scanId: string;
   scanContext?: CleanupScanContext;
+  roots?: readonly string[];
 }
 
 const categoryOrder: CleanupCategory[] = [
@@ -291,7 +292,7 @@ function pickDefaultCategory(
   );
 }
 
-export default function CleanupPanel({ scanId, scanContext }: Props) {
+export default function CleanupPanel({ scanId, scanContext, roots }: Props) {
   const { t, i18n } = useTranslation();
   const locale = i18n.language;
   const revealLabel = useRevealLabel();
@@ -356,9 +357,20 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
   const initialDuplicateScan = useRef<string | null>(null);
   const effectiveDuplicateRef = useRef<DuplicateScanResult | null>(null);
 
+  const scopeRoots = useMemo(
+    () =>
+      (roots ?? [])
+        .map((root) => root.trim())
+        .filter((root) => root.length > 0),
+    [roots],
+  );
+  const scopeKey = scopeRoots.join("\n");
   const activity = useQuery({
-    queryKey: ["cleanupActivity"],
-    queryFn: api.cleanupActivity,
+    queryKey: ["cleanupActivity", scopeKey],
+    queryFn: () =>
+      scopeRoots.length > 0
+        ? api.cleanupActivity(scopeRoots)
+        : api.cleanupActivity(),
   });
   const settingsQuery = useQuery({
     queryKey: ["settings"],
@@ -368,6 +380,8 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
   const onTrashChanged = useCallback(() => {
     void queryClient.invalidateQueries({ queryKey: ["cleanupScan", scanId] });
     void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
+    void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+    void queryClient.invalidateQueries({ queryKey: ["cleanupReceipts"] });
   }, [queryClient, scanId]);
   const trash = useTrashPane(category === "trash", onTrashChanged);
   const trashOverview = trash.overview.data;
@@ -1099,7 +1113,9 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
         void queryClient.invalidateQueries({
           queryKey: ["cleanupScan", scanId],
         });
+        void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
         void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+        void queryClient.invalidateQueries({ queryKey: ["cleanupReceipts"] });
       }
       setZeroLossBusy(false);
     }
@@ -1371,6 +1387,7 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
       void queryClient.invalidateQueries({ queryKey: ["cleanupScan", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupReceipts"] });
     },
     onError: fail,
   });
@@ -1551,6 +1568,7 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
       void queryClient.invalidateQueries({ queryKey: ["cleanupSummary"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupReceipts"] });
       void queryClient.invalidateQueries({ queryKey: ["trashOverview"] });
       void queryClient.invalidateQueries({ queryKey: ["history"] });
     },
@@ -2733,6 +2751,7 @@ export default function CleanupPanel({ scanId, scanContext }: Props) {
         open={historyOpen}
         onOpenChange={setHistoryOpen}
         locale={locale}
+        roots={roots}
       />
 
       <ExportDialog

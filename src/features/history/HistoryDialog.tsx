@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { keepPreviousData, useQuery } from "@tanstack/react-query";
 import { Fragment, useMemo, useRef, useState } from "react";
 import * as Dialog from "@radix-ui/react-dialog";
 import {
@@ -48,7 +48,8 @@ import Tag from "@/components/Tag";
 import RowFeedback from "@/components/RowFeedback";
 import RowMark from "@/components/RowMark";
 import LoadingState from "@/components/LoadingState";
-import type { HistoryEntry } from "@/lib/types";
+import SegmentedControl from "@/components/SegmentedControl";
+import type { HistoryEntry, LocationGrowth } from "@/lib/types";
 
 type OpenMenu = { scanId: string; kind: "context" | "row" } | null;
 
@@ -81,6 +82,15 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
     queryKey: ["volumes"],
     queryFn: api.volumes,
     enabled: isTauri(),
+  });
+  const [windowDays, setWindowDays] = useState<"7" | "30" | "90">("7");
+  const [view, setView] = useState<"history" | "growth">("history");
+  const growth = useQuery({
+    queryKey: ["growth", windowDays],
+    queryFn: () => api.growthReport(Number(windowDays)),
+    enabled: isTauri(),
+    staleTime: 60_000,
+    placeholderData: keepPreviousData,
   });
 
   const { deleteLocation, isScanning } = useDeleteLocation(rows.report);
@@ -191,6 +201,42 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
         ) : null}
 
         {locations.length > 0 ? (
+          <div className="history-view-bar">
+            <SegmentedControl
+              label={t("history.viewLabel")}
+              value={view}
+              options={[
+                { value: "history", label: t("history.viewHistory") },
+                { value: "growth", label: t("history.growthTitle") },
+              ]}
+              onChange={setView}
+            />
+            {view === "growth" ? (
+              <SegmentedControl
+                label={t("history.growthWindowLabel")}
+                value={windowDays}
+                options={[
+                  { value: "7", label: t("history.growthWindow7") },
+                  { value: "30", label: t("history.growthWindow30") },
+                  { value: "90", label: t("history.growthWindow90") },
+                ]}
+                onChange={setWindowDays}
+              />
+            ) : null}
+          </div>
+        ) : null}
+
+        {locations.length > 0 && view === "growth" ? (
+          <HistoryGrowth
+            windowDays={windowDays}
+            locations={growth.data?.locations ?? []}
+            loading={growth.isLoading}
+            error={growth.isError}
+            locale={locale}
+          />
+        ) : null}
+
+        {locations.length > 0 && view === "history" ? (
           <div
             className="history-table"
             ref={containerRef}
@@ -408,6 +454,106 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
           </div>
         ) : null}
       </div>
+    </div>
+  );
+}
+function HistoryGrowth({
+  windowDays,
+  locations,
+  loading,
+  error,
+  locale,
+}: {
+  windowDays: "7" | "30" | "90";
+  locations: readonly LocationGrowth[];
+  loading: boolean;
+  error: boolean;
+  locale: string;
+}) {
+  const { t } = useTranslation();
+  const grown = locations.filter((location) => location.delta > 0).slice(0, 12);
+  return (
+    <div
+      className="history-growth"
+      role="region"
+      aria-label={t("history.growthTitle")}
+    >
+      {loading ? (
+        <LoadingState rows={4} label={t("common.loading")} />
+      ) : error ? (
+        <p className="history-growth-note">{t("history.growthUnavailable")}</p>
+      ) : grown.length === 0 ? (
+        <p className="history-growth-note">
+          {t("history.growthEmpty", { days: windowDays })}
+        </p>
+      ) : (
+        <ul className="history-growth-list">
+          {grown.map((location) => (
+            <li key={location.location_key} className="history-growth-item">
+              <div className="history-growth-head">
+                <span className="history-growth-location" dir="ltr">
+                  {compactPath(location.roots.join(", "), 64)}
+                </span>
+                <span className="history-growth-span">
+                  {(() => {
+                    const spanDays = Math.max(
+                      1,
+                      Math.round(location.span_days),
+                    );
+                    return t(
+                      spanDays === 1
+                        ? "history.growthSpanOne"
+                        : "history.growthSpan",
+                      { days: formatCount(spanDays, locale) },
+                    );
+                  })()}
+                </span>
+                <strong className="history-growth-delta">
+                  +{formatBytes(location.delta, locale)}
+                </strong>
+              </div>
+              {location.folders.length > 0 ? (
+                <ul className="history-growth-folders">
+                  {location.folders.slice(0, 5).map((folder) => (
+                    <li key={folder.path} className="history-growth-folder">
+                      <span className="history-growth-folder-name" dir="ltr">
+                        {compactPath(folder.path, 56)}
+                      </span>
+                      {folder.top_child ? (
+                        <span className="history-growth-child">
+                          {t("history.growthMostly", {
+                            name: folder.top_child.name,
+                            size: formatBytes(folder.top_child.delta, locale),
+                          })}
+                        </span>
+                      ) : null}
+                      {folder.points.length > 1 ? (
+                        <TrendSparkline
+                          compact
+                          className="history-growth-spark"
+                          values={folder.points.map((point) => point.allocated)}
+                          entries={folder.points.map((point) => ({
+                            bytes: point.allocated,
+                            date: point.at,
+                          }))}
+                          locale={locale}
+                        />
+                      ) : null}
+                      <span className="history-growth-folder-delta">
+                        +{formatBytes(folder.delta, locale)}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="history-growth-note">
+                  {t("history.growthNoFolders")}
+                </p>
+              )}
+            </li>
+          ))}
+        </ul>
+      )}
     </div>
   );
 }

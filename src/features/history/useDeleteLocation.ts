@@ -33,8 +33,10 @@ export function useDeleteLocation(
   const remove = useMutation({
     mutationFn: ({ roots }: { roots: string[]; scanId: string }) =>
       api.historyDeleteLocation(roots),
-    onSettled: () =>
-      void queryClient.invalidateQueries({ queryKey: ["history"] }),
+    onSettled: () => {
+      void queryClient.invalidateQueries({ queryKey: ["history"] });
+      void queryClient.invalidateQueries({ queryKey: ["growth"] });
+    },
     onError: (error, { scanId }) =>
       onError(scanId, {
         tone: "error",

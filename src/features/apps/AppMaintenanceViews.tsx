@@ -102,6 +102,7 @@ export function OrphanedLeftoversView() {
         queryKey: ["appsOrphanedLeftovers"],
       });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupReceipts"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
     },
     onError: () => {},
@@ -606,6 +607,7 @@ export function AppSpaceToolsDialog({
         queryKey: ["appsSpaceTools", app?.id],
       });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupReceipts"] });
     },
     onError: (err) =>
       feedback.notifySection("apps.spaceTools.thin", {
@@ -634,6 +636,7 @@ export function AppSpaceToolsDialog({
         queryKey: ["appsSpaceTools", app?.id],
       });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupReceipts"] });
     },
     onError: (err) =>
       feedback.notifySection("apps.spaceTools.lproj", {

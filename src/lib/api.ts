@@ -54,6 +54,10 @@ export const api = {
   openPrivacySettings: () => invoke<void>("open_privacy_settings"),
   relaunch: () => invoke<void>("app_relaunch"),
   volumes: () => invoke<VolumeInfo[]>("volumes_list"),
+  spaceForecasts: () =>
+    invoke<import("./types").SpaceForecast[]>("space_forecasts"),
+  growthReport: (windowDays = 7) =>
+    invoke<import("./types").GrowthReport>("growth_report", { windowDays }),
   disksHealth: () => invoke<DiskHealth[]>("disks_health"),
   pickFolder: (title?: string) =>
     invoke<string | null>("pick_folder", { title }),
@@ -247,20 +251,29 @@ export const api = {
     invoke<import("./types").CleanupSummaryRecord | null>(
       "cleanup_last_summary",
     ),
-  cleanupActivity: () =>
-    invoke<import("./types").CleanupActivity>("cleanup_activity"),
-  cleanupJournal: (offset = 0, limit = 30) =>
+  cleanupActivity: (roots?: readonly string[]) =>
+    invoke<import("./types").CleanupActivity>("cleanup_activity", {
+      ...(roots?.length ? { roots } : {}),
+    }),
+  cleanupReceipts: (roots?: readonly string[]) =>
+    invoke<import("./types").CleanupReceipts>("cleanup_receipts", {
+      ...(roots?.length ? { roots } : {}),
+    }),
+  cleanupJournal: (offset = 0, limit = 30, roots?: readonly string[]) =>
     invoke<import("./types").CleanupJournalPage>("cleanup_journal", {
       offset,
       limit,
+      ...(roots?.length ? { roots } : {}),
     }),
   cleanupJournalExport: (
     destPath: string,
     format: import("./types").ExportFormat,
+    roots?: readonly string[],
   ) =>
     invoke<import("./types").ExportStats>("cleanup_journal_export", {
       destPath,
       format,
+      ...(roots?.length ? { roots } : {}),
     }),
   cleanupIgnoreAdd: (path: string) =>
     invoke<Settings>("cleanup_ignore_add", { path }),

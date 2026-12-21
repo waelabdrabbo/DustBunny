@@ -3,10 +3,12 @@ use dustbunny_core::apps::{AppActionPlan, AppSizeCache, InstalledAppRecord};
 use dustbunny_core::cleanup::{CleanupPlan, CleanupScan};
 use dustbunny_core::cleanup_env::CleanupEnvironment;
 use dustbunny_core::coverage::{CoverageReport, RootCoverage};
+use dustbunny_core::diff::HistoryComparison;
 use dustbunny_core::duplicates::DuplicateScanResult;
 use dustbunny_core::filetypes::{
     ExtSubtreeTotals, ExtensionBreakdown, ExtensionFileIds, ExtensionGroupFiles,
 };
+use dustbunny_core::forecast::{SpaceForecast, SpaceHistory, history_path as space_history_path};
 use dustbunny_core::index::IndexStore;
 use dustbunny_core::runtimes::{RuntimePlan, RuntimeProbe, SharedSizeCache, SizeCache};
 use dustbunny_core::scan::{PreparedScan, ScanProgress, ScanStatus};
@@ -576,6 +578,9 @@ pub struct AppState {
     /// Bumped by every Dust Index search; a walk that sees it move stops.
     pub index_search_generation: AtomicU64,
     cleanup_environment: Mutex<Option<Arc<CleanupEnvironment>>>,
+    space_history: Mutex<Option<SpaceHistory>>,
+    pub alerts_lock: Mutex<()>,
+    pub comparison_cache: Mutex<HashMap<(String, u64, String, u64), HistoryComparison>>,
     usage_clock: AtomicU64,
     pub startup: Mutex<Option<StartupLaunch>>,
 }
@@ -713,6 +718,9 @@ impl AppState {
             hygiene_running: AtomicBool::new(false),
             index_search_generation: AtomicU64::new(0),
             cleanup_environment: Mutex::new(None),
+            space_history: Mutex::new(None),
+            alerts_lock: Mutex::new(()),
+            comparison_cache: Mutex::new(HashMap::new()),
             usage_clock: AtomicU64::new(0),
             startup: Mutex::new(Some(startup)),
         }
@@ -723,6 +731,41 @@ impl AppState {
             .read()
             .map(|settings| settings.clone())
             .unwrap_or_default()
+    }
+
+    pub fn record_space_samples(&self, volumes: &[dustbunny_core::volumes::VolumeInfo], now: i64) {
+        let mut guard = self
+            .space_history
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let path = space_history_path(&self.store.paths.root);
+        let history = guard.get_or_insert_with(|| SpaceHistory::load_lenient(&path));
+        if history.record(volumes, now)
+            && let Err(err) = history.save(&path)
+        {
+            tracing::warn!(?err, "cannot save space history");
+        }
+    }
+
+    pub fn space_forecasts(
+        &self,
+        volumes: &[dustbunny_core::volumes::VolumeInfo],
+        now: i64,
+        record: bool,
+    ) -> Vec<SpaceForecast> {
+        let mut guard = self
+            .space_history
+            .lock()
+            .unwrap_or_else(|err| err.into_inner());
+        let path = space_history_path(&self.store.paths.root);
+        let history = guard.get_or_insert_with(|| SpaceHistory::load_lenient(&path));
+        if record
+            && history.record(volumes, now)
+            && let Err(err) = history.save(&path)
+        {
+            tracing::warn!(?err, "cannot save space history");
+        }
+        history.forecasts(volumes, now)
     }
 
     /// Take the launch intent. Only the first caller gets it, so a page that

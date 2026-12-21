@@ -96,6 +96,7 @@ export default function HistoryPanel({
     queryKey: ["compare", ordered?.baseline.id, ordered?.target.id],
     queryFn: () => api.historyCompare(ordered!.baseline.id, ordered!.target.id),
     enabled: Boolean(ordered),
+    staleTime: 60_000,
     placeholderData: keepPreviousData,
   });
 
@@ -236,8 +237,10 @@ function useRunActions() {
   const queryClient = useQueryClient();
   const rows = useRowFeedback<string>();
   const triggers = useRef(new Map<string, HTMLButtonElement>());
-  const refresh = () =>
+  const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ["history"] });
+    void queryClient.invalidateQueries({ queryKey: ["growth"] });
+  };
   const failed = (id: string, error: unknown) =>
     rows.report(id, {
       tone: "error",

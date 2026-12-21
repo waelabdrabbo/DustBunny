@@ -415,9 +415,11 @@ export default function ScanPage() {
   const data = summary.data;
   const remote = isRemoteSummary(data);
   const readOnlyVolume = isReadOnlyVolumeSummary(data);
+  const isScanning = data?.status === "scanning";
   useEffect(() => {
     if ((remote || readOnlyVolume) && tab === "cleanup") setTab("results");
-  }, [remote, readOnlyVolume, tab]);
+    if (isScanning && tab !== "results") setTab("results");
+  }, [remote, readOnlyVolume, isScanning, tab]);
   const rootPaths = data?.roots.map((root) => root.display_path) ?? [];
   const live = data?.live;
   const liveKey = live ? liveState(live, true) : "off";
@@ -1336,6 +1338,7 @@ export default function ScanPage() {
         items={tabs.map((value) => ({
           value,
           label: t(`scan.${value}`),
+          disabled: Boolean(scanning) && value !== "results",
         }))}
         value={tab}
         onChange={(value) => setTab(value as typeof tab)}
@@ -2177,7 +2180,7 @@ export default function ScanPage() {
         active={tab === "cleanup"}
         className="scan-tabpanel"
       >
-        <CleanupPanel scanId={scanId} />
+        <CleanupPanel scanId={scanId} roots={rootPaths} />
       </TabPanel>
 
       <ExportDialog

@@ -363,6 +363,7 @@ export function useRowActions({
       void queryClient.invalidateQueries({ queryKey: ["cleanupScan", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupReceipts"] });
       void queryClient.invalidateQueries({ queryKey: ["trashOverview"] });
       void queryClient.invalidateQueries({ queryKey: ["coverage", scanId] });
       void queryClient.invalidateQueries({ queryKey: ["history"] });

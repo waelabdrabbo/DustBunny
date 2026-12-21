@@ -638,6 +638,7 @@ export default function App() {
       onVolumesChanged(() => {
         if (disposed) return;
         void queryClient.invalidateQueries({ queryKey: ["volumes"] });
+        void queryClient.invalidateQueries({ queryKey: ["spaceForecasts"] });
       }),
       onScanFinished(({ scan_id, summary }) => {
         if (disposed) return;
@@ -651,6 +652,7 @@ export default function App() {
           queryKey: ["cleanupScan", scan_id],
         });
         void queryClient.invalidateQueries({ queryKey: ["history"] });
+        void queryClient.invalidateQueries({ queryKey: ["growth"] });
         const onThisScan = window.location.hash.startsWith(`#/scan/${scan_id}`);
         if (summary.status === "failed" && !onThisScan) {
           notifyApp({
@@ -677,11 +679,15 @@ export default function App() {
         if (disposed) return;
         void queryClient.invalidateQueries({ queryKey: ["settings"] });
         void queryClient.invalidateQueries({ queryKey: ["history"] });
+        void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
+        void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+        void queryClient.invalidateQueries({ queryKey: ["cleanupReceipts"] });
       }),
       onScheduledScanFinished(() => {
         if (disposed) return;
         void queryClient.invalidateQueries({ queryKey: ["settings"] });
         void queryClient.invalidateQueries({ queryKey: ["history"] });
+        void queryClient.invalidateQueries({ queryKey: ["growth"] });
       }),
     ];
     for (const registration of registrations) {

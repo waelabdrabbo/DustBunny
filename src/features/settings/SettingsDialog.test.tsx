@@ -744,6 +744,29 @@ describe("SettingsDialog", () => {
     ).toBeInTheDocument();
   });
 
+  it("enables growth alerts with a clamped threshold", async () => {
+    const user = userEvent.setup();
+    feed.settingsFails = false;
+    renderPage();
+
+    await user.click(
+      await screen.findByRole("switch", { name: "Growth alerts" }),
+    );
+    const threshold = screen.getByRole("spinbutton", {
+      name: "Growth threshold (GB)",
+    });
+    await waitFor(() => expect(threshold).not.toBeDisabled());
+
+    fireEvent.change(threshold, { target: { value: "9999" } });
+    fireEvent.blur(threshold);
+
+    expect(threshold).toHaveValue(1000);
+    await waitFor(() =>
+      expect(feed.savedSettings.at(-1)?.growth_alert_gb).toBe(1000),
+    );
+    expect(feed.savedSettings.at(-1)?.growth_alert_enabled).toBe(true);
+  });
+
   it("keeps a save failure in the head and shows its detail inline", async () => {
     const user = userEvent.setup();
     feed.settingsFails = false;

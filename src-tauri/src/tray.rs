@@ -9,6 +9,7 @@ use crate::commands;
 use crate::index_live;
 use crate::open;
 use crate::state::AppState;
+use dustbunny_core::forecast::{ForecastConfidence, ForecastTrend, SpaceForecast};
 use dustbunny_core::settings::Settings;
 use dustbunny_core::volumes::VolumeInfo;
 use std::sync::Mutex;
@@ -68,7 +69,10 @@ pub(crate) fn sync_with(app: &AppHandle, settings: &Settings, volumes: &[VolumeI
         return;
     }
 
-    let content = MenuContent::for_settings(settings, volumes);
+    let forecasts = app
+        .state::<AppState>()
+        .space_forecasts(volumes, alerts::now_unix(), false);
+    let content = MenuContent::for_settings(settings, volumes, &forecasts);
     let signature = content.signature();
     if app.tray_by_id(TRAY_ID).is_some() && rendered_signature().as_deref() == Some(&signature) {
         return;
@@ -257,6 +261,18 @@ struct Labels {
     quit: &'static str,
     free: &'static str,
     used: &'static str,
+    fills_in: &'static str,
+    fills_in_one: &'static str,
+}
+
+impl Labels {
+    fn fills_in(&self, days: u32) -> String {
+        if days == 1 {
+            self.fills_in_one.to_owned()
+        } else {
+            self.fills_in.replace("{days}", &days.to_string())
+        }
+    }
 }
 
 const EN: Labels = Labels {
@@ -268,6 +284,8 @@ const EN: Labels = Labels {
     quit: "Quit DustBunny",
     free: "free",
     used: "used",
+    fills_in: "fills in ~{days} days",
+    fills_in_one: "fills in ~1 day",
 };
 
 const AR: Labels = Labels {
@@ -279,6 +297,8 @@ const AR: Labels = Labels {
     quit: "إنهاء DustBunny",
     free: "متاحة",
     used: "مستخدمة",
+    fills_in: "يمتلئ خلال ~{days} يومًا",
+    fills_in_one: "يمتلئ خلال ~يوم واحد",
 };
 
 impl Locale {
@@ -315,15 +335,24 @@ struct MenuContent {
 }
 
 impl MenuContent {
-    fn for_settings(settings: &Settings, volumes: &[VolumeInfo]) -> Self {
+    fn for_settings(
+        settings: &Settings,
+        volumes: &[VolumeInfo],
+        forecasts: &[SpaceForecast],
+    ) -> Self {
         let locale = Locale::of(settings);
         let labels = locale.labels();
         let headers = volumes
             .iter()
             .filter(|volume| !volume.network)
-            .map(|volume| VolumeRow {
-                id: format!("{VOLUME_ID_PREFIX}{}", volume.mount),
-                text: volume_header(volume, settings, labels),
+            .map(|volume| {
+                let forecast = forecasts
+                    .iter()
+                    .find(|forecast| forecast.volume_id == volume.id);
+                VolumeRow {
+                    id: format!("{VOLUME_ID_PREFIX}{}", volume.mount),
+                    text: volume_header(volume, settings, labels, forecast),
+                }
             })
             .collect();
         Self { locale, headers }
@@ -339,15 +368,32 @@ impl MenuContent {
     }
 }
 
-fn volume_header(volume: &VolumeInfo, settings: &Settings, labels: &Labels) -> String {
+fn volume_header(
+    volume: &VolumeInfo,
+    settings: &Settings,
+    labels: &Labels,
+    forecast: Option<&SpaceForecast>,
+) -> String {
     let warning =
         if alerts::is_alertable_volume(volume) && alerts::is_below_threshold(volume, settings) {
             "⚠ "
         } else {
             ""
         };
+    let fills_in = forecast
+        .filter(|forecast| forecast.trend == ForecastTrend::Filling)
+        .filter(|forecast| {
+            matches!(
+                forecast.confidence,
+                ForecastConfidence::Medium | ForecastConfidence::High
+            )
+        })
+        .and_then(|forecast| forecast.days_until_full)
+        .filter(|days| *days > 0 && *days <= 365)
+        .map(|days| format!(" · {}", labels.fills_in(days)))
+        .unwrap_or_default();
     format!(
-        "{warning}{} — {} {} ({}% {})",
+        "{warning}{} — {} {} ({}% {}){fills_in}",
         volume.name,
         alerts::format_bytes(volume.available_bytes),
         labels.free,
@@ -403,6 +449,7 @@ mod tests {
         let content = MenuContent::for_settings(
             &settings(),
             &[volume("Macintosh HD", 500_000_000_000, 60_000_000_000)],
+            &[],
         );
         assert_eq!(content.locale.key(), "en");
         assert_eq!(content.headers.len(), 1);
@@ -420,6 +467,7 @@ mod tests {
                 volume("Macintosh HD", 100_000_000_000, 5_000_000_000),
                 volume("Archive", 100_000_000_000, 60_000_000_000),
             ],
+            &[],
         );
         assert!(content.headers[0].text.starts_with("⚠ "));
         assert!(!content.headers[1].text.starts_with("⚠ "));
@@ -435,6 +483,7 @@ mod tests {
                 network,
                 volume("Macintosh HD", 100_000_000_000, 5_000_000_000),
             ],
+            &[],
         );
         assert_eq!(content.headers.len(), 1);
         assert!(content.headers[0].text.contains("Macintosh HD"));
@@ -444,7 +493,7 @@ mod tests {
     fn localizes_labels_for_arabic_and_falls_back_to_english() {
         let mut arabic = settings();
         arabic.locale = Some("ar".to_owned());
-        let content = MenuContent::for_settings(&arabic, &[volume("Macintosh HD", 100, 50)]);
+        let content = MenuContent::for_settings(&arabic, &[volume("Macintosh HD", 100, 50)], &[]);
         assert_eq!(content.locale.key(), "ar");
         let labels = Locale::Ar.labels();
         assert!(labels.quit.contains("DustBunny"));
@@ -458,10 +507,56 @@ mod tests {
     #[test]
     fn signature_changes_when_the_rendered_text_changes() {
         let settings = settings();
-        let one = MenuContent::for_settings(&settings, &[volume("A", 100_000_000_000, 5)]);
-        let same = MenuContent::for_settings(&settings, &[volume("A", 100_000_000_000, 5)]);
-        let different = MenuContent::for_settings(&settings, &[volume("A", 100_000_000_000, 60)]);
+        let one = MenuContent::for_settings(&settings, &[volume("A", 100_000_000_000, 5)], &[]);
+        let same = MenuContent::for_settings(&settings, &[volume("A", 100_000_000_000, 5)], &[]);
+        let different =
+            MenuContent::for_settings(&settings, &[volume("A", 100_000_000_000, 60)], &[]);
         assert_eq!(one.signature(), same.signature());
         assert_ne!(one.signature(), different.signature());
+    }
+
+    #[test]
+    fn appends_the_fill_forecast_to_a_filling_volume() {
+        let settings = settings();
+        let volumes = [volume("Macintosh HD", 500_000_000_000, 60_000_000_000)];
+        let forecast = SpaceForecast {
+            volume_id: volumes[0].id.clone(),
+            name: volumes[0].name.clone(),
+            mount: volumes[0].mount.clone(),
+            total_bytes: volumes[0].total_bytes,
+            available_bytes: volumes[0].available_bytes,
+            trend: ForecastTrend::Filling,
+            bytes_per_day: 2_000_000_000,
+            days_until_full: Some(23),
+            projected_full_at: None,
+            confidence: ForecastConfidence::High,
+            sample_count: 24,
+            span_hours: 168,
+        };
+        let content =
+            MenuContent::for_settings(&settings, &volumes, std::slice::from_ref(&forecast));
+        assert_eq!(
+            content.headers[0].text,
+            "Macintosh HD — 60.0 GB free (88% used) · fills in ~23 days"
+        );
+        let one_day = SpaceForecast {
+            days_until_full: Some(1),
+            ..forecast.clone()
+        };
+        let content = MenuContent::for_settings(&settings, &volumes, &[one_day]);
+        assert!(content.headers[0].text.ends_with("fills in ~1 day"));
+        let low = SpaceForecast {
+            confidence: ForecastConfidence::Low,
+            ..forecast.clone()
+        };
+        let content = MenuContent::for_settings(&settings, &volumes, &[low]);
+        assert!(content.headers[0].text.ends_with("(88% used)"));
+        let stable = SpaceForecast {
+            days_until_full: None,
+            trend: ForecastTrend::Stable,
+            ..forecast
+        };
+        let content = MenuContent::for_settings(&settings, &volumes, &[stable]);
+        assert!(content.headers[0].text.ends_with("(88% used)"));
     }
 }

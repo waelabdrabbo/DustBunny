@@ -185,36 +185,40 @@ export default function CompareDetail({
                   ) : null}
                 </div>
               ) : null}
-              {visualTree && treeCount > 0 ? (
-                <VisualTreeDiff
-                  folders={data.folder_changes}
-                  files={data.file_changes}
-                  locale={locale}
-                />
-              ) : active === "types" ? (
-                <TypeSection
-                  rows={data.type_changes}
-                  locale={locale}
-                  heading={tabs.length === 1}
-                />
-              ) : (
-                <LedgerSection
-                  key={`${pair}:${active}`}
-                  title={t(
-                    active === "files"
-                      ? "history.filesChanged"
-                      : "history.foldersChanged",
-                  )}
-                  rows={
-                    active === "files" ? data.file_changes : data.folder_changes
-                  }
-                  heading={tabs.length === 1}
-                  locale={locale}
-                />
-              )}
+              <div className="compare-scroll">
+                {visualTree && treeCount > 0 ? (
+                  <VisualTreeDiff
+                    folders={data.folder_changes}
+                    files={data.file_changes}
+                    locale={locale}
+                  />
+                ) : active === "types" ? (
+                  <TypeSection
+                    rows={data.type_changes}
+                    locale={locale}
+                    heading={tabs.length === 1}
+                  />
+                ) : (
+                  <LedgerSection
+                    key={`${pair}:${active}`}
+                    title={t(
+                      active === "files"
+                        ? "history.filesChanged"
+                        : "history.foldersChanged",
+                    )}
+                    rows={
+                      active === "files"
+                        ? data.file_changes
+                        : data.folder_changes
+                    }
+                    heading={tabs.length === 1}
+                    locale={locale}
+                  />
+                )}
+                <p className="compare-note">{t("history.catalogNote")}</p>
+              </div>
             </>
           )}
-          <p className="compare-note">{t("history.catalogNote")}</p>
         </>
       ) : (
         <p className="compare-note">{t("history.detailMissing")}</p>

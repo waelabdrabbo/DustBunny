@@ -101,6 +101,7 @@ export function useTrashPane(enabled: boolean, onChanged: () => void) {
     void queryClient.invalidateQueries({ queryKey: ["trashOverview"] });
     void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
     void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+    void queryClient.invalidateQueries({ queryKey: ["cleanupReceipts"] });
     onChanged();
   };
 

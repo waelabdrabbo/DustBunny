@@ -347,6 +347,7 @@ export function DomainCleanersView() {
       void queryClient.invalidateQueries({ queryKey: ["domainCleaners"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupReceipts"] });
     },
     onError: () => {},
   });
@@ -1005,6 +1006,7 @@ export function AutomationView() {
       void queryClient.invalidateQueries({ queryKey: ["settings"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupReceipts"] });
     },
     onError: (err) => {
       feedback.notifySection("automation-rules", {

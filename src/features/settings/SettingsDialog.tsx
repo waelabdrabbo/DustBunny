@@ -80,12 +80,14 @@ const AUTHOR_GITHUB_URL = "https://github.com/waelabdrabbo";
 
 const THRESHOLD_PCT = { min: 2, max: 40, fallback: 10 } as const;
 const THRESHOLD_GB = { min: 1, max: 500, fallback: 15 } as const;
+const GROWTH_GB = { min: 1, max: 1000, fallback: 5 } as const;
 const MAX_SNAPSHOTS = { min: 1, max: 500, fallback: 25 } as const;
 const MAX_SNAPSHOT_AGE_DAYS = { min: 1, max: 3650, fallback: 90 } as const;
 
 type NumericSettingKey =
   | "low_disk_threshold_pct"
   | "low_disk_threshold_gb"
+  | "growth_alert_gb"
   | "max_snapshots"
   | "max_snapshot_age_days";
 
@@ -95,6 +97,7 @@ const NUMERIC_RANGES: Record<
 > = {
   low_disk_threshold_pct: THRESHOLD_PCT,
   low_disk_threshold_gb: THRESHOLD_GB,
+  growth_alert_gb: GROWTH_GB,
   max_snapshots: MAX_SNAPSHOTS,
   max_snapshot_age_days: MAX_SNAPSHOT_AGE_DAYS,
 };
@@ -341,6 +344,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
     );
   const [thresholdPctText, setThresholdPctText] = useState<string | null>(null);
   const [thresholdGbText, setThresholdGbText] = useState<string | null>(null);
+  const [growthGbText, setGrowthGbText] = useState<string | null>(null);
   const [maxSnapshotsText, setMaxSnapshotsText] = useState<string | null>(null);
   const [maxSnapshotAgeText, setMaxSnapshotAgeText] = useState<string | null>(
     null,
@@ -348,6 +352,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
   const numericDraftsRef = useRef<Record<NumericSettingKey, string | null>>({
     low_disk_threshold_pct: null,
     low_disk_threshold_gb: null,
+    growth_alert_gb: null,
     max_snapshots: null,
     max_snapshot_age_days: null,
   });
@@ -355,10 +360,17 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
     numericDraftsRef.current = {
       low_disk_threshold_pct: thresholdPctText,
       low_disk_threshold_gb: thresholdGbText,
+      growth_alert_gb: growthGbText,
       max_snapshots: maxSnapshotsText,
       max_snapshot_age_days: maxSnapshotAgeText,
     };
-  }, [thresholdPctText, thresholdGbText, maxSnapshotsText, maxSnapshotAgeText]);
+  }, [
+    thresholdPctText,
+    thresholdGbText,
+    growthGbText,
+    maxSnapshotsText,
+    maxSnapshotAgeText,
+  ]);
 
   const trayStatus = useQuery({
     queryKey: ["trayStatus"],
@@ -373,18 +385,23 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
   const notificationsStatus = useQuery({
     queryKey: ["notificationsStatus"],
     queryFn: api.notificationsStatus,
-    enabled: isTauri() && Boolean(draft?.low_disk_alert_enabled),
+    enabled:
+      isTauri() &&
+      Boolean(draft?.low_disk_alert_enabled || draft?.growth_alert_enabled),
   });
 
   useEffect(() => {
     setThresholdPctText(null);
     setThresholdGbText(null);
+    setGrowthGbText(null);
     setMaxSnapshotsText(null);
     setMaxSnapshotAgeText(null);
   }, [
     draft?.low_disk_alert_enabled,
     draft?.low_disk_threshold_pct,
     draft?.low_disk_threshold_gb,
+    draft?.growth_alert_enabled,
+    draft?.growth_alert_gb,
     draft?.max_snapshots,
     draft?.max_snapshot_age_days,
   ]);
@@ -443,6 +460,7 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
         queryClient.removeQueries({ queryKey: [key] });
       }
       void queryClient.invalidateQueries({ queryKey: ["history"] });
+      void queryClient.invalidateQueries({ queryKey: ["growth"] });
       void queryClient.invalidateQueries({ queryKey: ["appInfo"] });
     },
     onError: (error) =>
@@ -723,9 +741,14 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
 
   const trayEnabled = Boolean(draft.tray_enabled);
   const alertsEnabled = Boolean(draft.low_disk_alert_enabled);
+  const growthEnabled = Boolean(draft.growth_alert_enabled);
   const nativeControlsDisabled = save.isPending || !isTauri();
   const permissionNeeded =
     alertsEnabled &&
+    (notificationsStatus.data === "prompt" ||
+      notificationsStatus.data === "denied");
+  const growthPermissionNeeded =
+    growthEnabled &&
     (notificationsStatus.data === "prompt" ||
       notificationsStatus.data === "denied");
   const trayUnavailable =
@@ -1187,6 +1210,75 @@ function SettingsBody({ section, onSectionChange }: SettingsBodyProps) {
                         </Button>
                       </div>
                       <SectionFeedback anchor="settings-test-notification" />
+                    </div>
+                  </ToggleRow>
+
+                  <ToggleRow
+                    title={t("settings.growthAlerts")}
+                    hint={t("settings.growthAlertsHint")}
+                    checked={growthEnabled}
+                    disabled={nativeControlsDisabled}
+                    onCheckedChange={(checked) => {
+                      update("growth_alert_enabled", checked);
+                      if (checked) {
+                        void queryClient.invalidateQueries({
+                          queryKey: ["notificationsStatus"],
+                        });
+                      }
+                    }}
+                  >
+                    <div className="settings-subsection">
+                      <div className="field-row settings-threshold-row">
+                        <TextField
+                          label={t("settings.growthAlertThresholdGb")}
+                          type="number"
+                          numeric
+                          min={GROWTH_GB.min}
+                          max={GROWTH_GB.max}
+                          step={1}
+                          value={
+                            growthGbText ??
+                            String(draft.growth_alert_gb ?? GROWTH_GB.fallback)
+                          }
+                          disabled={!growthEnabled || nativeControlsDisabled}
+                          onChange={(event) =>
+                            setGrowthGbText(event.target.value)
+                          }
+                          onBlur={(event) => {
+                            const text = event.currentTarget.value;
+                            setGrowthGbText(null);
+                            commitThreshold("growth_alert_gb", text, GROWTH_GB);
+                          }}
+                        />
+                      </div>
+                      <p className="field-hint">
+                        {t("settings.growthAlertThresholdsHint")}
+                      </p>
+                      {growthPermissionNeeded ? (
+                        <Notice
+                          tone="warning"
+                          icon={BellRingingIcon}
+                          title={t("settings.notificationsPermissionTitle")}
+                          actions={
+                            <Button
+                              type="button"
+                              variant="primary"
+                              size="sm"
+                              loading={requestNotificationPermission.isPending}
+                              disabled={nativeControlsDisabled}
+                              onClick={() =>
+                                requestNotificationPermission.mutate()
+                              }
+                            >
+                              {t("settings.allowNotifications")}
+                            </Button>
+                          }
+                        >
+                          {notificationsStatus.data === "denied"
+                            ? t("settings.notificationsPermissionDenied")
+                            : t("settings.notificationsPermissionPrompt")}
+                        </Notice>
+                      ) : null}
                     </div>
                   </ToggleRow>
 

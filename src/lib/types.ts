@@ -547,6 +547,10 @@ export interface Settings {
   low_disk_threshold_pct?: number;
   /** Free gigabytes that trigger a low-disk alert. Defaults to 15. */
   low_disk_threshold_gb?: number;
+  /** Growth alerts fire after a scheduled scan grows a location by this many GB. */
+  growth_alert_enabled?: boolean;
+  /** Grown gigabytes that trigger a growth alert. Defaults to 5. */
+  growth_alert_gb?: number;
   /** 0 turns cleanup reminders off; 7, 14, and 30 are the supported cadence. */
   maintenance_reminder_days?: number;
   disk_health_enabled?: boolean;
@@ -556,6 +560,67 @@ export interface Settings {
 }
 
 export type HealthStatus = "verified" | "warning" | "failing" | "unavailable";
+
+export type ForecastTrend = "stable" | "filling" | "freeing";
+export type ForecastConfidence = "none" | "low" | "medium" | "high";
+
+/** Free-space trend for one volume, fitted over the recent sample window. */
+export interface SpaceForecast {
+  volume_id: string;
+  name: string;
+  mount: string;
+  total_bytes: number;
+  available_bytes: number;
+  trend: ForecastTrend;
+  /** Estimated growth in used bytes per day; negative when space returns. */
+  bytes_per_day: number;
+  days_until_full: number | null;
+  projected_full_at: number | null;
+  confidence: ForecastConfidence;
+  sample_count: number;
+  span_hours: number;
+}
+
+export interface GrowthPoint {
+  at: string;
+  allocated: number;
+}
+
+export interface GrowthChild {
+  path: string;
+  name: string;
+  delta: number;
+  allocated: number;
+}
+
+export interface FolderGrowth {
+  path: string;
+  name: string;
+  base_allocated: number;
+  target_allocated: number;
+  delta: number;
+  points: GrowthPoint[];
+  top_child: GrowthChild | null;
+}
+
+export interface LocationGrowth {
+  location_key: string;
+  roots: string[];
+  span_days: number;
+  base_scan_id: string;
+  target_scan_id: string;
+  base_at: string;
+  target_at: string;
+  base_allocated: number;
+  target_allocated: number;
+  delta: number;
+  folders: FolderGrowth[];
+}
+
+export interface GrowthReport {
+  window_days: number;
+  locations: LocationGrowth[];
+}
 
 export interface DiskHealth {
   disk_id: string;
@@ -924,6 +989,44 @@ export interface CleanupActivity {
   unknown_removed: number;
   session_count: number;
   last_at: string | null;
+}
+
+export interface ReceiptCategory {
+  category: string;
+  bytes: number;
+  freed_bytes: number;
+  trashed_bytes: number;
+  cleaned: number;
+  last_at: string | null;
+}
+
+export interface RefillCandidate {
+  path: string;
+  cleaned: number;
+  total_bytes: number;
+  /** Bytes removed by the second and later cleanups of this path. */
+  repeat_bytes: number;
+  first_at: string;
+  last_at: string;
+  /** Median days between cleanups. */
+  interval_days: number;
+  present_now: boolean;
+}
+
+export interface CleanupReceipts {
+  entry_count: number;
+  first_at: string | null;
+  last_at: string | null;
+  /** Direct frees plus bytes freed when the Trash was emptied. */
+  confirmed_freed_bytes: number;
+  direct_freed_bytes: number;
+  trash_empty_bytes: number;
+  trashed_bytes: number;
+  unknown_bytes: number;
+  categories: ReceiptCategory[];
+  refills: RefillCandidate[];
+  refill_bytes: number;
+  refill_count: number;
 }
 
 export interface CleanupJournalItem {

@@ -17,6 +17,7 @@ import type {
   DiskHealth,
   HistoryEntry,
   ScanSummary,
+  SpaceForecast,
   VolumeInfo,
 } from "@/lib/types";
 import { GB, historyEntry, root } from "@/test/historyFixtures";
@@ -27,6 +28,7 @@ const feed = vi.hoisted(() => ({
   history: [] as HistoryEntry[],
   volumes: [] as VolumeInfo[],
   disksHealth: [] as DiskHealth[],
+  forecasts: [] as SpaceForecast[],
   cleanup: null as CleanupSummaryRecord | null,
   running: [] as ScanSummary[],
   startScan: vi.fn(),
@@ -57,6 +59,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
         window_material: "solid",
       }),
       volumes: async () => feed.volumes,
+      spaceForecasts: async () => feed.forecasts,
       disksHealth: async () => feed.disksHealth,
       historyList: async () => feed.history,
       cleanupLastSummary: async () => feed.cleanup,
@@ -157,6 +160,7 @@ describe("HomePage scan actions", () => {
     feed.history = [];
     feed.volumes = [];
     feed.disksHealth = [];
+    feed.forecasts = [];
     feed.cleanup = null;
     feed.isTauri = true;
     feed.startScan.mockReset();
@@ -390,9 +394,108 @@ describe("HomePage disks", () => {
     feed.history = [];
     feed.volumes = [];
     feed.disksHealth = [];
+    feed.forecasts = [];
     feed.cleanup = null;
     feed.isTauri = true;
     feed.startScan.mockReset();
+  });
+
+  it("shows the disk-full forecast for a filling volume", async () => {
+    feed.volumes = [
+      {
+        ...volume("disk", "Macintosh HD", "/", 494 * GB, 405 * GB, {
+          id: "disk0",
+          name: "APPLE SSD AP0512R",
+          index: 0,
+        }),
+        is_home: true,
+      },
+    ];
+    feed.forecasts = [
+      {
+        volume_id: "disk",
+        name: "Macintosh HD",
+        mount: "/",
+        total_bytes: 494 * GB,
+        available_bytes: 89 * GB,
+        trend: "filling",
+        bytes_per_day: 2 * GB,
+        days_until_full: 23,
+        projected_full_at: 1_800_000_000,
+        confidence: "high",
+        sample_count: 168,
+        span_hours: 168,
+      },
+    ];
+    renderHome();
+    const disks = await screen.findByRole("region", { name: "Disks" });
+    await waitFor(() => expect(plain(disks)).toContain("Fills in ~23 days"));
+    expect(disks.querySelector(".disk-forecast.is-soon")).not.toBeNull();
+  });
+
+  it("hides low-confidence forecasts", async () => {
+    feed.volumes = [
+      {
+        ...volume("disk", "Macintosh HD", "/", 494 * GB, 405 * GB, {
+          id: "disk0",
+          name: "APPLE SSD AP0512R",
+          index: 0,
+        }),
+        is_home: true,
+      },
+    ];
+    feed.forecasts = [
+      {
+        volume_id: "disk",
+        name: "Macintosh HD",
+        mount: "/",
+        total_bytes: 494 * GB,
+        available_bytes: 89 * GB,
+        trend: "filling",
+        bytes_per_day: 2 * GB,
+        days_until_full: 5,
+        projected_full_at: 1_800_000_000,
+        confidence: "low",
+        sample_count: 2,
+        span_hours: 24,
+      },
+    ];
+    renderHome();
+    const disks = await screen.findByRole("region", { name: "Disks" });
+    expect(disks.querySelector(".disk-forecast")).toBeNull();
+  });
+
+  it("formats a 1-day forecast singularly", async () => {
+    feed.volumes = [
+      {
+        ...volume("disk", "Macintosh HD", "/", 494 * GB, 405 * GB, {
+          id: "disk0",
+          name: "APPLE SSD AP0512R",
+          index: 0,
+        }),
+        is_home: true,
+      },
+    ];
+    feed.forecasts = [
+      {
+        volume_id: "disk",
+        name: "Macintosh HD",
+        mount: "/",
+        total_bytes: 494 * GB,
+        available_bytes: 89 * GB,
+        trend: "filling",
+        bytes_per_day: 2 * GB,
+        days_until_full: 1,
+        projected_full_at: 1_800_000_000,
+        confidence: "medium",
+        sample_count: 24,
+        span_hours: 72,
+      },
+    ];
+    renderHome();
+    const disks = await screen.findByRole("region", { name: "Disks" });
+    await waitFor(() => expect(plain(disks)).toContain("Fills in ~1 day"));
+    expect(plain(disks)).not.toContain("1 days");
   });
 
   it("splits the disks into one card each with usage and a scan action", async () => {
@@ -1211,6 +1314,7 @@ describe("HomePage start panel", () => {
     feed.history = [];
     feed.volumes = [];
     feed.disksHealth = [];
+    feed.forecasts = [];
     feed.cleanup = null;
     feed.isTauri = true;
     feed.startScan.mockReset();

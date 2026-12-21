@@ -318,6 +318,7 @@ export default function ProjectArtifactsPanel() {
       void queryClient.invalidateQueries({ queryKey: ["projectArtifacts"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupActivity"] });
       void queryClient.invalidateQueries({ queryKey: ["cleanupJournal"] });
+      void queryClient.invalidateQueries({ queryKey: ["cleanupReceipts"] });
     },
     onError: () => {},
   });

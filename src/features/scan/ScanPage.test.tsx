@@ -1055,12 +1055,26 @@ describe("ScanPage header", () => {
     expect(screen.queryByText(/Largest so far/)).toBeNull();
   });
 
-  it("keeps the scan progress in the header on the other tabs", async () => {
+  it("disables the other tabs until the scan finishes", async () => {
     feed.summary = makeSummary("scanning");
     feed.layout = makeLayout("scanning");
     renderScanPage();
 
-    fireEvent.click(await screen.findByRole("tab", { name: "Coverage" }));
+    const resultsTab = await screen.findByRole("tab", { name: "Results" });
+    const coverageTab = screen.getByRole("tab", { name: "Coverage" });
+    const historyTab = screen.getByRole("tab", { name: "History" });
+    const cleanupTab = screen.getByRole("tab", { name: "Cleanup" });
+
+    expect(resultsTab).toBeEnabled();
+    expect(resultsTab).toHaveAttribute("aria-selected", "true");
+    expect(coverageTab).toBeDisabled();
+    expect(historyTab).toBeDisabled();
+    expect(cleanupTab).toBeDisabled();
+
+    fireEvent.click(coverageTab);
+    fireEvent.keyDown(resultsTab, { key: "ArrowRight" });
+    expect(resultsTab).toHaveAttribute("aria-selected", "true");
+    expect(coverageTab).toHaveAttribute("aria-selected", "false");
 
     const bar = screen.getByRole("progressbar", { name: "Scan progress" });
     expect(bar.closest(".scan-head")).not.toBeNull();

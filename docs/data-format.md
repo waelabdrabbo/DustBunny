@@ -51,10 +51,21 @@ Snapshot format 3 adds the `local_snapshots`, `purgeable`, and `system_reserve` 
 
 `data/settings.json` with a format version and defaults for missing fields.
 
+## Space history
+
+`data/space/history.json` with a format version and one sample per volume per
+hour: timestamp, volume id, mount, name, total bytes, and free bytes. Samples
+older than 90 days are dropped on the next write, and each volume keeps at most
+2400 samples. A linear fit over the last 14 days gives the daily growth rate and,
+when free space is shrinking, the projected fill day. Volumes need readings
+spanning at least a day before a forecast names a date; a change smaller than
+0.5% of the volume or 32 MiB reads as stable.
+
 ## Alerts state
 
 `data/alerts-state.json` with a format version, the last notification time and
-free-space reading per volume, and the last maintenance reminder. It keeps the
+free-space reading per volume, the last maintenance reminder, and the daily
+cooldown records for growth and forecast alerts. It keeps the
 low-disk alerts to one per volume per day and resets a volume only after its
 free space recovers above the threshold plus hysteresis, so a drive hovering at
 the line does not notify repeatedly. A corrupt or newer file is replaced with
@@ -64,7 +75,9 @@ the default state; the file is rewritten atomically like the settings.
 
 `data/cleanup/journal.jsonl` — append-only JSON lines containing timestamp, scan ID, plan token, selected items, delete mode (`trash` or `permanent`), removed/failed counts, affected bytes, and failures. No file contents are stored. Bytes are summed per mode so a Trash-mode run never reads as reclaimed space; lines written before the field existed stay in a separate unknown bucket. Dev & AI runtime cleanups append with `category: "runtime_cleanup"`, one line per mode: steps that moved files to the Trash write `mode: "trash"`, and steps run by the owning tool (`docker … prune`, `xcrun simctl …`, `ollama rm`, `pnpm store prune`) write `mode: "permanent"` because those tools free the space directly. Each item’s `path` is the trashed path or the command that ran, and `allocated` is the bytes that step reclaimed.
 
-An application uninstall or reset writes one entry here with a top-level `category` of `app_uninstall` or `app_reset`; entries without the field are ordinary cleanup sessions, so the activity and history views keep counting both.
+An application uninstall or reset writes one entry here with a top-level `category` of `app_uninstall` or `app_reset`; entries without the field are ordinary cleanup sessions, so the activity and history views keep counting both. Older entries carry no `mode`, and pro cleanups without an item list store their label in `scan_id` (for example `apps_leftovers`, `project_artifacts`, `reclaim_archive`, or `rule:<id>`).
+
+Impact receipts are derived from the journal on demand and are not persisted. Items are attributed to their own category, falling back to the entry category, the known `scan_id` labels, or `other`. A path cleaned more than once is listed as a refill with the median days between cleanups, and paths are checked for presence when the receipts are read.
 
 ## Live updates
 

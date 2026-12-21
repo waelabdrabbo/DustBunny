@@ -9,6 +9,7 @@ export interface TabItem {
   badge?: number;
   /** A small status dot beside the label, e.g. a denied permission or update. */
   dot?: "warning" | "accent";
+  disabled?: boolean;
 }
 
 interface Props {
@@ -46,22 +47,31 @@ export default function Tabs({
     const vertical = orientation === "vertical";
     const forward = vertical ? "ArrowDown" : rtl ? "ArrowLeft" : "ArrowRight";
     const backward = vertical ? "ArrowUp" : rtl ? "ArrowRight" : "ArrowLeft";
-    const current = items.findIndex((item) => item.value === value);
-    let next = current;
+    const enabledIndexes = items
+      .map((item, index) => (item.disabled ? -1 : index))
+      .filter((index) => index >= 0);
+    if (enabledIndexes.length === 0) return;
+    const currentPos = enabledIndexes.indexOf(
+      items.findIndex((item) => item.value === value),
+    );
+    let next: number;
     if (event.key === forward) {
-      next = (current + 1) % items.length;
+      next = enabledIndexes[(currentPos + 1) % enabledIndexes.length]!;
     } else if (event.key === backward) {
-      next = (current - 1 + items.length) % items.length;
+      next =
+        enabledIndexes[
+          (currentPos - 1 + enabledIndexes.length) % enabledIndexes.length
+        ]!;
     } else if (event.key === "Home") {
-      next = 0;
+      next = enabledIndexes[0]!;
     } else if (event.key === "End") {
-      next = items.length - 1;
+      next = enabledIndexes[enabledIndexes.length - 1]!;
     } else {
       return;
     }
     event.preventDefault();
     const nextItem = items[next];
-    if (!nextItem) return;
+    if (!nextItem || nextItem.disabled) return;
     onChange(nextItem.value);
     const buttons =
       listRef.current?.querySelectorAll<HTMLElement>('[role="tab"]');
@@ -80,13 +90,17 @@ export default function Tabs({
       {items.map((item) => (
         <button
           key={item.value}
+          type="button"
           id={`${idPrefix}-${item.value}`}
           role="tab"
+          disabled={item.disabled}
           aria-selected={value === item.value}
           aria-controls={controlsId?.(item.value)}
           tabIndex={value === item.value ? 0 : -1}
           className={cn("scan-tab", value === item.value && "is-active")}
-          onClick={() => onChange(item.value)}
+          onClick={() => {
+            if (!item.disabled) onChange(item.value);
+          }}
         >
           {item.icon}
           {item.label}

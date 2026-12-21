@@ -6,6 +6,7 @@
 
 use crate::commands::{ApiError, ApiResult};
 use crate::state::AppState;
+use dustbunny_core::forecast::{ForecastConfidence, ForecastTrend, SpaceForecast};
 use dustbunny_core::settings::Settings;
 use dustbunny_core::volumes::VolumeInfo;
 use serde::{Deserialize, Serialize};
@@ -18,6 +19,9 @@ use tauri_plugin_notification::{NotificationExt, PermissionState};
 
 pub const ALERTS_FORMAT_VERSION: u32 = 1;
 pub const ALERT_COOLDOWN_SECONDS: i64 = 24 * 60 * 60;
+pub const GROWTH_ALERT_COOLDOWN_SECONDS: i64 = 24 * 60 * 60;
+pub const FORECAST_ALERT_DAYS: u32 = 7;
+pub const FORECAST_ALERT_COOLDOWN_SECONDS: i64 = 24 * 60 * 60;
 
 const BYTES_PER_GB: u64 = 1_000_000_000;
 const MIN_ALERTABLE_TOTAL_BYTES: u64 = BYTES_PER_GB;
@@ -32,6 +36,8 @@ pub struct AlertsState {
     pub format: u32,
     pub volume_notified: HashMap<String, VolumeAlertRecord>,
     pub last_maintenance_reminder: Option<i64>,
+    pub growth_notified: HashMap<String, i64>,
+    pub forecast_notified: HashMap<String, i64>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -235,6 +241,10 @@ pub fn check_and_notify(app: &AppHandle, volumes: &[VolumeInfo]) {
     if !permission_granted {
         return;
     }
+    let _guard = state
+        .alerts_lock
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
     let path = state_path(&state.store.paths.root);
     let mut alerts = AlertsState::load(&path);
     let now = now_unix();
@@ -254,6 +264,22 @@ pub fn check_and_notify(app: &AppHandle, volumes: &[VolumeInfo]) {
             }
         }
         changed |= reconcile_alerts_state(&mut alerts, volumes, &settings, &fired, now);
+        let forecasts = state.space_forecasts(volumes, now, false);
+        let due = evaluate_forecast_alerts(&forecasts, volumes, &alerts, now);
+        for forecast in &due {
+            let (title, body) = forecast_copy(locale, forecast);
+            match show(app, &title, &body) {
+                Ok(()) => {
+                    alerts
+                        .forecast_notified
+                        .insert(forecast.volume_id.clone(), now);
+                    changed = true;
+                }
+                Err(err) => {
+                    tracing::warn!(?err, volume = %forecast.name, "cannot show forecast notification");
+                }
+            }
+        }
     }
 
     if settings.maintenance_reminder_days > 0 {
@@ -462,6 +488,201 @@ fn test_copy(locale: Locale) -> (String, String) {
         Locale::Ar => "الإشعارات مفعّلة. لن يزعجك DustBunny إلا عند اقتراب نفاد مساحة القرص.",
     };
     ("DustBunny".to_owned(), body.to_owned())
+}
+
+pub fn evaluate_forecast_alerts(
+    forecasts: &[SpaceForecast],
+    volumes: &[VolumeInfo],
+    state: &AlertsState,
+    now: i64,
+) -> Vec<SpaceForecast> {
+    forecasts
+        .iter()
+        .filter(|forecast| forecast.trend == ForecastTrend::Filling)
+        .filter(|forecast| {
+            matches!(
+                forecast.confidence,
+                ForecastConfidence::Medium | ForecastConfidence::High
+            )
+        })
+        .filter(|forecast| {
+            forecast
+                .days_until_full
+                .is_some_and(|days| days <= FORECAST_ALERT_DAYS)
+        })
+        .filter(|forecast| {
+            volumes
+                .iter()
+                .any(|volume| volume.id == forecast.volume_id && is_alertable_volume(volume))
+        })
+        .filter(|forecast| {
+            state
+                .forecast_notified
+                .get(&forecast.volume_id)
+                .is_none_or(|last| now.saturating_sub(*last) >= FORECAST_ALERT_COOLDOWN_SECONDS)
+        })
+        .cloned()
+        .collect()
+}
+
+fn forecast_copy(locale: Locale, forecast: &SpaceForecast) -> (String, String) {
+    let days = forecast.days_until_full.unwrap_or(1).max(1);
+    let body = match locale {
+        Locale::En if days == 1 => format!(
+            "{} is filling up — about 1 day of free space left at the current pace.",
+            forecast.name
+        ),
+        Locale::En => format!(
+            "{} is filling up — about {} days of free space left at the current pace.",
+            forecast.name, days
+        ),
+        Locale::Ar if days == 1 => format!(
+            "‏{} على وشك الامتلاء — تبقّى نحو يوم واحد من المساحة الحرة بهذا المعدل.",
+            forecast.name
+        ),
+        Locale::Ar => format!(
+            "‏{} على وشك الامتلاء — تبقّى نحو {} يومًا من المساحة الحرة بهذا المعدل.",
+            forecast.name, days
+        ),
+    };
+    ("DustBunny".to_owned(), body)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GrowthAlert {
+    pub location_key: String,
+    pub delta: u64,
+}
+
+pub fn evaluate_growth_alert(
+    growth: &dustbunny_core::growth::LocationGrowth,
+    threshold_bytes: u64,
+    state: &AlertsState,
+    now: i64,
+) -> Option<GrowthAlert> {
+    if growth.delta <= 0 {
+        return None;
+    }
+    let delta = growth.delta as u64;
+    if delta < threshold_bytes {
+        return None;
+    }
+    if state
+        .growth_notified
+        .get(&growth.location_key)
+        .is_some_and(|last| now.saturating_sub(*last) < GROWTH_ALERT_COOLDOWN_SECONDS)
+    {
+        return None;
+    }
+    Some(GrowthAlert {
+        location_key: growth.location_key.clone(),
+        delta,
+    })
+}
+
+fn growth_copy(
+    locale: Locale,
+    growth: &dustbunny_core::growth::LocationGrowth,
+    delta: u64,
+) -> (String, String) {
+    let location = growth.roots.join(", ");
+    let size = format_bytes(delta);
+    let body = match locale {
+        Locale::En => {
+            let mut text = format!("{location} grew {size} since the previous scan.");
+            if let Some(folder) = growth.folders.first() {
+                text.push_str(&format!(
+                    " {} accounts for {}",
+                    folder.path,
+                    format_bytes(folder.delta.max(0) as u64)
+                ));
+                if let Some(child) = &folder.top_child {
+                    text.push_str(&format!(
+                        ", mostly {} ({})",
+                        child.name,
+                        format_bytes(child.delta.max(0) as u64)
+                    ));
+                }
+                text.push('.');
+            }
+            text
+        }
+        Locale::Ar => {
+            let mut text = format!("‏{location} زاد بمقدار {size} منذ الفحص السابق.");
+            if let Some(folder) = growth.folders.first() {
+                text.push_str(&format!(
+                    " {} يمثل {} منه",
+                    folder.path,
+                    format_bytes(folder.delta.max(0) as u64)
+                ));
+                if let Some(child) = &folder.top_child {
+                    text.push_str(&format!("، وأغلبه في {}", child.name));
+                }
+                text.push('.');
+            }
+            text
+        }
+    };
+    ("DustBunny".to_owned(), body)
+}
+
+pub fn check_growth_alert(
+    app: &AppHandle,
+    growth: &dustbunny_core::growth::LocationGrowth,
+    now: i64,
+) {
+    let state = app.state::<AppState>();
+    let settings = state.settings();
+    if !settings.growth_alert_enabled || notification_status(app) != "granted" {
+        return;
+    }
+    let threshold = u64::from(settings.growth_alert_gb) * BYTES_PER_GB;
+    let _guard = state
+        .alerts_lock
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    let path = state_path(&state.store.paths.root);
+    let mut alerts = AlertsState::load(&path);
+    let Some(alert) = evaluate_growth_alert(growth, threshold, &alerts, now) else {
+        return;
+    };
+    let (title, body) = growth_copy(locale_of(&settings), growth, alert.delta);
+    match show(app, &title, &body) {
+        Ok(()) => {
+            alerts.growth_notified.insert(alert.location_key, now);
+            if let Err(err) = alerts.save(&path) {
+                tracing::warn!(?err, "cannot persist alerts state");
+            }
+        }
+        Err(err) => tracing::warn!(?err, "cannot show growth notification"),
+    }
+}
+
+/// Compare a freshly saved record with the previous run of the same location
+/// and notify when it grew past the configured threshold.
+pub fn check_growth_after_scan(app: &AppHandle, saved: &dustbunny_core::store::SnapshotMeta) {
+    let state = app.state::<AppState>();
+    if !state.settings().growth_alert_enabled {
+        return;
+    }
+    let Ok(metas) = state.store.list() else {
+        return;
+    };
+    let Some(key) = saved.location_key() else {
+        return;
+    };
+    let Some(previous) = metas.iter().find(|meta| {
+        meta.id != saved.id
+            && meta.status == dustbunny_core::scan::ScanStatus::Complete
+            && meta.location_key().as_deref() == Some(key.as_str())
+            && meta.created_at < saved.created_at
+    }) else {
+        return;
+    };
+    let Some(growth) = dustbunny_core::growth::between_runs(previous, saved, 3) else {
+        return;
+    };
+    check_growth_alert(app, &growth, now_unix());
 }
 
 #[cfg(test)]
@@ -814,5 +1035,146 @@ mod tests {
         assert_eq!(format_bytes(1_500_000_000), "1.5 GB");
         assert_eq!(format_bytes(42_300_000_000), "42.3 GB");
         assert_eq!(format_bytes(2_000_000_000_000), "2.0 TB");
+    }
+
+    fn filling_forecast(
+        id: &str,
+        days: Option<u32>,
+        confidence: ForecastConfidence,
+    ) -> SpaceForecast {
+        let volume = volume(id, gb(500), gb(60));
+        SpaceForecast {
+            volume_id: volume.id.clone(),
+            name: volume.name.clone(),
+            mount: volume.mount.clone(),
+            total_bytes: volume.total_bytes,
+            available_bytes: volume.available_bytes,
+            trend: ForecastTrend::Filling,
+            bytes_per_day: gb(2) as i64,
+            days_until_full: days,
+            projected_full_at: None,
+            confidence,
+            sample_count: 24,
+            span_hours: 24,
+        }
+    }
+
+    #[test]
+    fn forecast_alerts_only_when_a_volume_fills_soon() {
+        let volumes = [volume("a", gb(500), gb(60)), volume("b", gb(500), gb(60))];
+        let soon = filling_forecast("a", Some(5), ForecastConfidence::High);
+        let later = filling_forecast("b", Some(30), ForecastConfidence::High);
+        let unsure = filling_forecast("b", Some(5), ForecastConfidence::Low);
+        let state = state();
+        let due = evaluate_forecast_alerts(
+            &[soon.clone(), later, unsure.clone()],
+            &volumes,
+            &state,
+            1_000,
+        );
+        assert_eq!(due.len(), 1);
+        assert_eq!(due[0].volume_id, "a");
+
+        let mut cooldown = state.clone();
+        cooldown.forecast_notified.insert("a".to_owned(), 1_000);
+        assert!(
+            evaluate_forecast_alerts(std::slice::from_ref(&soon), &volumes, &cooldown, 1_060)
+                .is_empty()
+        );
+        assert!(
+            evaluate_forecast_alerts(
+                std::slice::from_ref(&soon),
+                &volumes,
+                &cooldown,
+                1_000 + FORECAST_ALERT_COOLDOWN_SECONDS
+            )
+            .len()
+                == 1
+        );
+        assert!(evaluate_forecast_alerts(&[unsure], &volumes, &state, 1_000).is_empty());
+
+        let (_, body) = forecast_copy(Locale::En, &due[0]);
+        assert!(body.contains("about 5 days"));
+        let (_, arabic) = forecast_copy(Locale::Ar, &due[0]);
+        assert!(arabic.contains("5"));
+        let one_day = filling_forecast("a", Some(1), ForecastConfidence::High);
+        let (_, body_one) = forecast_copy(Locale::En, &one_day);
+        assert!(body_one.contains("about 1 day "));
+        let (_, arabic_one) = forecast_copy(Locale::Ar, &one_day);
+        assert!(arabic_one.contains("يوم واحد"));
+    }
+
+    fn sample_growth() -> dustbunny_core::growth::LocationGrowth {
+        use dustbunny_core::growth::{FolderGrowth, GrowthChild, LocationGrowth};
+        LocationGrowth {
+            location_key: "/Users/me".to_owned(),
+            roots: vec!["/Users/me".to_owned()],
+            span_days: 7.0,
+            base_scan_id: "base".to_owned(),
+            target_scan_id: "target".to_owned(),
+            base_at: "2026-12-01T00:00:00Z".to_owned(),
+            target_at: "2026-12-08T00:00:00Z".to_owned(),
+            base_allocated: 100_000_000_000,
+            target_allocated: 108_000_000_000,
+            delta: 8_000_000_000,
+            folders: vec![FolderGrowth {
+                path: "/Users/me/Library/Caches".to_owned(),
+                name: "Caches".to_owned(),
+                base_allocated: 1_000_000_000,
+                target_allocated: 7_000_000_000,
+                delta: 6_000_000_000,
+                points: Vec::new(),
+                top_child: Some(GrowthChild {
+                    path: "/Users/me/Library/Caches/com.foo.app".to_owned(),
+                    name: "com.foo.app".to_owned(),
+                    delta: 5_000_000_000,
+                    allocated: 6_000_000_000,
+                }),
+            }],
+        }
+    }
+
+    #[test]
+    fn growth_alert_respects_threshold_and_cooldown() {
+        let growth = sample_growth();
+        let state = state();
+        assert!(evaluate_growth_alert(&growth, gb(9), &state, 1_000).is_none());
+        let alert = evaluate_growth_alert(&growth, gb(5), &state, 1_000).expect("alert");
+        assert_eq!(alert.location_key, "/Users/me");
+        assert_eq!(alert.delta, gb(8));
+
+        let mut cooldown = state.clone();
+        cooldown
+            .growth_notified
+            .insert("/Users/me".to_owned(), 1_000);
+        assert!(evaluate_growth_alert(&growth, gb(5), &cooldown, 1_060).is_none());
+        assert!(
+            evaluate_growth_alert(
+                &growth,
+                gb(5),
+                &cooldown,
+                1_000 + GROWTH_ALERT_COOLDOWN_SECONDS
+            )
+            .is_some()
+        );
+
+        let shrinking = dustbunny_core::growth::LocationGrowth {
+            delta: -(gb(8) as i64),
+            ..growth
+        };
+        assert!(evaluate_growth_alert(&shrinking, gb(5), &state, 1_000).is_none());
+    }
+
+    #[test]
+    fn growth_copy_names_the_folder_and_child() {
+        let growth = sample_growth();
+        let (title, body) = growth_copy(Locale::En, &growth, gb(8));
+        assert_eq!(title, "DustBunny");
+        assert!(body.contains("/Users/me grew 8.0 GB since the previous scan."));
+        assert!(body.contains("/Users/me/Library/Caches"));
+        assert!(body.contains("mostly com.foo.app (5.0 GB)"));
+        let (_, arabic) = growth_copy(Locale::Ar, &growth, gb(8));
+        assert!(arabic.contains("com.foo.app"));
+        assert!(arabic.contains("8.0 GB"));
     }
 }

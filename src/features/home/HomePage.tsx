@@ -74,6 +74,7 @@ import type {
   DiskHealth,
   HistoryEntry,
   ScanSummary,
+  SpaceForecast,
   VolumeInfo,
 } from "@/lib/types";
 
@@ -134,6 +135,12 @@ export default function HomePage() {
     enabled: isTauri(),
     staleTime: 5 * 60_000,
   });
+  const forecasts = useQuery({
+    queryKey: ["spaceForecasts"],
+    queryFn: api.spaceForecasts,
+    enabled: isTauri(),
+    staleTime: 5 * 60_000,
+  });
   const runningScans = useQuery({
     queryKey: ["runningScans"],
     queryFn: api.scansRunning,
@@ -184,6 +191,13 @@ export default function HomePage() {
     }
     return map;
   }, [disksHealth.data]);
+  const forecastByVolume = useMemo(() => {
+    const map = new Map<string, SpaceForecast>();
+    for (const entry of forecasts.data ?? []) {
+      map.set(entry.volume_id, entry);
+    }
+    return map;
+  }, [forecasts.data]);
   const totals = useMemo(() => volumeTotals(allVolumes), [allVolumes]);
 
   const homeVolume = useMemo(
@@ -272,6 +286,7 @@ export default function HomePage() {
               onOpenRunning={(id) => navigate(`/scan/${id}`)}
               runs={runsByPath}
               running={runningScans.data ?? []}
+              forecasts={forecastByVolume}
             />
           );
         })}
@@ -620,6 +635,7 @@ function DiskCard({
   onOpenRunning,
   runs,
   running,
+  forecasts,
 }: {
   group: VolumeGroup;
   severalDisks: boolean;
@@ -632,6 +648,7 @@ function DiskCard({
   onOpenRunning: (scanId: string) => void;
   runs: Map<string, HistoryEntry[]>;
   running: readonly ScanSummary[];
+  forecasts: Map<string, SpaceForecast>;
 }) {
   const { t } = useTranslation();
   const grouped = group.volumes.length > 1;
@@ -683,6 +700,7 @@ function DiskCard({
               locale={locale}
               theme={theme}
               run={recorded?.[0]}
+              forecast={forecasts.get(volume.id)}
               scanning={runningAt(running, volume.mount)}
               onScan={() => onScan(volume)}
               onOpen={onOpen}
@@ -704,6 +722,7 @@ function VolumeRow({
   locale,
   theme,
   run,
+  forecast,
   scanning,
   onScan,
   onOpen,
@@ -718,6 +737,7 @@ function VolumeRow({
   locale: string;
   theme: string;
   run?: HistoryEntry;
+  forecast?: SpaceForecast;
   /** A scan of this volume that is still running. */
   scanning?: ScanSummary;
   onScan: () => void;
@@ -970,6 +990,7 @@ function VolumeRow({
                   </>
                 ) : null}
               </span>
+              <ForecastNote forecast={forecast} locale={locale} />
             </div>
             <Button
               type="button"
@@ -1069,6 +1090,7 @@ function VolumeRow({
               diskName={diskName || name}
               locale={locale}
             />
+            <ForecastNote forecast={forecast} locale={locale} />
           </span>
         </div>
       </div>
@@ -1109,6 +1131,47 @@ function VolumeRow({
         )}
       </IconButton>
     </li>
+  );
+}
+
+function ForecastNote({
+  forecast,
+  locale,
+}: {
+  forecast?: SpaceForecast;
+  locale: string;
+}) {
+  const { t } = useTranslation();
+  if (
+    !forecast ||
+    forecast.trend !== "filling" ||
+    (forecast.confidence !== "medium" && forecast.confidence !== "high") ||
+    forecast.days_until_full == null ||
+    forecast.days_until_full <= 0 ||
+    forecast.days_until_full > 365
+  ) {
+    return null;
+  }
+  const days = forecast.days_until_full;
+  const spannedDays = Math.max(1, Math.round(forecast.span_hours / 24));
+  const hint = t(
+    spannedDays === 1 ? "home.forecastHintOne" : "home.forecastHint",
+    {
+      rate: formatBytes(Math.abs(forecast.bytes_per_day), locale),
+      days: formatCount(spannedDays, locale),
+    },
+  );
+  return (
+    <Tooltip hint={hint}>
+      <span
+        className={cn("disk-forecast", days <= 30 && "is-soon")}
+        tabIndex={0}
+      >
+        {t(days === 1 ? "home.fillsInOne" : "home.fillsIn", {
+          days: formatCount(days, locale),
+        })}
+      </span>
+    </Tooltip>
   );
 }
 

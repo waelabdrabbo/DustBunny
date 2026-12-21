@@ -10,7 +10,7 @@ import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import i18n from "@/i18n";
 import { useConfirmStore } from "@/lib/confirm";
-import type { HistoryEntry, VolumeInfo } from "@/lib/types";
+import type { HistoryEntry, LocationGrowth, VolumeInfo } from "@/lib/types";
 import { GB, historyEntry } from "@/test/historyFixtures";
 import ConfirmDialog from "@/components/ConfirmDialog";
 import HistoryDialog from "./HistoryDialog";
@@ -18,6 +18,8 @@ import HistoryDialog from "./HistoryDialog";
 const feed = vi.hoisted(() => ({
   history: [] as HistoryEntry[],
   volumes: [] as VolumeInfo[],
+  growthLocations: [] as import("@/lib/types").LocationGrowth[],
+  growthWait: null as Promise<void> | null,
   historyError: null as Error | null,
   running: [] as HistoryEntry[],
   deleteLocation: vi.fn(),
@@ -36,6 +38,13 @@ vi.mock("@/lib/api", async (importOriginal) => {
         return feed.history;
       },
       volumes: async () => feed.volumes,
+      growthReport: async (windowDays = 7) => {
+        if (windowDays === 30 && feed.growthWait) await feed.growthWait;
+        return {
+          window_days: windowDays,
+          locations: feed.growthLocations,
+        };
+      },
       scansRunning: async () => feed.running,
       historyDeleteLocation: feed.deleteLocation,
       revealPath: feed.revealPath,
@@ -123,10 +132,140 @@ describe("HistoryDialog", () => {
     useConfirmStore.setState({ request: null, resolve: null });
     feed.history = [];
     feed.volumes = [];
+    feed.growthLocations = [];
+    feed.growthWait = null;
     feed.historyError = null;
     feed.running = [];
     feed.deleteLocation.mockReset();
     feed.revealPath.mockReset();
+  });
+
+  it("shows what grew with its top folder and child", async () => {
+    const growth: LocationGrowth = {
+      location_key: "/Users/me",
+      roots: ["/Users/me"],
+      span_days: 7,
+      base_scan_id: "previous",
+      target_scan_id: "latest",
+      base_at: "2026-12-01T00:00:00Z",
+      target_at: "2026-12-08T00:00:00Z",
+      base_allocated: 2 * GB,
+      target_allocated: 10 * GB,
+      delta: 8 * GB,
+      folders: [
+        {
+          path: "/Users/me/Library/Caches",
+          name: "Caches",
+          base_allocated: GB,
+          target_allocated: 7 * GB,
+          delta: 6 * GB,
+          points: [
+            { at: "2026-12-01T00:00:00Z", allocated: GB },
+            { at: "2026-12-08T00:00:00Z", allocated: 7 * GB },
+          ],
+          top_child: {
+            path: "/Users/me/Library/Caches/com.foo.app",
+            name: "com.foo.app",
+            delta: 5 * GB,
+            allocated: 6 * GB,
+          },
+        },
+      ],
+    };
+    feed.history = [
+      historyEntry({
+        id: "latest",
+        created_at: "2026-12-08T00:00:00Z",
+        roots: ["/Users/me"],
+        allocated: 10 * GB,
+      }),
+    ];
+    feed.growthLocations = [growth];
+    renderHistory();
+
+    fireEvent.click(await screen.findByRole("button", { name: "What grew?" }));
+    expect(
+      await screen.findByRole("region", { name: "What grew?" }),
+    ).toBeInTheDocument();
+    expect(
+      await screen.findByText("/Users/me/Library/Caches"),
+    ).toBeInTheDocument();
+    const body = plain(document.body);
+    expect(body).toContain("mostly com.foo.app (+5 GB)");
+    expect(body).toContain("+8 GB");
+    expect(body).toContain("over 7 days");
+  });
+
+  it("keeps the current list on screen while another window loads", async () => {
+    const growth: LocationGrowth = {
+      location_key: "/Users/me",
+      roots: ["/Users/me"],
+      span_days: 7,
+      base_scan_id: "previous",
+      target_scan_id: "latest",
+      base_at: "2026-12-01T00:00:00Z",
+      target_at: "2026-12-08T00:00:00Z",
+      base_allocated: 2 * GB,
+      target_allocated: 10 * GB,
+      delta: 8 * GB,
+      folders: [
+        {
+          path: "/Users/me/Library/Caches",
+          name: "Caches",
+          base_allocated: GB,
+          target_allocated: 7 * GB,
+          delta: 6 * GB,
+          points: [],
+          top_child: null,
+        },
+      ],
+    };
+    feed.history = [
+      historyEntry({
+        id: "latest",
+        created_at: "2026-12-08T00:00:00Z",
+        roots: ["/Users/me"],
+        allocated: 10 * GB,
+      }),
+    ];
+    feed.growthLocations = [growth];
+    renderHistory();
+    fireEvent.click(await screen.findByRole("button", { name: "What grew?" }));
+    expect(
+      await screen.findByText("/Users/me/Library/Caches"),
+    ).toBeInTheDocument();
+
+    let release: () => void = () => {};
+    feed.growthWait = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    feed.growthLocations = [];
+    fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+    expect(screen.getByText("/Users/me/Library/Caches")).toBeInTheDocument();
+    expect(
+      screen.queryByText("No location grew in the last 30 days."),
+    ).not.toBeInTheDocument();
+
+    release();
+    expect(
+      await screen.findByText("No location grew in the last 30 days."),
+    ).toBeInTheDocument();
+  });
+
+  it("says when no location grew in the window", async () => {
+    feed.history = twoLocations();
+    renderHistory();
+    await screen.findAllByRole("button", { name: /\/Users\/me\// });
+
+    fireEvent.click(screen.getByRole("button", { name: "What grew?" }));
+    expect(
+      await screen.findByText("No location grew in the last 7 days."),
+    ).toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "30 days" }));
+    expect(
+      await screen.findByText("No location grew in the last 30 days."),
+    ).toBeInTheDocument();
   });
 
   it("names a whole-volume record by its volume instead of its mount", async () => {

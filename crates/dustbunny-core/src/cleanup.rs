@@ -275,20 +275,18 @@ struct JournalEntry {
     items: Vec<CleanupJournalItem>,
 }
 
-/// Fold the journal into totals, skipping any line that is not an entry.
-/// A line without a mode is never assumed to be either kind.
-pub fn summarize_journal(reader: impl BufRead) -> CleanupActivity {
+/// Fold journal entries into totals, skipping nothing: callers pass only
+/// entries parsed from the journal. A line without a mode is never assumed to
+/// be either kind.
+pub fn summarize_entries(entries: &[CleanupJournalEntry]) -> CleanupActivity {
     let mut activity = CleanupActivity::default();
-    for line in reader.lines().map_while(std::result::Result::ok) {
-        let Ok(entry) = serde_json::from_str::<JournalEntry>(&line) else {
-            continue;
-        };
-        match entry.mode.as_deref() {
-            Some("trash") => {
+    for entry in entries {
+        match entry.mode.as_str() {
+            "trash" => {
                 activity.trashed_bytes = activity.trashed_bytes.saturating_add(entry.bytes);
                 activity.trashed_removed = activity.trashed_removed.saturating_add(entry.removed);
             }
-            Some("permanent") | Some("trash_empty") => {
+            "permanent" | "trash_empty" => {
                 activity.deleted_bytes = activity.deleted_bytes.saturating_add(entry.bytes);
                 activity.deleted_removed = activity.deleted_removed.saturating_add(entry.removed);
             }
@@ -300,14 +298,61 @@ pub fn summarize_journal(reader: impl BufRead) -> CleanupActivity {
         activity.total_bytes = activity.total_bytes.saturating_add(entry.bytes);
         activity.total_removed = activity.total_removed.saturating_add(entry.removed);
         activity.session_count += 1;
-        activity.last_at = Some(entry.at);
+        activity.last_at = Some(entry.at.clone());
     }
     activity
 }
 
-/// Read journal sessions in reverse chronological order (newest first),
-/// skipping malformed lines.
-pub fn read_journal_page(reader: impl BufRead, offset: usize, limit: usize) -> CleanupJournalPage {
+/// Fold the journal into totals, skipping any line that is not an entry.
+/// A line without a mode is never assumed to be either kind.
+pub fn summarize_journal(reader: impl BufRead) -> CleanupActivity {
+    summarize_entries(&read_journal_entries(reader))
+}
+
+/// Keep only the items inside one of `roots`; entries that recorded no paths
+/// cannot be attributed to a scope and are dropped when one is set. Bytes and
+/// counts describe the matching items, so a scoped view never includes work
+/// done elsewhere.
+pub fn filter_journal_entries(
+    entries: Vec<CleanupJournalEntry>,
+    roots: &[PathBuf],
+) -> Vec<CleanupJournalEntry> {
+    if roots.is_empty() {
+        return entries;
+    }
+    entries
+        .into_iter()
+        .filter_map(|mut entry| {
+            let total_items = entry.items.len();
+            let matched: Vec<CleanupJournalItem> = entry
+                .items
+                .into_iter()
+                .filter(|item| {
+                    let path = item.path.trim();
+                    !path.is_empty()
+                        && roots
+                            .iter()
+                            .any(|root| crate::cleanup_env::path_is_under(Path::new(path), root))
+                })
+                .collect();
+            if matched.is_empty() {
+                return None;
+            }
+            entry.bytes = matched
+                .iter()
+                .fold(0u64, |sum, item| sum.saturating_add(item.allocated));
+            entry.removed = matched.len();
+            if matched.len() < total_items {
+                entry.failed = 0;
+            }
+            entry.items = matched;
+            Some(entry)
+        })
+        .collect()
+}
+
+/// Every journal entry in file order (oldest first), skipping malformed lines.
+pub fn read_journal_entries(reader: impl BufRead) -> Vec<CleanupJournalEntry> {
     let mut parsed: Vec<CleanupJournalEntry> = Vec::new();
     for line in reader.lines().map_while(std::result::Result::ok) {
         let Ok(entry) = serde_json::from_str::<JournalEntry>(&line) else {
@@ -324,6 +369,21 @@ pub fn read_journal_page(reader: impl BufRead, offset: usize, limit: usize) -> C
             items: entry.items,
         });
     }
+    parsed
+}
+
+/// Read journal sessions in reverse chronological order (newest first),
+/// skipping malformed lines.
+pub fn read_journal_page(reader: impl BufRead, offset: usize, limit: usize) -> CleanupJournalPage {
+    journal_page_from_entries(read_journal_entries(reader), offset, limit)
+}
+
+/// Page through entries already in file order; the page is newest first.
+pub fn journal_page_from_entries(
+    mut parsed: Vec<CleanupJournalEntry>,
+    offset: usize,
+    limit: usize,
+) -> CleanupJournalPage {
     parsed.reverse();
     let total = parsed.len();
     let limit = limit.clamp(1, 200);
@@ -2384,6 +2444,50 @@ mod tests {
         let custom_scan = scan_tree_for_cleanup_with_thresholds(&tree, "s1", &structural(), custom);
         assert_eq!(custom_scan.items.len(), 1);
         assert_eq!(custom_scan.items[0].category, CleanupCategory::LargeFiles);
+    }
+
+    #[test]
+    fn filters_journal_entries_to_scope_roots() {
+        let journal = concat!(
+            "{\"at\":\"2026-01-01T00:00:00Z\",\"bytes\":150,\"removed\":2,\"failed\":1,\"mode\":\"trash\",\"items\":[{\"path\":\"/Users/me/Downloads/a.zip\",\"allocated\":100},{\"path\":\"/Users/me/Music/b.mp3\",\"allocated\":50}]}\n",
+            "{\"at\":\"2026-01-02T00:00:00Z\",\"bytes\":40,\"removed\":1,\"mode\":\"permanent\",\"items\":[{\"path\":\"/Users/me/Other/c.bin\",\"allocated\":40}]}\n",
+            "{\"at\":\"2026-01-03T00:00:00Z\",\"bytes\":300,\"removed\":3,\"mode\":\"trash_empty\"}\n",
+        );
+        let entries = read_journal_entries(journal.as_bytes());
+        let scoped =
+            filter_journal_entries(entries.clone(), &[PathBuf::from("/Users/me/Downloads")]);
+        assert_eq!(scoped.len(), 1);
+        assert_eq!(scoped[0].bytes, 100);
+        assert_eq!(scoped[0].removed, 1);
+        assert_eq!(scoped[0].failed, 0);
+        assert_eq!(scoped[0].items.len(), 1);
+        assert_eq!(scoped[0].items[0].path, "/Users/me/Downloads/a.zip");
+
+        let multi = filter_journal_entries(
+            entries.clone(),
+            &[
+                PathBuf::from("/Users/me/Downloads"),
+                PathBuf::from("/Users/me/Music"),
+            ],
+        );
+        assert_eq!(multi.len(), 1);
+        assert_eq!(multi[0].bytes, 150);
+        assert_eq!(multi[0].removed, 2);
+        assert_eq!(multi[0].failed, 1);
+
+        let boundary = filter_journal_entries(entries.clone(), &[PathBuf::from("/Users/me/Down")]);
+        assert!(boundary.is_empty());
+
+        let activity = summarize_entries(&scoped);
+        assert_eq!(activity.trashed_bytes, 100);
+        assert_eq!(activity.session_count, 1);
+
+        let all = filter_journal_entries(entries.clone(), &[]);
+        assert_eq!(all.len(), 3);
+
+        let page = journal_page_from_entries(scoped, 0, 10);
+        assert_eq!(page.total, 1);
+        assert_eq!(page.entries[0].bytes, 100);
     }
 
     #[test]

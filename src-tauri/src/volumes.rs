@@ -33,6 +33,9 @@ const ALERT_INTERVAL: Duration = Duration::from_secs(60);
 /// How stale the tray's free-space readout may get while nothing mounts.
 const TRAY_INTERVAL: Duration = Duration::from_secs(30);
 
+/// One free-space reading per volume per hour feeds the disk-full forecast.
+const SPACE_INTERVAL: Duration = Duration::from_secs(60 * 60);
+
 pub fn start(app: AppHandle) {
     let spawned = std::thread::Builder::new()
         .name("dustbunny-volumes".to_owned())
@@ -47,6 +50,7 @@ pub fn start(app: AppHandle) {
 struct Cadence {
     tray: Option<Instant>,
     alerts: Option<Instant>,
+    space: Option<Instant>,
 }
 
 impl Cadence {
@@ -96,6 +100,8 @@ fn watch(app: AppHandle) {
         known_mounts = mount_fingerprint();
         let settled = list_volume_capacity();
         refresh_companion(&app, &settled, &mut cadence);
+        record_space(&app, &settled);
+        cadence.space = Some(Instant::now());
         let changes = volume_changes(&known, &settled);
         known = settled;
         if changes.is_empty() {
@@ -119,11 +125,20 @@ fn refresh_companion(app: &AppHandle, volumes: &[VolumeInfo], cadence: &mut Cade
     let settings = app.state::<AppState>().settings();
     tray::sync_with(app, &settings, volumes);
     cadence.tray = Some(Instant::now());
+    if Cadence::due(cadence.space, SPACE_INTERVAL) {
+        cadence.space = Some(Instant::now());
+        record_space(app, volumes);
+    }
     if Cadence::due(cadence.alerts, ALERT_INTERVAL) {
         cadence.alerts = Some(Instant::now());
         alerts::check_and_notify(app, volumes);
         run_due_automation(app);
     }
+}
+
+fn record_space(app: &AppHandle, volumes: &[VolumeInfo]) {
+    app.state::<AppState>()
+        .record_space_samples(volumes, alerts::now_unix());
 }
 
 fn run_due_automation(app: &AppHandle) {
@@ -241,6 +256,7 @@ mod tests {
         let fresh = Cadence {
             tray: Some(Instant::now()),
             alerts: Some(Instant::now()),
+            space: Some(Instant::now()),
         };
         assert!(!fresh.wants_capacity(true));
         assert!(!fresh.wants_capacity(false));
@@ -248,6 +264,7 @@ mod tests {
         let stale_tray = Cadence {
             tray: Instant::now().checked_sub(TRAY_INTERVAL),
             alerts: Some(Instant::now()),
+            space: Some(Instant::now()),
         };
         assert!(stale_tray.wants_capacity(true));
         assert!(!stale_tray.wants_capacity(false));
