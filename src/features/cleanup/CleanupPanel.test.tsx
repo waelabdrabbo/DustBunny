@@ -1164,14 +1164,16 @@ describe("CleanupPanel", () => {
     );
     renderPanel();
 
-    fireEvent.click(
-      await screen.findByRole("button", { name: /Large files/ }),
-    );
+    fireEvent.click(await screen.findByRole("button", { name: /Large files/ }));
     expect(await screen.findByText("disk.vhdx")).toBeInTheDocument();
-    expect(screen.queryByText(/Smaller ones aren.t listed/)).not.toBeInTheDocument();
+    expect(
+      screen.queryByText(/Smaller ones aren.t listed/),
+    ).not.toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /Old files/ }));
-    expect(await screen.findByText(/Smaller ones aren.t listed/)).toBeInTheDocument();
+    expect(
+      await screen.findByText(/Smaller ones aren.t listed/),
+    ).toBeInTheDocument();
   });
 
   it("shows the new categories with selected totals and a definition on hover", async () => {
