@@ -591,6 +591,7 @@ export interface GrowthChild {
   name: string;
   delta: number;
   allocated: number;
+  at_least: boolean;
 }
 
 export interface FolderGrowth {
@@ -599,6 +600,8 @@ export interface FolderGrowth {
   base_allocated: number;
   target_allocated: number;
   delta: number;
+  /** The earlier size was not recorded; `delta` is the smallest proven growth. */
+  at_least: boolean;
   points: GrowthPoint[];
   top_child: GrowthChild | null;
 }
@@ -614,12 +617,23 @@ export interface LocationGrowth {
   base_allocated: number;
   target_allocated: number;
   delta: number;
+  /** False when either run was recorded without folder sizes. */
+  folders_recorded: boolean;
   folders: FolderGrowth[];
+}
+
+/** A location whose newest run has no earlier run it can be compared with. */
+export interface NewBaseline {
+  location_key: string;
+  roots: string[];
+  at: string;
+  reason: "options" | "access";
 }
 
 export interface GrowthReport {
   window_days: number;
   locations: LocationGrowth[];
+  new_baselines: NewBaseline[];
 }
 
 export interface DiskHealth {

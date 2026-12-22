@@ -1,10 +1,11 @@
 //! Growth across a location's history records.
 //!
 //! History keeps each run's largest folders. Comparing the newest run with the
-//! newest run about a window earlier names the folders that grew and, under
-//! each one, the child that grew the most.
+//! newest run about a window earlier names the deepest folders that explain the
+//! growth. Runs that read with other options or other access are never compared.
 
-use crate::catalog::{MAX_DIRS, compare_entries};
+use crate::catalog::{CatalogEntry, MAX_DIRS, cutoff};
+use crate::diff::{access_differs, options_differ};
 use crate::scan::ScanStatus;
 use crate::store::SnapshotMeta;
 use serde::{Deserialize, Serialize};
@@ -26,6 +27,7 @@ pub struct GrowthChild {
     pub name: String,
     pub delta: i64,
     pub allocated: u64,
+    pub at_least: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -35,6 +37,9 @@ pub struct FolderGrowth {
     pub base_allocated: u64,
     pub target_allocated: u64,
     pub delta: i64,
+    /// The earlier size was not recorded, so `delta` is the smallest growth the
+    /// records prove and `base_allocated` the largest size it can have had.
+    pub at_least: bool,
     pub points: Vec<GrowthPoint>,
     pub top_child: Option<GrowthChild>,
 }
@@ -51,13 +56,32 @@ pub struct LocationGrowth {
     pub base_allocated: u64,
     pub target_allocated: u64,
     pub delta: i64,
+    /// False when either run was recorded without folder sizes.
+    pub folders_recorded: bool,
     pub folders: Vec<FolderGrowth>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BaselineReason {
+    Options,
+    Access,
+}
+
+/// A location whose newest run has no earlier run it can be compared with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct NewBaseline {
+    pub location_key: String,
+    pub roots: Vec<String>,
+    pub at: String,
+    pub reason: BaselineReason,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct GrowthReport {
     pub window_days: u32,
     pub locations: Vec<LocationGrowth>,
+    pub new_baselines: Vec<NewBaseline>,
 }
 
 /// What grew at each scanned location over `window_days`, anchored to the
@@ -77,13 +101,29 @@ pub fn report(history: &[SnapshotMeta], window_days: u32, max_folders: usize) ->
         };
         groups.entry(key).or_default().push((at, meta));
     }
-    let mut locations: Vec<LocationGrowth> = groups
-        .into_iter()
-        .filter_map(|(key, mut runs)| {
-            runs.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
-            location_growth(key, &runs, window_days, max_folders)
-        })
-        .collect();
+    let mut locations: Vec<LocationGrowth> = Vec::new();
+    let mut new_baselines: Vec<NewBaseline> = Vec::new();
+    for (key, mut runs) in groups {
+        runs.sort_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.id.cmp(&b.1.id)));
+        let Some(&(_, newest)) = runs.last() else {
+            continue;
+        };
+        let latest_mismatch = runs
+            .iter()
+            .rev()
+            .find_map(|(_, meta)| mismatch(meta, newest));
+        runs.retain(|(_, meta)| mismatch(meta, newest).is_none());
+        match (runs.len(), latest_mismatch) {
+            (1, Some(reason)) => new_baselines.push(NewBaseline {
+                location_key: key,
+                roots: root_paths(newest),
+                at: newest.created_at.clone(),
+                reason,
+            }),
+            _ => locations.extend(location_growth(key, &runs, window_days, max_folders)),
+        }
+    }
+    new_baselines.sort_by(|a, b| a.location_key.cmp(&b.location_key));
     locations.sort_by(|a, b| {
         b.delta
             .cmp(&a.delta)
@@ -93,7 +133,26 @@ pub fn report(history: &[SnapshotMeta], window_days: u32, max_folders: usize) ->
     GrowthReport {
         window_days,
         locations,
+        new_baselines,
     }
+}
+
+/// Why the sizes two runs measured cannot be set against each other.
+fn mismatch(base: &SnapshotMeta, target: &SnapshotMeta) -> Option<BaselineReason> {
+    if options_differ(&base.scope, &target.scope) {
+        Some(BaselineReason::Options)
+    } else if access_differs(base, target) {
+        Some(BaselineReason::Access)
+    } else {
+        None
+    }
+}
+
+fn root_paths(meta: &SnapshotMeta) -> Vec<String> {
+    meta.roots
+        .iter()
+        .map(|root| root.display_path.clone())
+        .collect()
 }
 
 /// Growth between two runs of the same location, for a scan that just finished.
@@ -111,7 +170,7 @@ pub fn between_runs(
     if key != target.location_key()? {
         return None;
     }
-    if target_at <= base_at {
+    if target_at <= base_at || mismatch(base, target).is_some() {
         return None;
     }
     let runs = vec![(base_at, base), (target_at, target)];
@@ -181,11 +240,7 @@ fn build_location(
     };
     LocationGrowth {
         location_key,
-        roots: end_meta
-            .roots
-            .iter()
-            .map(|root| root.display_path.clone())
-            .collect(),
+        roots: root_paths(end_meta),
         span_days,
         base_scan_id: base_meta.id.clone(),
         target_scan_id: end_meta.id.clone(),
@@ -194,109 +249,133 @@ fn build_location(
         base_allocated: base_meta.totals.allocated,
         target_allocated: end_meta.totals.allocated,
         delta: end_meta.totals.allocated as i64 - base_meta.totals.allocated as i64,
+        folders_recorded: base_meta.catalog.is_some() && end_meta.catalog.is_some(),
         folders,
     }
 }
 
-fn folders_between(
-    base_dirs: &[crate::catalog::CatalogEntry],
-    target_dirs: &[crate::catalog::CatalogEntry],
-    runs: &[(i64, &SnapshotMeta)],
-    max_folders: usize,
-) -> Vec<FolderGrowth> {
-    let base_lookup: HashMap<&str, u64> = base_dirs
+struct Grown<'a> {
+    path: &'a str,
+    base: u64,
+    target: u64,
+    delta: i64,
+    at_least: bool,
+}
+
+/// Folders the later run recorded at a size the earlier run cannot match. A
+/// full list drops everything at or below its smallest entry, so a folder
+/// missing from it may already have been that large.
+fn grown_entries<'a>(base: &[CatalogEntry], target: &'a [CatalogEntry]) -> Vec<Grown<'a>> {
+    let base_lookup: HashMap<&str, u64> = base
         .iter()
         .map(|entry| (entry.path.as_str(), entry.allocated))
         .collect();
-    let rows = compare_entries(base_dirs, target_dirs, MAX_DIRS);
-    let grown: Vec<_> = rows.into_iter().filter(|row| row.delta > 0).collect();
-    let grown: Vec<_> = grown
+    let base_cutoff = cutoff(base, MAX_DIRS);
+    target
         .iter()
-        .filter(|row| {
-            !grown
-                .iter()
-                .any(|other| other.path != row.path && is_descendant(&other.path, &row.path))
+        .filter_map(|entry| {
+            let recorded = base_lookup.get(entry.path.as_str()).copied();
+            let base = recorded.or(base_cutoff).unwrap_or(0);
+            let delta = entry.allocated as i64 - base as i64;
+            (delta > 0).then_some(Grown {
+                path: &entry.path,
+                base,
+                target: entry.allocated,
+                delta,
+                at_least: recorded.is_none() && base_cutoff.is_some(),
+            })
         })
-        .cloned()
-        .collect();
-    let mut folders = Vec::new();
-    for row in grown {
-        if folders.len() >= max_folders {
-            break;
-        }
-        let base_allocated = base_lookup.get(row.path.as_str()).copied().unwrap_or(0);
-        let mut points: Vec<GrowthPoint> = Vec::new();
-        for (index, (_, meta)) in runs.iter().enumerate() {
-            let value = if index == 0 {
-                Some(base_allocated)
-            } else {
-                meta.catalog
-                    .as_ref()
-                    .and_then(|catalog| find_entry(&catalog.dirs, &row.path))
-            };
-            if let Some(allocated) = value {
-                points.push(GrowthPoint {
-                    at: meta.created_at.clone(),
-                    allocated,
-                });
-            }
-        }
-        if points.is_empty() {
-            continue;
-        }
-        let top_child = best_child(&row.path, target_dirs, &base_lookup);
-        folders.push(FolderGrowth {
-            path: row.path.clone(),
-            name: node_name(&row.path),
-            base_allocated,
-            target_allocated: row.target_allocated,
-            delta: row.delta,
-            points,
-            top_child,
-        });
-    }
-    folders
+        .collect()
 }
 
-fn find_entry(entries: &[crate::catalog::CatalogEntry], path: &str) -> Option<u64> {
+/// Grown folders below `parent` with no other grown folder in between.
+fn nearest<'g, 'a>(parent: Option<&str>, grown: &'g [Grown<'a>]) -> Vec<&'g Grown<'a>> {
+    let below: Vec<&Grown> = grown
+        .iter()
+        .filter(|entry| parent.is_none_or(|parent| is_descendant(parent, entry.path)))
+        .collect();
+    below
+        .iter()
+        .filter(|entry| {
+            !below
+                .iter()
+                .any(|other| is_descendant(other.path, entry.path))
+        })
+        .copied()
+        .collect()
+}
+
+/// Replace a folder with the ones inside it for as long as those explain at
+/// least two thirds of its growth, and pair the last one with the child that
+/// grew the most.
+fn explain<'g, 'a>(
+    entry: &'g Grown<'a>,
+    grown: &'g [Grown<'a>],
+    found: &mut Vec<(&'g Grown<'a>, Option<&'g Grown<'a>>)>,
+) {
+    let inside = nearest(Some(entry.path), grown);
+    let explained: i64 = inside.iter().map(|child| child.delta).sum();
+    if explained > 0 && explained.saturating_mul(3) >= entry.delta.saturating_mul(2) {
+        for child in inside {
+            explain(child, grown, found);
+        }
+        return;
+    }
+    let top = inside
+        .into_iter()
+        .max_by(|a, b| a.delta.cmp(&b.delta).then_with(|| b.path.cmp(a.path)));
+    found.push((entry, top));
+}
+
+fn folders_between(
+    base_dirs: &[CatalogEntry],
+    target_dirs: &[CatalogEntry],
+    runs: &[(i64, &SnapshotMeta)],
+    max_folders: usize,
+) -> Vec<FolderGrowth> {
+    let grown = grown_entries(base_dirs, target_dirs);
+    let mut found = Vec::new();
+    for entry in nearest(None, &grown) {
+        explain(entry, &grown, &mut found);
+    }
+    found.sort_by(|(a, _), (b, _)| b.delta.cmp(&a.delta).then_with(|| a.path.cmp(b.path)));
+    found.truncate(max_folders);
+    found
+        .into_iter()
+        .map(|(entry, top)| FolderGrowth {
+            path: entry.path.to_owned(),
+            name: node_name(entry.path),
+            base_allocated: entry.base,
+            target_allocated: entry.target,
+            delta: entry.delta,
+            at_least: entry.at_least,
+            points: runs
+                .iter()
+                .filter_map(|(_, meta)| {
+                    let catalog = meta.catalog.as_ref()?;
+                    Some(GrowthPoint {
+                        at: meta.created_at.clone(),
+                        allocated: find_entry(&catalog.dirs, entry.path)
+                            .or_else(|| cutoff(&catalog.dirs, MAX_DIRS).is_none().then_some(0))?,
+                    })
+                })
+                .collect(),
+            top_child: top.map(|child| GrowthChild {
+                path: child.path.to_owned(),
+                name: node_name(child.path),
+                delta: child.delta,
+                allocated: child.target,
+                at_least: child.at_least,
+            }),
+        })
+        .collect()
+}
+
+fn find_entry(entries: &[CatalogEntry], path: &str) -> Option<u64> {
     entries
         .iter()
         .find(|entry| entry.path == path)
         .map(|entry| entry.allocated)
-}
-
-fn best_child(
-    parent: &str,
-    target_dirs: &[crate::catalog::CatalogEntry],
-    base_lookup: &HashMap<&str, u64>,
-) -> Option<GrowthChild> {
-    let mut best: Option<GrowthChild> = None;
-    for entry in target_dirs {
-        let Some(name) = direct_child(parent, &entry.path) else {
-            continue;
-        };
-        let base = base_lookup.get(entry.path.as_str()).copied().unwrap_or(0);
-        let delta = entry.allocated as i64 - base as i64;
-        if delta <= 0 {
-            continue;
-        }
-        let candidate = GrowthChild {
-            path: entry.path.clone(),
-            name: name.to_owned(),
-            delta,
-            allocated: entry.allocated,
-        };
-        let replace = match &best {
-            Some(current) => {
-                delta > current.delta || (delta == current.delta && candidate.path < current.path)
-            }
-            None => true,
-        };
-        if replace {
-            best = Some(candidate);
-        }
-    }
-    best
 }
 
 fn strip_parent<'a>(parent: &str, path: &'a str) -> Option<&'a str> {
@@ -307,15 +386,6 @@ fn strip_parent<'a>(parent: &str, path: &'a str) -> Option<&'a str> {
         rest.strip_prefix('/').or_else(|| rest.strip_prefix('\\'))?
     };
     if rest.is_empty() {
-        return None;
-    }
-    Some(rest)
-}
-
-/// The leaf name when `path` sits directly inside `parent`.
-fn direct_child<'a>(parent: &str, path: &'a str) -> Option<&'a str> {
-    let rest = strip_parent(parent, path)?;
-    if rest.contains('/') || rest.contains('\\') {
         return None;
     }
     Some(rest)
@@ -418,20 +488,10 @@ mod tests {
         }
     }
 
-    fn dirs(entries: &[(&str, u64)]) -> Vec<CatalogEntry> {
-        entries
-            .iter()
-            .map(|(path, allocated)| CatalogEntry {
-                path: (*path).to_owned(),
-                allocated: *allocated,
-            })
-            .collect()
-    }
-
     const ROOT: &str = "/Users/me";
 
     #[test]
-    fn names_grown_folders_and_the_child_that_grew_most() {
+    fn names_grown_folders_with_their_recorded_sizes() {
         let base = meta(
             "base",
             "2026-12-01T00:00:00Z",
@@ -480,10 +540,10 @@ mod tests {
 
         assert_eq!(location.folders.len(), 2);
         let caches = &location.folders[0];
-        assert_eq!(caches.path, "/Users/me/Library/Caches");
-        assert_eq!(caches.name, "Caches");
-        assert_eq!(caches.base_allocated, 20);
-        assert_eq!(caches.target_allocated, 50);
+        assert_eq!(caches.path, "/Users/me/Library/Caches/com.foo.app");
+        assert_eq!(caches.name, "com.foo.app");
+        assert_eq!(caches.base_allocated, 15);
+        assert_eq!(caches.target_allocated, 45);
         assert_eq!(caches.delta, 30);
         assert_eq!(
             caches
@@ -491,12 +551,9 @@ mod tests {
                 .iter()
                 .map(|point| point.allocated)
                 .collect::<Vec<_>>(),
-            vec![20, 30, 50]
+            vec![15, 25, 45]
         );
-        let child = caches.top_child.as_ref().expect("top child");
-        assert_eq!(child.name, "com.foo.app");
-        assert_eq!(child.path, "/Users/me/Library/Caches/com.foo.app");
-        assert_eq!(child.delta, 30);
+        assert!(caches.top_child.is_none());
 
         let projects = &location.folders[1];
         assert_eq!(projects.path, "/Users/me/Projects");
@@ -559,40 +616,19 @@ mod tests {
     }
 
     #[test]
-    fn child_matching_is_direct_and_cross_platform() {
-        assert_eq!(direct_child("/a/b", "/a/b/c"), Some("c"));
-        assert_eq!(direct_child("/a/b", "/a/b/c/d"), None);
-        assert_eq!(direct_child("/a/b", "/a/bc"), None);
-        assert_eq!(direct_child("/a/b", "/a/b"), None);
-        assert_eq!(
-            direct_child("C:\\Users\\me\\AppData", "C:\\Users\\me\\AppData\\Local"),
-            Some("Local")
-        );
-        assert_eq!(direct_child("/", "/Users"), Some("Users"));
-        assert_eq!(direct_child("/", "/"), None);
+    fn descendants_match_on_whole_names_and_either_separator() {
+        assert!(is_descendant("/a/b", "/a/b/c/d"));
+        assert!(!is_descendant("/a/b", "/a/bc"));
+        assert!(!is_descendant("/a/b", "/a/b"));
         assert!(is_descendant("/", "/Users/me"));
         assert!(!is_descendant("/", "/"));
-        assert_eq!(direct_child("C:\\", "C:\\Users"), Some("Users"));
         assert!(is_descendant("C:\\", "C:\\Users\\me"));
+        assert!(is_descendant(
+            "C:\\Users\\me\\AppData",
+            "C:\\Users\\me\\AppData\\Local"
+        ));
         assert_eq!(node_name("/a/b/c/"), "c");
         assert_eq!(node_name("C:\\Users\\me\\Thing"), "Thing");
-    }
-
-    #[test]
-    fn child_skips_descendants_and_unrelated_paths() {
-        let base_lookup: HashMap<&str, u64> =
-            [("/a/Parent/Grand/Deep", 5u64)].into_iter().collect();
-        let target = dirs(&[
-            ("/a/Parent", 100),
-            ("/a/Parent/Grand", 40),
-            ("/a/Parent/Grand/Deep", 80),
-            ("/a/Parent/Other", 25),
-            ("/a/Parent2/Nope", 90),
-            ("/b/Parent/Nope", 90),
-        ]);
-        let child = best_child("/a/Parent", &target, &base_lookup).expect("child");
-        assert_eq!(child.name, "Grand");
-        assert_eq!(child.delta, 40);
     }
 
     #[test]
@@ -607,5 +643,220 @@ mod tests {
 
         let other = meta("other", "2026-12-11T00:00:00Z", 140, "/Users/me/Work", None);
         assert!(between_runs(&base, &other, 5).is_none());
+    }
+
+    /// A full folder list: `named` plus unchanged filler down to `smallest`.
+    fn full(named: &[(&str, u64)], smallest: u64) -> Vec<(String, u64)> {
+        let mut entries: Vec<(String, u64)> = named
+            .iter()
+            .map(|(path, size)| ((*path).to_owned(), *size))
+            .collect();
+        for index in entries.len()..MAX_DIRS {
+            entries.push((format!("/Users/me/Filler{index:02}"), smallest));
+        }
+        entries
+    }
+
+    fn pair(
+        base: &[(String, u64)],
+        target: &[(String, u64)],
+        delta: u64,
+    ) -> (SnapshotMeta, SnapshotMeta) {
+        let borrow = |entries: &[(String, u64)]| -> Vec<CatalogEntry> {
+            entries
+                .iter()
+                .map(|(path, allocated)| CatalogEntry {
+                    path: path.clone(),
+                    allocated: *allocated,
+                })
+                .collect()
+        };
+        let mut from = meta("base", "2026-12-01T00:00:00Z", 1_000, ROOT, Some(&[]));
+        let mut to = meta(
+            "end",
+            "2026-12-08T00:00:00Z",
+            1_000 + delta,
+            ROOT,
+            Some(&[]),
+        );
+        from.catalog.as_mut().unwrap().dirs = borrow(base);
+        to.catalog.as_mut().unwrap().dirs = borrow(target);
+        (from, to)
+    }
+
+    #[test]
+    fn a_folder_new_to_a_full_list_grew_by_at_least_the_part_above_the_cutoff() {
+        let base = full(&[], 100);
+        let mut target = full(&[], 100);
+        target[0] = ("/Users/me/Movies".to_owned(), 110);
+        let (from, to) = pair(&base, &target, 15);
+        let growth = between_runs(&from, &to, 5).expect("growth");
+        assert_eq!(growth.folders.len(), 1);
+        let folder = &growth.folders[0];
+        assert_eq!(folder.path, "/Users/me/Movies");
+        assert_eq!(folder.delta, 10);
+        assert!(folder.at_least);
+        assert_eq!(folder.points.len(), 1);
+    }
+
+    #[test]
+    fn a_folder_new_to_a_short_list_grew_by_its_whole_size() {
+        let (from, to) = pair(
+            &[("/Users/me/Docs".to_owned(), 50)],
+            &[
+                ("/Users/me/Movies".to_owned(), 110),
+                ("/Users/me/Docs".to_owned(), 50),
+            ],
+            110,
+        );
+        let folder = &between_runs(&from, &to, 5).expect("growth").folders[0];
+        assert_eq!(folder.delta, 110);
+        assert!(!folder.at_least);
+    }
+
+    #[test]
+    fn a_child_never_claims_growth_its_unrecorded_size_could_explain() {
+        let base = full(&[("/Users/me/Work", 400)], 100);
+        let target = full(
+            &[("/Users/me/Work", 430), ("/Users/me/Work/render", 105)],
+            100,
+        );
+        let (from, to) = pair(&base, &target, 30);
+        let folder = &between_runs(&from, &to, 5).expect("growth").folders[0];
+        assert_eq!(folder.path, "/Users/me/Work");
+        assert_eq!(folder.delta, 30);
+        let child = folder.top_child.as_ref().expect("child");
+        assert_eq!(child.delta, 5);
+        assert!(child.at_least);
+    }
+
+    #[test]
+    fn follows_the_growth_down_to_the_folder_that_explains_it() {
+        let base = full(
+            &[
+                ("/Users", 900),
+                ("/Users/me", 890),
+                ("/Users/me/Library", 600),
+                ("/Users/me/Library/Caches", 300),
+                ("/Users/me/Library/Caches/com.foo.app", 200),
+            ],
+            100,
+        );
+        let target = full(
+            &[
+                ("/Users", 1_000),
+                ("/Users/me", 990),
+                ("/Users/me/Library", 698),
+                ("/Users/me/Library/Caches", 395),
+                ("/Users/me/Library/Caches/com.foo.app", 290),
+            ],
+            100,
+        );
+        let (from, to) = pair(&base, &target, 100);
+        let folders = between_runs(&from, &to, 5).expect("growth").folders;
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].path, "/Users/me/Library/Caches/com.foo.app");
+        assert_eq!(folders[0].delta, 90);
+    }
+
+    #[test]
+    fn names_each_folder_when_the_growth_is_shared() {
+        let base = full(
+            &[
+                ("/Users/me", 890),
+                ("/Users/me/Library", 300),
+                ("/Users/me/Downloads", 200),
+            ],
+            100,
+        );
+        let target = full(
+            &[
+                ("/Users/me", 990),
+                ("/Users/me/Library", 340),
+                ("/Users/me/Downloads", 250),
+            ],
+            100,
+        );
+        let (from, to) = pair(&base, &target, 100);
+        let folders = between_runs(&from, &to, 5).expect("growth").folders;
+        let named: Vec<_> = folders
+            .iter()
+            .map(|folder| (folder.path.as_str(), folder.delta))
+            .collect();
+        assert_eq!(
+            named,
+            vec![("/Users/me/Downloads", 50), ("/Users/me/Library", 40)]
+        );
+    }
+
+    #[test]
+    fn stays_on_the_parent_when_no_child_explains_the_growth() {
+        let base = full(&[("/Users/me/Work", 400), ("/Users/me/Work/a", 200)], 100);
+        let target = full(&[("/Users/me/Work", 500), ("/Users/me/Work/a", 230)], 100);
+        let (from, to) = pair(&base, &target, 100);
+        let folders = between_runs(&from, &to, 5).expect("growth").folders;
+        assert_eq!(folders.len(), 1);
+        assert_eq!(folders[0].path, "/Users/me/Work");
+        assert_eq!(folders[0].top_child.as_ref().expect("child").name, "a");
+    }
+
+    /// `unread` folders the run could not open out of `dirs` it visited.
+    fn with_access(mut meta: SnapshotMeta, dirs: u32, unread: u32) -> SnapshotMeta {
+        meta.totals.dirs = dirs;
+        meta.coverage.scope_completeness = f64::from(dirs) / f64::from(dirs + unread);
+        meta
+    }
+
+    #[test]
+    fn newly_granted_access_starts_a_new_baseline_instead_of_growth() {
+        let base = with_access(
+            meta("base", "2026-12-01T00:00:00Z", 212, ROOT, None),
+            405_026,
+            538,
+        );
+        let end = with_access(
+            meta("end", "2026-12-08T00:00:00Z", 245, ROOT, None),
+            446_616,
+            1,
+        );
+        assert!(between_runs(&base, &end, 5).is_none());
+        let report = report(&[base, end], 7, 5);
+        assert!(report.locations.is_empty());
+        assert_eq!(report.new_baselines.len(), 1);
+        assert_eq!(report.new_baselines[0].roots, vec![ROOT.to_owned()]);
+        assert_eq!(report.new_baselines[0].at, "2026-12-08T00:00:00Z");
+        assert_eq!(report.new_baselines[0].reason, BaselineReason::Access);
+    }
+
+    #[test]
+    fn a_few_unreadable_folders_do_not_reset_the_baseline() {
+        let base = with_access(
+            meta("base", "2026-12-01T00:00:00Z", 230, ROOT, None),
+            420_064,
+            1,
+        );
+        let end = with_access(
+            meta("end", "2026-12-08T00:00:00Z", 240, ROOT, None),
+            420_053,
+            5,
+        );
+        let report = report(&[base, end], 7, 5);
+        assert_eq!(report.locations[0].delta, 10);
+        assert!(report.new_baselines.is_empty());
+    }
+
+    #[test]
+    fn compares_with_the_last_run_that_used_the_same_options() {
+        let base = meta("base", "2026-12-01T00:00:00Z", 100, ROOT, None);
+        let mut narrowed = meta("narrowed", "2026-12-04T00:00:00Z", 20, ROOT, None);
+        narrowed.scope.exclude_patterns = vec!["**/Library".to_owned()];
+        let end = meta("end", "2026-12-08T00:00:00Z", 110, ROOT, None);
+        let mixed = report(&[base.clone(), narrowed.clone(), end], 3, 5);
+        assert_eq!(mixed.locations[0].base_scan_id, "base");
+        assert_eq!(mixed.locations[0].delta, 10);
+
+        let reset = report(&[base, narrowed], 7, 5);
+        assert!(reset.locations.is_empty());
+        assert_eq!(reset.new_baselines[0].reason, BaselineReason::Options);
     }
 }

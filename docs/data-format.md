@@ -23,6 +23,8 @@ All formats carry an explicit version and are written atomically.
   written before it existed have no catalog, and their comparisons say so. A
   path only one run recorded only counts as a change above the other run's
   smallest recorded entry, since a full list drops everything below that line.
+  The growth report counts only the part above that entry and marks the figure
+  as a minimum. It skips runs whose options or readable folders differ.
   `meta.json` stays a few kilobytes, so listing a long history stays cheap.
 
 `tree.bin`:

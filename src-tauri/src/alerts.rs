@@ -580,6 +580,24 @@ pub fn evaluate_growth_alert(
     })
 }
 
+fn english_amount(delta: i64, at_least: bool) -> String {
+    let size = format_bytes(delta.max(0) as u64);
+    if at_least {
+        format!("at least {size}")
+    } else {
+        size
+    }
+}
+
+fn arabic_amount(delta: i64, at_least: bool) -> String {
+    let size = format_bytes(delta.max(0) as u64);
+    if at_least {
+        format!("{size} على الأقل")
+    } else {
+        size
+    }
+}
+
 fn growth_copy(
     locale: Locale,
     growth: &dustbunny_core::growth::LocationGrowth,
@@ -592,15 +610,15 @@ fn growth_copy(
             let mut text = format!("{location} grew {size} since the previous scan.");
             if let Some(folder) = growth.folders.first() {
                 text.push_str(&format!(
-                    " {} accounts for {}",
+                    " {} grew by {}",
                     folder.path,
-                    format_bytes(folder.delta.max(0) as u64)
+                    english_amount(folder.delta, folder.at_least)
                 ));
                 if let Some(child) = &folder.top_child {
                     text.push_str(&format!(
-                        ", mostly {} ({})",
+                        ", including {} ({})",
                         child.name,
-                        format_bytes(child.delta.max(0) as u64)
+                        english_amount(child.delta, child.at_least)
                     ));
                 }
                 text.push('.');
@@ -608,15 +626,15 @@ fn growth_copy(
             text
         }
         Locale::Ar => {
-            let mut text = format!("‏{location} زاد بمقدار {size} منذ الفحص السابق.");
+            let mut text = format!("\u{200f}{location} زاد بمقدار {size} منذ الفحص السابق.");
             if let Some(folder) = growth.folders.first() {
                 text.push_str(&format!(
-                    " {} يمثل {} منه",
+                    " وزاد {} بمقدار {}",
                     folder.path,
-                    format_bytes(folder.delta.max(0) as u64)
+                    arabic_amount(folder.delta, folder.at_least)
                 ));
                 if let Some(child) = &folder.top_child {
-                    text.push_str(&format!("، وأغلبه في {}", child.name));
+                    text.push_str(&format!("، بما في ذلك {}", child.name));
                 }
                 text.push('.');
             }
@@ -1117,18 +1135,21 @@ mod tests {
             base_allocated: 100_000_000_000,
             target_allocated: 108_000_000_000,
             delta: 8_000_000_000,
+            folders_recorded: true,
             folders: vec![FolderGrowth {
                 path: "/Users/me/Library/Caches".to_owned(),
                 name: "Caches".to_owned(),
                 base_allocated: 1_000_000_000,
                 target_allocated: 7_000_000_000,
                 delta: 6_000_000_000,
+                at_least: false,
                 points: Vec::new(),
                 top_child: Some(GrowthChild {
                     path: "/Users/me/Library/Caches/com.foo.app".to_owned(),
                     name: "com.foo.app".to_owned(),
                     delta: 5_000_000_000,
                     allocated: 6_000_000_000,
+                    at_least: true,
                 }),
             }],
         }
@@ -1172,7 +1193,7 @@ mod tests {
         assert_eq!(title, "DustBunny");
         assert!(body.contains("/Users/me grew 8.0 GB since the previous scan."));
         assert!(body.contains("/Users/me/Library/Caches"));
-        assert!(body.contains("mostly com.foo.app (5.0 GB)"));
+        assert!(body.contains("including com.foo.app (at least 5.0 GB)"));
         let (_, arabic) = growth_copy(Locale::Ar, &growth, gb(8));
         assert!(arabic.contains("com.foo.app"));
         assert!(arabic.contains("8.0 GB"));

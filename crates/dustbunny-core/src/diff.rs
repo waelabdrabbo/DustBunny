@@ -486,9 +486,7 @@ pub fn compare_history(base: &SnapshotMeta, target: &SnapshotMeta) -> HistoryCom
         target_duration_ms: target.duration_ms,
         scope_mismatch: base_sorted != target_sorted,
         options_mismatch: options_differ(&base.scope, &target.scope),
-        coverage_mismatch: (base.coverage.scope_completeness - target.coverage.scope_completeness)
-            .abs()
-            > 0.005
+        coverage_mismatch: access_differs(base, target)
             || base.coverage.confidence != target.coverage.confidence,
         base_coverage: base.coverage.clone(),
         target_coverage: target.coverage.clone(),
@@ -552,7 +550,37 @@ fn record_roots(meta: &SnapshotMeta) -> Vec<String> {
         .collect()
 }
 
-fn options_differ(base: &crate::coverage::ScanScope, target: &crate::coverage::ScanScope) -> bool {
+/// Folders a run could not read, recovered from the share it could.
+fn unread_dirs(meta: &SnapshotMeta) -> Option<f64> {
+    let share = meta.coverage.scope_completeness;
+    (share > 0.0).then(|| f64::from(meta.totals.dirs) * (1.0 / share - 1.0))
+}
+
+/// Whether two runs could read clearly different parts of the same scope. The
+/// share alone hides a disk-access grant, which opens a few hundred folders out
+/// of hundreds of thousands, so the number of unread folders counts as well.
+pub(crate) fn access_differs(base: &SnapshotMeta, target: &SnapshotMeta) -> bool {
+    const SHARE_TOLERANCE: f64 = 0.005;
+    const UNREAD_TOLERANCE: f64 = 10.0;
+    const UNREAD_TOLERANCE_SHARE: f64 = 0.1;
+    if (base.coverage.scope_completeness - target.coverage.scope_completeness).abs()
+        > SHARE_TOLERANCE
+    {
+        return true;
+    }
+    match (unread_dirs(base), unread_dirs(target)) {
+        (Some(base), Some(target)) => {
+            let tolerance = (base.max(target) * UNREAD_TOLERANCE_SHARE).max(UNREAD_TOLERANCE);
+            (base - target).abs() > tolerance
+        }
+        (base, target) => base.is_some() != target.is_some(),
+    }
+}
+
+pub(crate) fn options_differ(
+    base: &crate::coverage::ScanScope,
+    target: &crate::coverage::ScanScope,
+) -> bool {
     base.include_hidden != target.include_hidden
         || base.cross_filesystems != target.cross_filesystems
         || base.follow_symlinks != target.follow_symlinks
@@ -751,5 +779,18 @@ mod tests {
         assert!(comparison.folder_changes.is_empty());
         assert!(comparison.file_changes.is_empty());
         assert!(comparison.type_changes.is_empty());
+    }
+
+    #[test]
+    fn a_disk_access_grant_marks_the_coverage_as_different() {
+        let mut base = meta("base", &Tree::new());
+        base.totals.dirs = 405_026;
+        base.coverage.scope_completeness = 405_026.0 / 405_564.0;
+        let mut target = meta("target", &Tree::new());
+        target.totals.dirs = 446_616;
+        target.coverage.scope_completeness = 446_616.0 / 446_617.0;
+        target.coverage.confidence = base.coverage.confidence;
+        assert!(compare_history(&base, &target).coverage_mismatch);
+        assert!(!compare_history(&target, &target).coverage_mismatch);
     }
 }

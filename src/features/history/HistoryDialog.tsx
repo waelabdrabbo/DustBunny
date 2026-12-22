@@ -49,7 +49,7 @@ import RowFeedback from "@/components/RowFeedback";
 import RowMark from "@/components/RowMark";
 import LoadingState from "@/components/LoadingState";
 import SegmentedControl from "@/components/SegmentedControl";
-import type { HistoryEntry, LocationGrowth } from "@/lib/types";
+import type { HistoryEntry, LocationGrowth, NewBaseline } from "@/lib/types";
 
 type OpenMenu = { scanId: string; kind: "context" | "row" } | null;
 
@@ -230,6 +230,7 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
           <HistoryGrowth
             windowDays={windowDays}
             locations={growth.data?.locations ?? []}
+            newBaselines={growth.data?.new_baselines ?? []}
             loading={growth.isLoading}
             error={growth.isError}
             locale={locale}
@@ -460,18 +461,24 @@ function HistoryBody({ onClose }: { onClose: () => void }) {
 function HistoryGrowth({
   windowDays,
   locations,
+  newBaselines,
   loading,
   error,
   locale,
 }: {
   windowDays: "7" | "30" | "90";
   locations: readonly LocationGrowth[];
+  newBaselines: readonly NewBaseline[];
   loading: boolean;
   error: boolean;
   locale: string;
 }) {
   const { t } = useTranslation();
   const grown = locations.filter((location) => location.delta > 0).slice(0, 12);
+  const amount = (delta: number, atLeast: boolean) => {
+    const size = formatBytes(delta, locale);
+    return atLeast ? t("history.growthAtLeast", { size }) : `+${size}`;
+  };
   return (
     <div
       className="history-growth"
@@ -482,7 +489,7 @@ function HistoryGrowth({
         <LoadingState rows={4} label={t("common.loading")} />
       ) : error ? (
         <p className="history-growth-note">{t("history.growthUnavailable")}</p>
-      ) : grown.length === 0 ? (
+      ) : grown.length === 0 && newBaselines.length === 0 ? (
         <p className="history-growth-note">
           {t("history.growthEmpty", { days: windowDays })}
         </p>
@@ -521,9 +528,12 @@ function HistoryGrowth({
                       </span>
                       {folder.top_child ? (
                         <span className="history-growth-child">
-                          {t("history.growthMostly", {
+                          {t("history.growthIncluding", {
                             name: folder.top_child.name,
-                            size: formatBytes(folder.top_child.delta, locale),
+                            size: amount(
+                              folder.top_child.delta,
+                              folder.top_child.at_least,
+                            ),
                           })}
                         </span>
                       ) : null}
@@ -540,16 +550,37 @@ function HistoryGrowth({
                         />
                       ) : null}
                       <span className="history-growth-folder-delta">
-                        +{formatBytes(folder.delta, locale)}
+                        {amount(folder.delta, folder.at_least)}
                       </span>
                     </li>
                   ))}
                 </ul>
               ) : (
                 <p className="history-growth-note">
-                  {t("history.growthNoFolders")}
+                  {t(
+                    location.folders_recorded
+                      ? "history.growthUnknownFolder"
+                      : "history.growthNoFolders",
+                  )}
                 </p>
               )}
+            </li>
+          ))}
+          {newBaselines.map((baseline) => (
+            <li key={baseline.location_key} className="history-growth-item">
+              <div className="history-growth-head">
+                <span className="history-growth-location" dir="ltr">
+                  {compactPath(baseline.roots.join(", "), 64)}
+                </span>
+              </div>
+              <p className="history-growth-note">
+                {t(
+                  baseline.reason === "options"
+                    ? "history.growthBaselineOptions"
+                    : "history.growthBaselineAccess",
+                  { date: formatDate(baseline.at, locale) },
+                )}
+              </p>
             </li>
           ))}
         </ul>

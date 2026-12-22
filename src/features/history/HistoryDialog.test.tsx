@@ -19,6 +19,7 @@ const feed = vi.hoisted(() => ({
   history: [] as HistoryEntry[],
   volumes: [] as VolumeInfo[],
   growthLocations: [] as import("@/lib/types").LocationGrowth[],
+  newBaselines: [] as import("@/lib/types").NewBaseline[],
   growthWait: null as Promise<void> | null,
   historyError: null as Error | null,
   running: [] as HistoryEntry[],
@@ -43,6 +44,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
         return {
           window_days: windowDays,
           locations: feed.growthLocations,
+          new_baselines: feed.newBaselines,
         };
       },
       scansRunning: async () => feed.running,
@@ -133,6 +135,7 @@ describe("HistoryDialog", () => {
     feed.history = [];
     feed.volumes = [];
     feed.growthLocations = [];
+    feed.newBaselines = [];
     feed.growthWait = null;
     feed.historyError = null;
     feed.running = [];
@@ -152,6 +155,7 @@ describe("HistoryDialog", () => {
       base_allocated: 2 * GB,
       target_allocated: 10 * GB,
       delta: 8 * GB,
+      folders_recorded: true,
       folders: [
         {
           path: "/Users/me/Library/Caches",
@@ -159,6 +163,7 @@ describe("HistoryDialog", () => {
           base_allocated: GB,
           target_allocated: 7 * GB,
           delta: 6 * GB,
+          at_least: false,
           points: [
             { at: "2026-12-01T00:00:00Z", allocated: GB },
             { at: "2026-12-08T00:00:00Z", allocated: 7 * GB },
@@ -168,6 +173,7 @@ describe("HistoryDialog", () => {
             name: "com.foo.app",
             delta: 5 * GB,
             allocated: 6 * GB,
+            at_least: true,
           },
         },
       ],
@@ -191,7 +197,7 @@ describe("HistoryDialog", () => {
       await screen.findByText("/Users/me/Library/Caches"),
     ).toBeInTheDocument();
     const body = plain(document.body);
-    expect(body).toContain("mostly com.foo.app (+5 GB)");
+    expect(body).toContain("including com.foo.app (at least +5 GB)");
     expect(body).toContain("+8 GB");
     expect(body).toContain("over 7 days");
   });
@@ -208,6 +214,7 @@ describe("HistoryDialog", () => {
       base_allocated: 2 * GB,
       target_allocated: 10 * GB,
       delta: 8 * GB,
+      folders_recorded: true,
       folders: [
         {
           path: "/Users/me/Library/Caches",
@@ -215,6 +222,7 @@ describe("HistoryDialog", () => {
           base_allocated: GB,
           target_allocated: 7 * GB,
           delta: 6 * GB,
+          at_least: false,
           points: [],
           top_child: null,
         },
@@ -250,6 +258,24 @@ describe("HistoryDialog", () => {
     expect(
       await screen.findByText("No location grew in the last 30 days."),
     ).toBeInTheDocument();
+  });
+
+  it("explains a fresh start instead of claiming nothing grew", async () => {
+    feed.history = twoLocations();
+    feed.newBaselines = [
+      {
+        location_key: "/Users/me",
+        roots: ["/Users/me"],
+        at: "2026-12-08T00:00:00Z",
+        reason: "access",
+      },
+    ];
+    renderHistory();
+    fireEvent.click(await screen.findByRole("button", { name: "What grew?" }));
+    expect(
+      await screen.findByText(/could read different folders than before/),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/No location grew/)).not.toBeInTheDocument();
   });
 
   it("says when no location grew in the window", async () => {

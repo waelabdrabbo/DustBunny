@@ -169,7 +169,7 @@ pub fn compare_entries(
 
 /// The smallest size a list recorded, when the list is full and so dropped
 /// entries. An empty or short list recorded everything it found.
-fn cutoff(entries: &[CatalogEntry], capacity: usize) -> Option<u64> {
+pub(crate) fn cutoff(entries: &[CatalogEntry], capacity: usize) -> Option<u64> {
     if entries.len() < capacity {
         return None;
     }
