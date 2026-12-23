@@ -392,9 +392,10 @@ pub fn clean_orphaned_leftovers(
     })
 }
 
-/// Discover third-party macOS Login Items (`SMAppService` / BTM), LaunchAgents,
-/// LaunchDaemons, PlugInKit extensions (Safari, QuickLook, Finder, Spotlight),
-/// and Library plugins (Audio, QuickLook, PreferencePanes).
+/// Discover third-party macOS LaunchAgents, LaunchDaemons, PlugInKit
+/// extensions (Safari, QuickLook, Finder, Spotlight), and Library plugins
+/// (Audio, QuickLook, PreferencePanes). Login items are
+/// [`list_login_items`], which can wait for the user.
 pub fn list_system_extensions() -> Vec<SystemExtensionItem> {
     #[cfg(target_os = "macos")]
     {
@@ -440,19 +441,6 @@ pub fn list_system_extensions() -> Vec<SystemExtensionItem> {
                 &out.stdout,
             )));
         }
-        if let Ok(out) = crate::process::command("/usr/bin/sfltool")
-            .arg("dumpbtm")
-            .output()
-            && out.status.success()
-        {
-            let existing_ids: HashSet<String> = items.iter().map(|i| i.id.clone()).collect();
-            for item in parse_btm_dump(&String::from_utf8_lossy(&out.stdout)) {
-                if !existing_ids.contains(&item.id) {
-                    items.push(item);
-                }
-            }
-        }
-
         items.sort_by(|a, b| {
             a.name
                 .to_ascii_lowercase()
@@ -464,6 +452,28 @@ pub fn list_system_extensions() -> Vec<SystemExtensionItem> {
     {
         let _ = KnownDirs::discover();
         Vec::new()
+    }
+}
+
+/// Third-party macOS Login Items (`SMAppService` / BTM). macOS asks for an
+/// administrator password before `sfltool` answers, so this blocks until the
+/// user responds; call it only when the user asks for login items.
+pub fn list_login_items() -> Result<Vec<SystemExtensionItem>> {
+    #[cfg(target_os = "macos")]
+    {
+        let out = crate::process::command("/usr/bin/sfltool")
+            .arg("dumpbtm")
+            .output()?;
+        if !out.status.success() {
+            return Err(Error::Permission(
+                "macOS did not allow reading login items".to_owned(),
+            ));
+        }
+        Ok(parse_btm_dump(&String::from_utf8_lossy(&out.stdout)))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        Ok(Vec::new())
     }
 }
 

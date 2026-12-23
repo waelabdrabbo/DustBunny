@@ -3990,6 +3990,15 @@ pub async fn apps_extensions_list()
 }
 
 #[tauri::command]
+pub async fn apps_login_items_list()
+-> ApiResult<Vec<dustbunny_core::macos_extensions::SystemExtensionItem>> {
+    off_thread("apps login items list", || {
+        Ok(dustbunny_core::macos_extensions::list_login_items()?)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn apps_extension_toggle(id: String, enabled: bool) -> ApiResult<()> {
     off_thread("apps extension toggle", move || {
         dustbunny_core::macos_extensions::toggle_system_extension(&id, enabled)?;

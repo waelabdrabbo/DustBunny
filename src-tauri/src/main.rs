@@ -287,6 +287,7 @@ fn main() {
             commands::apps_orphaned_leftovers,
             commands::apps_clean_orphaned_leftovers,
             commands::apps_extensions_list,
+            commands::apps_login_items_list,
             commands::apps_extension_toggle,
             commands::apps_extension_remove,
             commands::apps_space_tools_inspect,

@@ -220,6 +220,17 @@ export default function StartupItemsView({
     staleTime: 60_000,
   });
 
+  // macOS asks for an administrator password to read these, so they load only
+  // on request and stay for the session.
+  const loginItemsQuery = useQuery({
+    queryKey: ["appsLoginItems"],
+    queryFn: api.appsLoginItemsList,
+    enabled: false,
+    retry: false,
+    staleTime: Infinity,
+    gcTime: Infinity,
+  });
+
   const appsQuery = useQuery({
     queryKey: ["apps"],
     queryFn: () => api.appsList(),
@@ -270,10 +281,10 @@ export default function StartupItemsView({
   );
   const extensionItems = useMemo(
     () =>
-      (extensionsQuery.data ?? []).filter(
+      [...(extensionsQuery.data ?? []), ...(loginItemsQuery.data ?? [])].filter(
         (ext) => ext.kind !== "launch_agent" && ext.kind !== "launch_daemon",
       ),
-    [extensionsQuery.data],
+    [extensionsQuery.data, loginItemsQuery.data],
   );
 
   const hasExtensions = useMemo(
@@ -525,10 +536,28 @@ export default function StartupItemsView({
     );
   };
 
+  const showLoginItems = async () => {
+    feedback.dismissSection("debloat.startup.loginItems");
+    const result = await loginItemsQuery.refetch();
+    if (result.isError) {
+      feedback.notifySection("debloat.startup.loginItems", {
+        tone: "error",
+        title: t("debloat.startup.loginItemsErrorTitle"),
+        message: t("debloat.startup.loginItemsErrorBody"),
+      });
+    } else if (result.data?.length === 0) {
+      feedback.notifySection("debloat.startup.loginItems", {
+        tone: "success",
+        message: t("debloat.startup.loginItemsNone"),
+      });
+    }
+  };
+
   const refreshAll = () => {
     const tasks: Promise<{ error: unknown }>[] = [startupQuery.refetch()];
     if (platform === "macos") {
       tasks.push(extensionsQuery.refetch());
+      if (loginItemsQuery.data) tasks.push(loginItemsQuery.refetch());
     }
     void Promise.all(tasks).then((results) => {
       if (results.every((result) => !result.error)) {
@@ -596,6 +625,18 @@ export default function StartupItemsView({
             onChange={setFilter}
           />
           <div className="startup-toolbar-actions">
+            {platform === "macos" && !loginItemsQuery.data ? (
+              <Tooltip hint={t("debloat.startup.showLoginItemsHint")}>
+                <Button
+                  type="button"
+                  size="sm"
+                  loading={loginItemsQuery.isFetching}
+                  onClick={() => void showLoginItems()}
+                >
+                  {t("debloat.startup.showLoginItems")}
+                </Button>
+              </Tooltip>
+            ) : null}
             {userOrphans.length > 0 ? (
               <Button
                 type="button"
@@ -658,6 +699,10 @@ export default function StartupItemsView({
       <SectionFeedback
         className="debloat-inline-feedback"
         anchor="debloat.startup.refresh"
+      />
+      <SectionFeedback
+        className="debloat-inline-feedback"
+        anchor="debloat.startup.loginItems"
       />
 
       <div className="startup-scroll">

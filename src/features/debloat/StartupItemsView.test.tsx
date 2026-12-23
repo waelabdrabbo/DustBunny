@@ -16,6 +16,7 @@ import StartupItemsView from "./StartupItemsView";
 const feed = vi.hoisted(() => ({
   items: [] as StartupItem[],
   extensions: [] as SystemExtensionItem[],
+  loginItems: vi.fn<() => Promise<SystemExtensionItem[]>>(),
   apps: [] as InstalledAppRecord[],
   appsIcon: vi.fn(),
   startupPlan: vi.fn(),
@@ -35,6 +36,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
       ...actual.api,
       startupList: async () => feed.items,
       appsExtensionsList: async () => feed.extensions,
+      appsLoginItemsList: feed.loginItems,
       appsList: async () => feed.apps,
       appsIcon: feed.appsIcon,
       startupPlan: feed.startupPlan,
@@ -66,6 +68,7 @@ describe("StartupItemsView", () => {
     useAppStore.setState({ platform: "macos" });
     feed.apps = [];
     feed.extensions = [];
+    feed.loginItems.mockReset().mockResolvedValue([]);
     feed.appsIcon.mockReset().mockResolvedValue(null);
     feed.startupPlan.mockReset();
     feed.startupApply.mockReset();
@@ -432,6 +435,79 @@ describe("StartupItemsView", () => {
     expect(screen.getByText("plan denied")).toBeInTheDocument();
   });
 
+  describe("login items", () => {
+    const extension: SystemExtensionItem = {
+      id: "pluginkit:com.acme.share",
+      name: "Acme Share",
+      kind: "app_extension",
+      scope: "user",
+      enabled: true,
+      toggleable: true,
+      removable: false,
+      path: null,
+      detail: null,
+      bundle_id: "com.acme.share",
+    };
+    const loginItem: SystemExtensionItem = {
+      ...extension,
+      id: "btm:com.acme.helper",
+      name: "Acme Helper",
+      kind: "login_item",
+      toggleable: false,
+      bundle_id: "com.acme.helper",
+    };
+    const showButton = () =>
+      screen.queryByRole("button", { name: "Show login items" });
+
+    it("reads them only when asked, and not again after a toggle", async () => {
+      feed.extensions = [extension];
+      feed.appsExtensionToggle.mockResolvedValue(undefined);
+      feed.loginItems.mockResolvedValue([loginItem]);
+      renderView();
+
+      expect(await screen.findByText("Acme Share")).toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: "Refresh" }));
+      expect(feed.loginItems).not.toHaveBeenCalled();
+
+      await userEvent.click(showButton()!);
+      expect(await screen.findByText("Acme Helper")).toBeInTheDocument();
+      expect(showButton()).not.toBeInTheDocument();
+
+      feed.extensions = [{ ...extension, enabled: false }];
+      await userEvent.click(screen.getByRole("switch", { name: /Acme Share/ }));
+      await waitFor(() =>
+        expect(
+          screen.getByRole("switch", { name: /Acme Share/ }),
+        ).not.toBeChecked(),
+      );
+      expect(feed.loginItems).toHaveBeenCalledTimes(1);
+    });
+
+    it("keeps the button and says so when macOS refuses", async () => {
+      feed.loginItems.mockRejectedValue(new Error("refused"));
+      renderView();
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Show login items" }),
+      );
+      expect(
+        await screen.findByText("Login items were not loaded"),
+      ).toBeInTheDocument();
+      expect(showButton()).toBeInTheDocument();
+    });
+
+    it("says when there are none", async () => {
+      renderView();
+
+      await userEvent.click(
+        await screen.findByRole("button", { name: "Show login items" }),
+      );
+      expect(
+        await screen.findByText("No third-party login items found."),
+      ).toBeInTheDocument();
+    });
+  });
+
   it("hides the Extensions filter on non-macOS platforms", async () => {
     useAppStore.setState({ platform: "windows" });
     renderView();
@@ -440,6 +516,9 @@ describe("StartupItemsView", () => {
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", { name: "Extensions" }),
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("button", { name: "Show login items" }),
     ).not.toBeInTheDocument();
   });
 });

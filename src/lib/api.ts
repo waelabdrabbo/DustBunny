@@ -457,6 +457,8 @@ export const api = {
     }),
   appsExtensionsList: () =>
     invoke<import("./types").SystemExtensionItem[]>("apps_extensions_list"),
+  appsLoginItemsList: () =>
+    invoke<import("./types").SystemExtensionItem[]>("apps_login_items_list"),
   appsExtensionToggle: (id: string, enabled: boolean) =>
     invoke<void>("apps_extension_toggle", { id, enabled }),
   appsExtensionRemove: (
