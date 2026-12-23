@@ -46,6 +46,7 @@ pub mod storage_hidden;
 pub mod store;
 pub mod trash_ops;
 pub mod tree;
+mod tree_size;
 pub mod volumes;
 #[cfg(windows)]
 pub mod win_registry;

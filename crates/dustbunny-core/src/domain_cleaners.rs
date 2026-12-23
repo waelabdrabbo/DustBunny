@@ -216,7 +216,8 @@ pub fn finish_domain_sizes(
     pending_paths: &[PathBuf],
     cache: &mut AppSizeCache,
 ) {
-    let measured = crate::runtimes::map_bounded(pending_paths, |path| dir_or_file_size(path));
+    let measured =
+        crate::tree_size::tree_sizes(pending_paths, crate::tree_size::SizeMetric::Logical);
     let mut by_path = std::collections::HashMap::with_capacity(pending_paths.len());
     for (path, bytes) in pending_paths.iter().zip(measured) {
         cache.insert(path, bytes);
@@ -1659,30 +1660,9 @@ fn shell_single_quote(input: &str) -> String {
 }
 
 fn dir_or_file_size(path: &Path) -> u64 {
-    let Ok(meta) = std::fs::symlink_metadata(path) else {
-        return 0;
-    };
-    if !meta.is_dir() {
-        return meta.len();
-    }
-    let mut total = 0u64;
-    let mut stack = vec![path.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for entry in entries.flatten() {
-            let child = entry.path();
-            if let Ok(m) = std::fs::symlink_metadata(&child) {
-                if m.is_dir() {
-                    stack.push(child);
-                } else {
-                    total = total.saturating_add(m.len());
-                }
-            }
-        }
-    }
-    total
+    crate::tree_size::tree_sizes(&[path.to_path_buf()], crate::tree_size::SizeMetric::Logical)
+        .into_iter()
+        .sum()
 }
 
 #[cfg(test)]

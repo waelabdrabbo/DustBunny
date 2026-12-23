@@ -188,7 +188,6 @@ impl AppSizeCache {
     }
 
     pub fn get(&self, path: &Path) -> Option<u64> {
-        let (mtime_secs, child_mtime_secs, child_count) = path_fingerprint(path)?;
         let key = path.to_string_lossy();
         let entry = self.entries.get(key.as_ref())?;
         let now = now_unix_secs();
@@ -197,6 +196,7 @@ impl AppSizeCache {
         {
             return None;
         }
+        let (mtime_secs, child_mtime_secs, child_count) = path_fingerprint(path)?;
         (entry.mtime_secs == mtime_secs
             && entry.child_mtime_secs == child_mtime_secs
             && entry.child_count == child_count)
@@ -3399,11 +3399,11 @@ fn collect_companions(
     owners: &MacOwners,
     companions: &mut [Vec<AppArtifact>],
 ) {
-    let mut entries = directory_names(directory);
+    let mut entries = directory_entries(directory);
     entries.sort();
-    for entry in entries {
+    for (entry, is_dir) in entries {
         let path = directory.join(&entry);
-        if profile.names && path.is_dir() {
+        if profile.names && is_dir {
             let lower = entry.to_lowercase();
             let is_vendor = owners.is_vendor(&lower);
             let is_own_folder = owners.iter().any(|owner| {
@@ -3498,7 +3498,7 @@ fn push_group(
     };
     artifact.default_selected &= selected;
     if members.len() > 1 {
-        let sizes: Vec<Option<u64>> = members.iter().map(|member| readable_size(member)).collect();
+        let sizes = measure_paths(&members);
         artifact.unmeasured = sizes.iter().any(Option::is_none);
         artifact.allocated = sizes
             .iter()
@@ -4057,6 +4057,24 @@ fn recompute_totals(record: &mut InstalledAppRecord) {
     record.total_bytes = record.bundle_bytes.saturating_add(record.data_bytes);
 }
 
+/// The still-valid cached size of every companion path, checked side by side:
+/// each check lists the folder it is about.
+fn cached_companion_sizes(
+    records: &[InstalledAppRecord],
+    cache: &AppSizeCache,
+) -> HashMap<String, Option<u64>> {
+    let paths: Vec<&str> = records
+        .iter()
+        .flat_map(|record| &record.artifacts)
+        .filter(|artifact| artifact.members.is_empty() && artifact.kind != AppArtifactKind::Bundle)
+        .map(|artifact| artifact.path.as_str())
+        .collect::<HashSet<_>>()
+        .into_iter()
+        .collect();
+    let sizes = crate::runtimes::map_bounded(&paths, |path| cache.get(Path::new(path)));
+    paths.into_iter().map(str::to_owned).zip(sizes).collect()
+}
+
 fn finalize_fast(
     mut records: Vec<InstalledAppRecord>,
     environment: &AppEnvironment,
@@ -4073,15 +4091,25 @@ fn finalize_fast(
     let mut seen = HashSet::new();
     records.retain(|record| !record.id.is_empty() && seen.insert(record.id.clone()));
 
-    let spotlight = if use_spotlight && environment.platform == PlatformKind::Macos {
-        let bundle_paths: Vec<PathBuf> = records
-            .iter()
-            .map(|record| PathBuf::from(&record.install_path))
-            .collect();
-        spotlight_bundle_metadata(&bundle_paths)
-    } else {
-        HashMap::new()
-    };
+    let (spotlight, cached_sizes) = std::thread::scope(|scope| {
+        let cached_sizes = scope.spawn(|| {
+            if force_remeasure {
+                HashMap::new()
+            } else {
+                cached_companion_sizes(&records, cache)
+            }
+        });
+        let spotlight = if use_spotlight && environment.platform == PlatformKind::Macos {
+            let bundle_paths: Vec<PathBuf> = records
+                .iter()
+                .map(|record| PathBuf::from(&record.install_path))
+                .collect();
+            spotlight_bundle_metadata(&bundle_paths)
+        } else {
+            HashMap::new()
+        };
+        (spotlight, cached_sizes.join().unwrap_or_default())
+    });
 
     let mut pending_paths = Vec::new();
     let mut pending_seen = HashSet::new();
@@ -4099,7 +4127,12 @@ fn finalize_fast(
                 && let Some(size) = meta.and_then(|entry| entry.physical_size)
             {
                 artifact.allocated = size;
-            } else if !force_remeasure && let Some(cached) = cache.get(path) {
+            } else if !force_remeasure
+                && let Some(cached) = cached_sizes
+                    .get(&artifact.path)
+                    .copied()
+                    .unwrap_or_else(|| cache.get(path))
+            {
                 artifact.allocated = cached;
             } else {
                 if let Some(previous) = cache.last_known(path) {
@@ -4229,18 +4262,18 @@ fn decode_path(encoded: &str) -> Option<PathBuf> {
     Some(OsBytes::from(bytes).into_path_buf())
 }
 
+/// The allocated size of every path, or `None` for a folder macOS will not
+/// list, such as a privacy-protected one without Full Disk Access.
 fn measure_paths(paths: &[PathBuf]) -> Vec<Option<u64>> {
-    crate::runtimes::map_bounded(paths, |path| readable_size(path))
-}
-
-/// The allocated size of a path, or `None` when it is a folder macOS will
-/// not list, such as a privacy-protected one without Full Disk Access.
-fn readable_size(path: &Path) -> Option<u64> {
-    let is_dir = std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir());
-    if is_dir && std::fs::read_dir(path).is_err() {
-        return None;
-    }
-    Some(crate::runtimes::tree_allocated(path))
+    let readable = |path: &Path| {
+        let is_dir = std::fs::symlink_metadata(path).is_ok_and(|metadata| metadata.is_dir());
+        !is_dir || std::fs::read_dir(path).is_ok()
+    };
+    crate::tree_size::tree_sizes(paths, crate::tree_size::SizeMetric::Allocated)
+        .into_iter()
+        .zip(paths)
+        .map(|(size, path)| (size > 0 || readable(path)).then_some(size))
+        .collect()
 }
 
 pub(crate) fn allocated_size(path: &Path) -> u64 {
@@ -4379,6 +4412,25 @@ fn bundle_id_in_name(name: &str, id: &str) -> bool {
         from = at + name[at..].chars().next().map_or(1, char::len_utf8);
     }
     false
+}
+
+/// The names in `directory` and whether each is a folder or a link to one. The
+/// listing already carries the type, so only links are looked up.
+fn directory_entries(directory: &Path) -> Vec<(String, bool)> {
+    let Ok(reader) = std::fs::read_dir(directory) else {
+        return Vec::new();
+    };
+    reader
+        .flatten()
+        .filter_map(|entry| {
+            let name = entry.file_name().to_str()?.to_owned();
+            let is_dir = match entry.file_type() {
+                Ok(kind) if !kind.is_symlink() => kind.is_dir(),
+                _ => entry.path().is_dir(),
+            };
+            Some((name, is_dir))
+        })
+        .collect()
 }
 
 fn directory_names(directory: &Path) -> Vec<String> {

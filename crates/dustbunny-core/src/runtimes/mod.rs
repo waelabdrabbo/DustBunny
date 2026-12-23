@@ -703,38 +703,40 @@ impl RuntimeEnvironment {
         Some(self.runner.run(program, &args, timeout))
     }
 
-    /// The size of `path`, or `None` while the mode leaves it unmeasured.
-    pub(crate) fn measure(&self, path: &Path) -> Option<u64> {
-        if let Some(sizes) = self.sizes.as_ref() {
-            match self.size_mode {
-                SizeMode::Cached => return cached_size(Some(sizes), path),
-                SizeMode::Measure => {
-                    if let Some(size) = cached_size(Some(sizes), path) {
-                        return Some(size);
-                    }
-                }
-                SizeMode::Refresh => {}
-            }
-        } else if self.size_mode == SizeMode::Cached {
-            return None;
-        }
-        let stamp = SizeCache::mtime_stamp(path);
-        let size = tree_allocated(path);
-        if let Some(sizes) = self.sizes.as_ref()
-            && let Ok(mut sizes) = sizes.lock()
-        {
-            sizes.insert(path, stamp, size);
-        }
-        Some(size)
-    }
-
-    /// Measure independent paths on a bounded set of threads.
+    /// The size of every path, or `None` for those the mode leaves unmeasured.
     pub(crate) fn measure_many(&self, paths: &[PathBuf]) -> Vec<Option<u64>> {
         if self.size_mode == SizeMode::Cached {
             let sizes = self.sizes.as_ref();
             return paths.iter().map(|path| cached_size(sizes, path)).collect();
         }
-        map_bounded(paths, |path| self.measure(path))
+        let mut measured: Vec<Option<u64>> = match (&self.sizes, self.size_mode) {
+            (sizes @ Some(_), SizeMode::Measure) => paths
+                .iter()
+                .map(|path| cached_size(sizes.as_ref(), path))
+                .collect(),
+            _ => vec![None; paths.len()],
+        };
+        let pending: Vec<usize> = (0..paths.len())
+            .filter(|index| measured[*index].is_none())
+            .collect();
+        let walked: Vec<PathBuf> = pending.iter().map(|index| paths[*index].clone()).collect();
+        let stamps: Vec<Option<i64>> = walked
+            .iter()
+            .map(|path| SizeCache::mtime_stamp(path))
+            .collect();
+        let walked_sizes =
+            crate::tree_size::tree_sizes(&walked, crate::tree_size::SizeMetric::Allocated);
+        for (index, size) in pending.into_iter().zip(&walked_sizes) {
+            measured[index] = Some(*size);
+        }
+        if let Some(sizes) = self.sizes.as_ref()
+            && let Ok(mut sizes) = sizes.lock()
+        {
+            for ((path, stamp), size) in walked.iter().zip(stamps).zip(walked_sizes) {
+                sizes.insert(path, stamp, size);
+            }
+        }
+        measured
     }
 }
 
@@ -1899,7 +1901,10 @@ mod tests {
 /// call instead of an `lstat` per file; that matters for stores such as the
 /// npm cache that hold millions of small files.
 pub(crate) fn tree_allocated(path: &Path) -> u64 {
-    tree_allocated_cancelable(path, None).unwrap_or(0)
+    use crate::tree_size::{SizeMetric, tree_sizes};
+    tree_sizes(&[path.to_path_buf()], SizeMetric::Allocated)
+        .into_iter()
+        .sum()
 }
 
 pub(crate) fn tree_allocated_cancelable(

@@ -5,11 +5,11 @@
 use crate::error::{Error, Result};
 use crate::now_rfc3339;
 use crate::store::{decode_path, encode_path};
+use crate::tree_size::{SizeMetric, tree_sizes};
 use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const MAX_TRASH_ENTRIES: usize = 500;
@@ -800,28 +800,10 @@ fn measure_dirs(files_dir: &Path, dirs: &[(PathBuf, Option<SystemTime>)]) -> Vec
     if pending.is_empty() {
         return sizes;
     }
-    let workers = std::thread::available_parallelism()
-        .map_or(4, |count| count.get())
-        .clamp(1, 8)
-        .min(pending.len());
-    let next = AtomicUsize::new(0);
-    let measured: Vec<(usize, u64)> = std::thread::scope(|scope| {
-        let handles: Vec<_> = (0..workers)
-            .map(|_| {
-                scope.spawn(|| {
-                    let mut local = Vec::new();
-                    while let Some(&index) = pending.get(next.fetch_add(1, Ordering::Relaxed)) {
-                        local.push((index, dir_bytes(&dirs[index].0)));
-                    }
-                    local
-                })
-            })
-            .collect();
-        handles
-            .into_iter()
-            .flat_map(|handle| handle.join().unwrap_or_default())
-            .collect()
-    });
+    let folders: Vec<PathBuf> = pending.iter().map(|index| dirs[*index].0.clone()).collect();
+    let measured = pending
+        .into_iter()
+        .zip(tree_sizes(&folders, SizeMetric::AllocatedOrLogical));
     let mut guard = DIR_SIZE_CACHE.lock().unwrap_or_else(|err| err.into_inner());
     let cache = guard.get_or_insert_with(HashMap::new);
     for (index, bytes) in measured {
@@ -834,22 +816,9 @@ fn measure_dirs(files_dir: &Path, dirs: &[(PathBuf, Option<SystemTime>)]) -> Vec
 }
 
 fn dir_bytes(root: &Path) -> u64 {
-    let mut total = 0u64;
-    let mut stack = vec![root.to_path_buf()];
-    while let Some(dir) = stack.pop() {
-        let Ok(children) = std::fs::read_dir(&dir) else {
-            continue;
-        };
-        for child in children.flatten() {
-            let path = child.path();
-            match std::fs::symlink_metadata(&path) {
-                Ok(meta) if meta.is_dir() => stack.push(path),
-                Ok(meta) => total = total.saturating_add(entry_bytes(&meta)),
-                Err(_) => {}
-            }
-        }
-    }
-    total
+    tree_sizes(&[root.to_path_buf()], SizeMetric::AllocatedOrLogical)
+        .into_iter()
+        .sum()
 }
 
 fn entry_bytes(meta: &std::fs::Metadata) -> u64 {
