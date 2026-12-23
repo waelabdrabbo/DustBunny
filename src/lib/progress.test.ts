@@ -57,6 +57,9 @@ describe("scanShare", () => {
   it("has no share before anything can be measured", () => {
     expect(scanShare(null)).toBeNull();
     expect(scanShare(progress({ dirs_visited: 4 }))).toBeNull();
+    expect(
+      scanShare(progress({ dirs_visited: 1, dirs_pending: 1 })),
+    ).toBeNull();
   });
 });
 

@@ -97,7 +97,7 @@ import CoveragePanel from "./CoveragePanel";
 import ExtensionsPanel from "./ExtensionsPanel";
 import HistoryPanel from "./HistoryPanel";
 import Inspector, { type InspectorFilterState } from "./Inspector";
-import ScanHeadProgress from "./ScanHeadProgress";
+import ScanHeadProgress, { useScanCompletionHold } from "./ScanHeadProgress";
 import ScanListView, { ListSortSelect } from "./ScanListView";
 import { useFilterMatches, useListSort } from "./listItems";
 import SearchField from "@/components/SearchField";
@@ -473,6 +473,12 @@ export default function ScanPage() {
   });
 
   const scanning = data?.status === "scanning";
+  const completingScan = useScanCompletionHold(
+    Boolean(scanning),
+    data?.status === "complete",
+    scanId,
+  );
+  const headerScanning = Boolean(scanning) || completingScan;
   const publishChart = useScanActions((state) => state.setChart);
   const liveAvailable = hasScan && !scanning && liveCanToggle;
 
@@ -1219,11 +1225,11 @@ export default function ScanPage() {
                   >
                     <span
                       className="scan-status"
-                      data-tone={data.status}
+                      data-tone={headerScanning ? "scanning" : data.status}
                       tabIndex={0}
                     >
-                      {scanning ? <span className="status-dot" /> : null}
-                      {headStatusLabel}
+                      {headerScanning ? <span className="status-dot" /> : null}
+                      {headerScanning ? t("scan.scanning") : headStatusLabel}
                     </span>
                   </Tooltip>
                   {remote ? (
@@ -1232,18 +1238,18 @@ export default function ScanPage() {
                   {readOnlyVolume ? (
                     <Tag tone="quiet">{t("scan.readOnlyVolume")}</Tag>
                   ) : null}
-                  {showSaving ? (
+                  {showSaving && !headerScanning ? (
                     <span className="scan-saving">
                       <Spinner size={12} />
                       {t("scan.saving")}
                     </span>
                   ) : null}
-                  {liveWord ? (
+                  {liveWord && !headerScanning ? (
                     <span className="scan-live-state" data-state={liveKey}>
                       {liveWord}
                     </span>
                   ) : null}
-                  {data.live.updated_at && !scanning ? (
+                  {data.live.updated_at && !headerScanning ? (
                     <span className="scan-updated">
                       {t("scan.lastUpdated", {
                         time: formatRelative(data.live.updated_at, locale),
@@ -1256,10 +1262,11 @@ export default function ScanPage() {
                 key={scanId}
                 progress={scanning ? (progress ?? null) : null}
                 share={scannedShare}
+                completed={data.status === "complete"}
               />
             </div>
             <div className="scan-head-actions">
-              {liveCanToggle && !recordOnly && !scanning ? (
+              {liveCanToggle && !recordOnly && !headerScanning ? (
                 <Tooltip hint={t("scan.liveUpdatesHint")}>
                   <span className="scan-live-switch">
                     <label htmlFor={liveSwitchId}>
@@ -1274,11 +1281,11 @@ export default function ScanPage() {
                   </span>
                 </Tooltip>
               ) : null}
-              {scanning ? (
+              {headerScanning ? (
                 <Button
                   type="button"
                   onClick={() => cancel.mutate()}
-                  disabled={cancel.isPending}
+                  disabled={cancel.isPending || completingScan}
                   variant="danger-ghost"
                 >
                   {t("scan.stop")}

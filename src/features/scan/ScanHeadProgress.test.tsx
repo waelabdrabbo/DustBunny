@@ -45,4 +45,23 @@ describe("ScanHeadProgress", () => {
     act(() => vi.advanceTimersByTime(200));
     expect(bar()).toBeNull();
   });
+
+  it("sweeps to 100% before fading out when the scan completes", () => {
+    vi.useFakeTimers();
+    const { rerender } = render(
+      <ScanHeadProgress progress={progress()} share={0.55} />,
+    );
+    rerender(<ScanHeadProgress progress={null} share={null} completed />);
+
+    expect(bar()).toHaveAttribute("aria-valuenow", "100");
+    expect(bar()!.closest(".scan-head-progress")).toHaveClass("is-completing");
+    expect(bar()!.closest(".scan-head-progress")).not.toHaveClass("is-leaving");
+
+    act(() => vi.advanceTimersByTime(320));
+    expect(bar()).toHaveAttribute("aria-valuenow", "100");
+    expect(bar()!.closest(".scan-head-progress")).toHaveClass("is-leaving");
+
+    act(() => vi.advanceTimersByTime(160));
+    expect(bar()).toBeNull();
+  });
 });

@@ -2,12 +2,13 @@ import { useEffect, useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { errorMessage } from "@/lib/errors";
-import { scanShare, useSteadyShare } from "@/lib/progress";
+import { scanShare, useSmoothShare, useSteadyShare } from "@/lib/progress";
 import {
   compactPath,
   formatBytes,
   formatCount,
   formatDuration,
+  formatPercent,
   formatSpeed,
 } from "@/lib/format";
 import Page from "@/app/Page";
@@ -18,7 +19,7 @@ import { useSmartCleanup } from "./useSmartCleanup";
 import { domainCleanersQuery } from "./domainCleanersQuery";
 import AccessNotice from "@/features/access/AccessNotice";
 import BrandIllustration from "@/components/BrandIllustration";
-import ProgressBar from "@/components/ProgressBar";
+import CleanupScanHalo from "./CleanupScanHalo";
 import Button from "@/components/Button";
 import Chip from "@/components/Chip";
 import PageHeader from "@/components/PageHeader";
@@ -59,6 +60,7 @@ export default function CleanupPage() {
   const summary = scan.data;
   const progress = summary?.progress;
   const share = useSteadyShare(scanShare(progress), scanId);
+  const smoothShare = useSmoothShare(share, scanId);
   const roots = summary?.roots.map((root) => root.display_path) ?? [];
   const rootPath = roots.join(", ");
   const singleRoot = roots.length === 1 ? roots[0] : undefined;
@@ -141,9 +143,20 @@ export default function CleanupPage() {
                 : undefined
             }
           >
-            <span className="cleanup-start-visual" aria-hidden="true">
-              <BrandIllustration kind="sweep" animated={sweepAnimated} />
-            </span>
+            <div className="cleanup-start-visual">
+              <CleanupScanHalo
+                active={phase === "scanning" || phase === "analyzing"}
+                value={smoothShare}
+                label={
+                  phase === "analyzing"
+                    ? t("cleanup.analyzingTitle")
+                    : t("scan.progress")
+                }
+                indeterminate={phase === "analyzing"}
+              >
+                <BrandIllustration kind="sweep" animated={sweepAnimated} />
+              </CleanupScanHalo>
+            </div>
 
             <div className="cleanup-stage-body">
               {phase === "idle" ? (
@@ -191,51 +204,43 @@ export default function CleanupPage() {
 
               {phase === "scanning" ? (
                 <div className="cleanup-scan-stage" aria-busy="true">
-                  <div className="scan-progress-top">
-                    <span dir="auto">
-                      {progress?.current_path || t("cleanup.preparing")}
+                  <div className="cleanup-scan-headline">
+                    <span className="cleanup-scan-percent">
+                      {formatPercent(smoothShare, locale, 0)}
                     </span>
-                    <span className="progress-meta">
-                      {progress
-                        ? `${formatDuration(progress.elapsed_ms)} · ${formatSpeed(progress.files_per_sec, locale)}`
-                        : ""}
-                    </span>
-                  </div>
-                  <ProgressBar
-                    className="scan-progress-bar"
-                    value={share ?? 0}
-                    label={t("scan.progress")}
-                  />
-                  <div className="scan-progress-figures">
                     {progress ? (
-                      <>
-                        <span>
-                          {t("scan.filesScanned", {
-                            count: progress.total_files,
-                            formatted: formatCount(
-                              progress.total_files,
-                              locale,
-                            ),
-                          })}
-                        </span>
-                        <span>{formatBytes(progress.allocated, locale)}</span>
-                        <span>
-                          {t("scan.dirsScanned", {
-                            count: progress.dirs_visited,
-                            formatted: formatCount(
-                              progress.dirs_visited,
-                              locale,
-                            ),
-                          })}
-                        </span>
-                        {progress.errors > 0 ? (
-                          <span className="warn">
-                            {t("scan.errors", { count: progress.errors })}
-                          </span>
-                        ) : null}
-                      </>
+                      <span className="cleanup-scan-size">
+                        {formatBytes(progress.allocated, locale)}
+                      </span>
                     ) : null}
                   </div>
+                  <p className="cleanup-scan-path" dir="auto">
+                    {progress?.current_path || t("cleanup.preparing")}
+                  </p>
+                  {progress ? (
+                    <div className="cleanup-scan-stats">
+                      <Chip className="cleanup-scan-stat">
+                        {t("scan.filesScanned", {
+                          count: progress.total_files,
+                          formatted: formatCount(progress.total_files, locale),
+                        })}
+                      </Chip>
+                      <Chip className="cleanup-scan-stat">
+                        {t("scan.dirsScanned", {
+                          count: progress.dirs_visited,
+                          formatted: formatCount(progress.dirs_visited, locale),
+                        })}
+                      </Chip>
+                      <Chip className="cleanup-scan-stat">
+                        {`${formatDuration(progress.elapsed_ms)} · ${formatSpeed(progress.files_per_sec, locale)}`}
+                      </Chip>
+                      {progress.errors > 0 ? (
+                        <Chip className="cleanup-scan-stat is-warn">
+                          {t("scan.errors", { count: progress.errors })}
+                        </Chip>
+                      ) : null}
+                    </div>
+                  ) : null}
                   <div className="cleanup-scan-actions">
                     <Button
                       type="button"
