@@ -19,6 +19,7 @@ import {
   GearSixIcon,
   LinkIcon,
   PackageIcon,
+  PulseIcon,
   ScanIcon,
   SlidersHorizontalIcon,
   SparkleIcon,
@@ -164,6 +165,13 @@ function SearchOverlayContent({ open }: { open: boolean }) {
         keywords: "scan folder open browse",
         icon: FolderIcon,
         run: () => handoff({ kind: "choose-folder" }),
+      },
+      {
+        id: "goto-status",
+        label: t("nav.status"),
+        keywords: "status cpu processor memory battery temperature fan network",
+        icon: PulseIcon,
+        run: () => handoff({ kind: "navigate", to: "/status" }),
       },
       {
         id: "goto-cleanup",

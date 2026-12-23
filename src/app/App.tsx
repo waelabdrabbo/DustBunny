@@ -82,9 +82,11 @@ import {
   preloadAllRoutes,
   runtimesChunk,
   scanChunk,
+  statusChunk,
 } from "@/lib/routeChunks";
 
 const { Page: ScanPage } = scanChunk;
+const { Page: StatusPage } = statusChunk;
 const { Page: CleanupPage } = cleanupChunk;
 const { Page: AppsPage } = appsChunk;
 const { Page: RuntimesPage } = runtimesChunk;
@@ -102,6 +104,7 @@ function dropRunningScan(queryClient: QueryClient, scanId: string) {
 const LAST_ROUTE_KEY = "dustbunny.lastRoute";
 const STATIC_ROUTES = new Set([
   "/",
+  "/status",
   "/cleanup",
   "/apps",
   "/runtimes",
@@ -282,6 +285,7 @@ export default function App() {
       help: () => useAppStore.getState().openHelp(),
       shortcuts: () => useAppStore.getState().setShortcutsOpen(true),
       scan: () => navigate("/"),
+      status: () => navigate("/status"),
       cleanup: () => navigate("/cleanup"),
       apps: () => navigate("/apps"),
       runtimes: () => navigate("/runtimes"),
@@ -748,6 +752,7 @@ export default function App() {
               >
                 <Route index element={<HomePage />} />
                 <Route path="scan/:scanId" element={<ScanPage />} />
+                <Route path="status" element={<StatusPage />} />
                 <Route path="cleanup" element={<CleanupPage />} />
                 <Route path="apps" element={<AppsPage />} />
                 <Route path="runtimes" element={<RuntimesPage />} />

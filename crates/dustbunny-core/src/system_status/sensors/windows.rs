@@ -1,0 +1,303 @@
+use super::{
+    BatteryState, BatteryStatus, Probe, SensorReadings, found_fans, plausible_celsius,
+    plausible_fan,
+};
+use std::collections::HashMap;
+use std::ffi::c_void;
+use windows_sys::Wdk::Graphics::Direct3D::{
+    D3DKMT_ADAPTER_PERFDATA, D3DKMT_ADAPTER_PERFDATACAPS, D3DKMT_ADAPTERINFO, D3DKMT_CLOSEADAPTER,
+    D3DKMT_ENUMADAPTERS2, D3DKMT_QUERYADAPTERINFO, D3DKMTCloseAdapter, D3DKMTEnumAdapters2,
+    D3DKMTQueryAdapterInfo, KMTQAITYPE_ADAPTERPERFDATA, KMTQAITYPE_ADAPTERPERFDATA_CAPS,
+    KMTQUERYADAPTERINFOTYPE,
+};
+use windows_sys::Win32::System::Performance::{
+    PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE,
+    PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA, PdhAddEnglishCounterW, PdhCloseQuery,
+    PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW,
+};
+use windows_sys::Win32::System::Power::{GetSystemPowerStatus, SYSTEM_POWER_STATUS};
+
+const ENGINE_COUNTER: &str = r"\GPU Engine(*)\Utilization Percentage";
+const NO_BATTERY: u8 = 128;
+const CHARGING: u8 = 8;
+const UNKNOWN: u8 = 255;
+
+/// The counters behind Task Manager's GPU column.
+struct EngineCounter {
+    query: PDH_HQUERY,
+    counter: PDH_HCOUNTER,
+    collected: bool,
+}
+
+// SAFETY: PDH handles are not tied to a thread, and the sampler that owns this
+// one is only used behind a lock.
+unsafe impl Send for EngineCounter {}
+
+impl EngineCounter {
+    fn open() -> Option<Self> {
+        let mut query: PDH_HQUERY = std::ptr::null_mut();
+        // SAFETY: `query` receives an owned handle.
+        if unsafe { PdhOpenQueryW(std::ptr::null(), 0, &raw mut query) } != 0 {
+            return None;
+        }
+        let mut engine = Self {
+            query,
+            counter: std::ptr::null_mut(),
+            collected: false,
+        };
+        let path: Vec<u16> = ENGINE_COUNTER.encode_utf16().chain([0]).collect();
+        // SAFETY: the path is NUL-terminated and the query is live.
+        let added = unsafe {
+            PdhAddEnglishCounterW(engine.query, path.as_ptr(), 0, &raw mut engine.counter)
+        };
+        (added == 0).then_some(engine)
+    }
+
+    fn read(&mut self) -> Probe<f32> {
+        // SAFETY: the query is live.
+        if unsafe { PdhCollectQueryData(self.query) } != 0 {
+            return Probe::Missing;
+        }
+        if !self.collected {
+            self.collected = true;
+            return Probe::Pending;
+        }
+        busiest_engine(&self.values()).into()
+    }
+
+    fn values(&self) -> Vec<(String, f64)> {
+        let mut size = 0;
+        let mut count = 0;
+        // SAFETY: a null buffer of size zero asks for the needed size.
+        let status = unsafe {
+            PdhGetFormattedCounterArrayW(
+                self.counter,
+                PDH_FMT_DOUBLE,
+                &raw mut size,
+                &raw mut count,
+                std::ptr::null_mut(),
+            )
+        };
+        if status != PDH_MORE_DATA || size == 0 {
+            return Vec::new();
+        }
+        let item_size = std::mem::size_of::<PDH_FMT_COUNTERVALUE_ITEM_W>();
+        let mut buffer =
+            vec![PDH_FMT_COUNTERVALUE_ITEM_W::default(); (size as usize).div_ceil(item_size)];
+        // SAFETY: the buffer is aligned for the items and at least `size` bytes.
+        let status = unsafe {
+            PdhGetFormattedCounterArrayW(
+                self.counter,
+                PDH_FMT_DOUBLE,
+                &raw mut size,
+                &raw mut count,
+                buffer.as_mut_ptr(),
+            )
+        };
+        if status != 0 {
+            return Vec::new();
+        }
+        buffer
+            .iter()
+            .take(count as usize)
+            .filter(|item| {
+                matches!(
+                    item.FmtValue.CStatus,
+                    PDH_CSTATUS_VALID_DATA | PDH_CSTATUS_NEW_DATA
+                )
+            })
+            // SAFETY: the double format fills `doubleValue`, and each name
+            // points into `buffer`.
+            .map(|item| unsafe { (wide_text(item.szName), item.FmtValue.Anonymous.doubleValue) })
+            .collect()
+    }
+}
+
+impl Drop for EngineCounter {
+    fn drop(&mut self) {
+        // SAFETY: the query is owned here; closing it frees its counters.
+        unsafe { PdhCloseQuery(self.query) };
+    }
+}
+
+/// # Safety
+/// `text` is null or points to a NUL-terminated UTF-16 string.
+unsafe fn wide_text(text: *const u16) -> String {
+    if text.is_null() {
+        return String::new();
+    }
+    let mut length = 0;
+    // SAFETY: the caller guarantees a terminator.
+    unsafe {
+        while *text.add(length) != 0 {
+            length += 1;
+        }
+        String::from_utf16_lossy(std::slice::from_raw_parts(text, length))
+    }
+}
+
+/// Instances are per process and engine (`pid_4_luid_…_engtype_3D`). Summing
+/// an engine over its processes and taking the busiest matches Task Manager.
+fn busiest_engine(values: &[(String, f64)]) -> Option<f32> {
+    let mut engines: HashMap<&str, f64> = HashMap::new();
+    for (name, percent) in values {
+        let engine = name.find("luid_").map_or(name.as_str(), |at| &name[at..]);
+        *engines.entry(engine).or_default() += percent.max(0.0);
+    }
+    engines
+        .into_values()
+        .reduce(f64::max)
+        .map(|percent| (percent / 100.0).clamp(0.0, 1.0) as f32)
+}
+
+struct Adapter(u32);
+
+impl Adapter {
+    fn all() -> Vec<Self> {
+        let mut list = D3DKMT_ENUMADAPTERS2::default();
+        // SAFETY: a null array asks for the adapter count.
+        if unsafe { D3DKMTEnumAdapters2(&raw mut list) } < 0 || list.NumAdapters == 0 {
+            return Vec::new();
+        }
+        let mut infos = vec![D3DKMT_ADAPTERINFO::default(); list.NumAdapters as usize];
+        list.pAdapters = infos.as_mut_ptr();
+        // SAFETY: the array holds `NumAdapters` entries.
+        if unsafe { D3DKMTEnumAdapters2(&raw mut list) } < 0 {
+            return Vec::new();
+        }
+        infos
+            .iter()
+            .take(list.NumAdapters as usize)
+            .map(|info| Self(info.hAdapter))
+            .collect()
+    }
+
+    fn query<T: Default>(&self, kind: KMTQUERYADAPTERINFOTYPE) -> Option<T> {
+        let mut data = T::default();
+        let mut query = D3DKMT_QUERYADAPTERINFO {
+            hAdapter: self.0,
+            Type: kind,
+            pPrivateDriverData: (&raw mut data).cast::<c_void>(),
+            PrivateDriverDataSize: std::mem::size_of::<T>() as u32,
+        };
+        // SAFETY: the data pointer and size describe one `T`.
+        (unsafe { D3DKMTQueryAdapterInfo(&raw mut query) } >= 0).then_some(data)
+    }
+}
+
+impl Drop for Adapter {
+    fn drop(&mut self) {
+        // SAFETY: the enumeration handed over this handle.
+        unsafe { D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER { hAdapter: self.0 }) };
+    }
+}
+
+/// Processor temperature has no source here: Windows only exposes it to kernel
+/// drivers, and its thermal zones are not the processor.
+#[derive(Default)]
+pub struct PlatformSensors {
+    engines: Option<EngineCounter>,
+}
+
+impl PlatformSensors {
+    pub fn read(&mut self) -> SensorReadings {
+        if self.engines.is_none() {
+            self.engines = EngineCounter::open();
+        }
+        let mut hottest: Option<f32> = None;
+        let mut fans = Vec::new();
+        for adapter in Adapter::all() {
+            let Some(data) = adapter.query::<D3DKMT_ADAPTER_PERFDATA>(KMTQAITYPE_ADAPTERPERFDATA)
+            else {
+                continue;
+            };
+            if let Some(celsius) = plausible_celsius(data.Temperature as f32 / 10.0) {
+                hottest = Some(hottest.map_or(celsius, |current| current.max(celsius)));
+            }
+            let max_rpm = adapter
+                .query::<D3DKMT_ADAPTER_PERFDATACAPS>(KMTQAITYPE_ADAPTERPERFDATA_CAPS)
+                .map_or(0, |caps| caps.MaxFanRPM);
+            if data.FanRPM > 0 || max_rpm > 0 {
+                fans.extend(plausible_fan(data.FanRPM, Some(max_rpm)));
+            }
+        }
+        SensorReadings {
+            graphics: self
+                .engines
+                .as_mut()
+                .map_or(Probe::Missing, EngineCounter::read),
+            processor_temperature: Probe::Missing,
+            graphics_temperature: hottest.into(),
+            fans: found_fans(fans),
+        }
+    }
+}
+
+pub fn battery() -> Option<BatteryStatus> {
+    let mut power = SYSTEM_POWER_STATUS::default();
+    // SAFETY: `power` is a writable status block.
+    if unsafe { GetSystemPowerStatus(&raw mut power) } == 0 {
+        return None;
+    }
+    battery_from(&power)
+}
+
+fn battery_from(power: &SYSTEM_POWER_STATUS) -> Option<BatteryStatus> {
+    if power.BatteryFlag == UNKNOWN
+        || power.BatteryFlag & NO_BATTERY != 0
+        || power.BatteryLifePercent > 100
+    {
+        return None;
+    }
+    let state = if power.BatteryFlag & CHARGING != 0 {
+        BatteryState::Charging
+    } else if power.ACLineStatus == 1 {
+        BatteryState::PluggedIn
+    } else {
+        BatteryState::Discharging
+    };
+    Some(BatteryStatus {
+        level: f32::from(power.BatteryLifePercent) / 100.0,
+        state,
+        cycle_count: None,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn engines_add_up_across_processes_and_the_busiest_wins() {
+        let values = [
+            (
+                "pid_1_luid_0x0_0x1_phys_0_eng_0_engtype_3D".to_owned(),
+                30.0,
+            ),
+            (
+                "pid_2_luid_0x0_0x1_phys_0_eng_0_engtype_3D".to_owned(),
+                25.0,
+            ),
+            (
+                "pid_2_luid_0x0_0x1_phys_0_eng_1_engtype_Copy".to_owned(),
+                40.0,
+            ),
+        ];
+        assert!((busiest_engine(&values).unwrap() - 0.55).abs() < 1e-6);
+        assert_eq!(busiest_engine(&[]), None);
+    }
+
+    #[test]
+    fn a_desktop_without_a_battery_reports_none() {
+        let mut power = SYSTEM_POWER_STATUS {
+            ACLineStatus: 1,
+            BatteryFlag: NO_BATTERY,
+            BatteryLifePercent: UNKNOWN,
+            ..SYSTEM_POWER_STATUS::default()
+        };
+        assert_eq!(battery_from(&power), None);
+        power.BatteryFlag = 1;
+        power.BatteryLifePercent = 80;
+        assert_eq!(battery_from(&power).unwrap().state, BatteryState::PluggedIn);
+    }
+}

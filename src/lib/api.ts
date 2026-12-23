@@ -493,6 +493,16 @@ export const api = {
       mode,
       confirmed,
     }),
+  systemStatusLive: (session: string) =>
+    invoke<import("./types").LiveStatus | null>("system_status_live", {
+      session,
+    }),
+  systemStatusStorage: (session: string) =>
+    invoke<import("./types").StorageStatus | null>("system_status_storage", {
+      session,
+    }),
+  systemStatusRelease: (session: string) =>
+    invoke<void>("system_status_release", { session }),
   runtimesProbe: (force = false) =>
     invoke<import("./types").RuntimeGroup[]>("runtimes_probe", { force }),
   runtimesPlan: (itemIds: string[]) =>

@@ -135,6 +135,8 @@ persisted trees on launch; do not set that variable outside the audit.
   arrows, cleanup Cmd/Ctrl+Enter, drop overlay and drop-to-scan, scoped folder search, search
   footer reveal label, live theme apply, draft preservation, system theme resolution, language
   option label.
+- **status** — System status: core cards have readings after the second sample, the borderless
+  grid fits the minimum window, and the app list and rail entry.
 - **a11y** — tab controls/panel/arrow navigation, search launcher button semantics, search
   combobox/activedescendant/scroll, nested interactive options, unnamed-focusable flags.
 - **controls** — the search boxes (Help, Cleanup, Debloat, the ⌘K bar) share one height, border, radius and clear affordance; the overlay is a named dialog and every box shows focus.

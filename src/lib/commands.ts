@@ -8,6 +8,7 @@ export type CommandId =
   | "help"
   | "shortcuts"
   | "scan"
+  | "status"
   | "cleanup"
   | "apps"
   | "runtimes"

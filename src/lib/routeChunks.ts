@@ -36,6 +36,9 @@ function routeChunk(loader: () => Promise<PageModule>): RouteChunk {
 }
 
 export const scanChunk = routeChunk(() => import("@/features/scan/ScanPage"));
+export const statusChunk = routeChunk(
+  () => import("@/features/status/StatusPage"),
+);
 export const cleanupChunk = routeChunk(
   () => import("@/features/cleanup/CleanupPage"),
 );
@@ -49,6 +52,7 @@ export const debloatChunk = routeChunk(
 
 export const routeChunks: Record<string, RouteChunk> = {
   "/scan": scanChunk,
+  "/status": statusChunk,
   "/cleanup": cleanupChunk,
   "/apps": appsChunk,
   "/runtimes": runtimesChunk,

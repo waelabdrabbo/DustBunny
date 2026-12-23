@@ -7,6 +7,7 @@ import {
   GearSixIcon,
   KeyboardIcon,
   PackageIcon,
+  PulseIcon,
   QuestionIcon,
   ScanIcon,
   SidebarSimpleIcon,
@@ -33,6 +34,7 @@ import { preloadRoute } from "@/lib/routeChunks";
 
 const items = [
   { to: "/", key: "nav.scan", icon: ScanIcon, end: true },
+  { to: "/status", key: "nav.status", icon: PulseIcon },
   { to: "/cleanup", key: "nav.cleanup", icon: BroomIcon },
   { to: "/apps", key: "nav.apps", icon: PackageIcon },
   { to: "/runtimes", key: "nav.runtimes", icon: BracketsAngleIcon },

@@ -4815,6 +4815,7 @@ export async function densitySuite(page) {
     );
     const narrowRoutes = [
       { hash: "#/", selector: ".home-page" },
+      { hash: "#/status", selector: ".status-page" },
       { hash: "#/cleanup", selector: ".cleanup-page" },
       { hash: "#/apps", selector: ".apps-page" },
       { hash: "#/runtimes", selector: ".runtimes-page" },
@@ -6628,7 +6629,14 @@ export async function densitySuite(page) {
     );
   }
 
-  const titleRoutes = ["#/", "#/cleanup", "#/apps", "#/runtimes", "#/debloat"];
+  const titleRoutes = [
+    "#/",
+    "#/status",
+    "#/cleanup",
+    "#/apps",
+    "#/runtimes",
+    "#/debloat",
+  ];
   const titleScanId = firstScanId();
   if (titleScanId) titleRoutes.push(`#/scan/${titleScanId}?tab=results`);
   const titleLine = {};
@@ -8133,7 +8141,7 @@ export async function connectionsSuite(page) {
     ),
     check(
       "remote-scan.no-rail-entry",
-      state.navCount === 5 && !state.navLabels.includes("Connections"),
+      state.navCount === 6 && !state.navLabels.includes("Connections"),
       {
         phase: 5,
         expected: "remote scans live in a dialog, not a rail page",
@@ -9060,6 +9068,7 @@ export async function controlsSuite(page) {
   const nestedCards = {};
   for (const [name, route, ready] of [
     ["home", "#/", ".home-page"],
+    ["status", "#/status", ".status-card"],
     ["apps", "#/apps", ".apps-page"],
     ["runtimes", "#/runtimes", ".runtimes-page"],
     ["debloat", "#/debloat", ".debloat-search"],
@@ -9866,6 +9875,7 @@ export async function debloatSuite(page) {
     ["#/debloat", ".debloat-page", ".debloat-rail, .debloat-ledger"],
     ["#/apps", ".apps-page", ".apps-panel"],
     ["#/runtimes", ".runtimes-page", null],
+    ["#/status", ".status-page", null],
     ["#/", ".home-page", null],
   ]) {
     await goRoute(page, route, root);
@@ -12259,6 +12269,121 @@ export async function bootSuite(page) {
   return checks;
 }
 
+const STATUS_SNAPSHOT = `(function(){
+  var rect = function(el){
+    var r = el.getBoundingClientRect();
+    return { left: r.left, right: r.right, top: r.top, bottom: r.bottom };
+  };
+  var cards = Array.prototype.slice.call(document.querySelectorAll('.status-card'));
+  var boxes = cards.map(rect);
+  var overlaps = 0;
+  boxes.forEach(function(a, i){
+    boxes.slice(i + 1).forEach(function(b){
+      if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) overlaps += 1;
+    });
+  });
+  var scroller = document.querySelector('.status-page .page-scroll');
+  return {
+    titles: cards.map(function(card){ return card.getAttribute('aria-label'); }),
+    figures: cards.map(function(card){
+      return card.querySelector('.status-card-figure').textContent.replace(/[\\u2066\\u2069]/g, '');
+    }),
+    overlaps: overlaps,
+    clipped: cards.filter(function(card){ return card.scrollWidth > card.clientWidth + 1; }).length,
+    bordered: cards.filter(function(card){ return parseFloat(getComputedStyle(card).borderTopWidth) > 0; }).length,
+    rows: document.querySelectorAll('.status-process-table tbody tr').length,
+    meters: document.querySelectorAll('.status-card [role=meter]').length,
+    sideways: scroller ? scroller.scrollWidth > scroller.clientWidth + 1 : null,
+    overflow: scroller ? getComputedStyle(scroller).overflowY : null,
+    railActive: !!document.querySelector('.rail-link.is-active[href="#/status"]')
+  };
+})()`;
+
+/** The page takes no second sample while its window is hidden. */
+async function waitUntilVisible(page) {
+  for (let attempt = 0; attempt < 40; attempt += 1) {
+    if ((await page.evaluate("document.visibilityState")) === "visible") return;
+    await sleep(250);
+  }
+  throw new Error("the app window stayed hidden");
+}
+
+async function statusSuite(page) {
+  const checks = [];
+  await waitUntilVisible(page);
+  const target = "src/features/status/StatusPage.tsx";
+  await goRoute(page, "#/status", ".status-card");
+  await sleep(3500);
+  const state = await page.evaluate(STATUS_SNAPSHOT);
+  await goRoute(page, "#/", ".home-page");
+  await page.evaluate(`window.dispatchEvent(new Event("offline"))`);
+  let offline;
+  try {
+    await goRoute(page, "#/status", ".status-card");
+    await sleep(3500);
+    offline = await page.evaluate(STATUS_SNAPSHOT);
+  } finally {
+    await page.evaluate(`window.dispatchEvent(new Event("online"))`);
+  }
+  const core = ["Processor", "Memory", "Disk space", "Network activity"];
+  checks.push(
+    check(
+      "status.core-cards",
+      core.every((title) => state.titles.includes(title)) &&
+        !state.figures.includes("Measuring…"),
+      {
+        phase: 5,
+        expected: "every core card has a reading after the second sample",
+        actual: { titles: state.titles, figures: state.figures },
+        selector: ".status-card",
+        target,
+      },
+    ),
+    check(
+      "status.layout",
+      state.overlaps === 0 &&
+        state.clipped === 0 &&
+        state.bordered === 0 &&
+        state.sideways === false &&
+        state.overflow === "auto",
+      {
+        phase: 5,
+        expected: "borderless cards fit the grid and the page body scrolls",
+        actual: state,
+        selector: ".status-grid",
+        target: "src/features/status/status.css",
+      },
+    ),
+    check(
+      "status.offline",
+      core.every((title) => offline.titles.includes(title)) &&
+        !offline.figures.includes("Measuring…"),
+      {
+        phase: 5,
+        expected: "local readings do not wait for a network connection",
+        actual: { titles: offline.titles, figures: offline.figures },
+        selector: ".status-card",
+        target: "src/features/status/useSystemStatus.ts",
+      },
+    ),
+    check("status.processes", state.rows > 0 && state.rows <= 5, {
+      phase: 5,
+      expected: "one to five apps",
+      actual: state.rows,
+      selector: ".status-process-table",
+      target,
+    }),
+    check("status.rail", state.railActive, {
+      phase: 5,
+      expected: "the rail marks System status as current",
+      actual: state.railActive,
+      selector: ".rail-link",
+      target: "src/app/AppShell.tsx",
+    }),
+  );
+  return checks;
+}
+
 export const SUITES = {
   boot: bootSuite,
   shell: shellSuite,
@@ -12279,5 +12404,6 @@ export const SUITES = {
   domains: domainsSuite,
   tray: traySuite,
   runtimes: runtimesSuite,
+  status: statusSuite,
   cleanupResult: cleanupResultSuite,
 };

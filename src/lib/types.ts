@@ -1893,3 +1893,88 @@ export interface QuickSearchState {
   /** The tallest the panel may grow on its screen, in CSS pixels. */
   max_height: number;
 }
+
+/** One status reading; rates need a second sample before they are ready. */
+export type Reading<T> =
+  | { state: "measuring" }
+  | { state: "ready"; value: T }
+  | { state: "unavailable" };
+
+export interface ProcessorUse {
+  /** Share of the whole processor, from 0 to 1. */
+  usage: number;
+  cores: number;
+  name: string;
+}
+
+export interface MemoryUse {
+  used_bytes: number;
+  total_bytes: number;
+  swap_used_bytes: number;
+}
+
+export interface NetworkRate {
+  received_per_second: number;
+  sent_per_second: number;
+}
+
+export interface FanSpeed {
+  /** Zero is a stopped fan, not a missing reading. */
+  rpm: number;
+  max_rpm: number | null;
+}
+
+export interface ProcessEntry {
+  name: string;
+  usage: number;
+  memory_bytes: number;
+  process_count: number;
+}
+
+export interface ProcessList {
+  entries: ProcessEntry[];
+  partial: boolean;
+}
+
+export type StatusProblem =
+  | {
+      kind: "low_disk";
+      volume_id: string;
+      name: string;
+      available_bytes: number;
+    }
+  | { kind: "low_memory"; available_bytes: number }
+  | { kind: "busy_processor"; usage: number };
+
+/** A card is null when this computer has no such sensor. */
+export interface LiveStatus {
+  processor: Reading<ProcessorUse>;
+  memory: Reading<MemoryUse>;
+  network: Reading<NetworkRate>;
+  uptime_seconds: number | null;
+  graphics: Reading<number> | null;
+  temperature: {
+    processor: Reading<number> | null;
+    graphics: Reading<number> | null;
+  } | null;
+  fans: Reading<FanSpeed[]> | null;
+  processes: Reading<ProcessList>;
+  problems: StatusProblem[];
+}
+
+export interface BatteryStatus {
+  level: number;
+  state: "charging" | "discharging" | "plugged_in";
+  cycle_count: number | null;
+}
+
+export interface StorageStatus {
+  disk: Reading<{
+    volume_id: string;
+    name: string;
+    available_bytes: number;
+    total_bytes: number;
+  }>;
+  battery: Reading<BatteryStatus> | null;
+  problems: StatusProblem[];
+}

@@ -7,6 +7,8 @@
 use crate::commands::{ApiError, ApiResult};
 use crate::state::AppState;
 use dustbunny_core::forecast::{ForecastConfidence, ForecastTrend, SpaceForecast};
+use dustbunny_core::low_disk::{free_percent, threshold_bytes};
+pub use dustbunny_core::low_disk::{is_alertable_volume, is_below_threshold};
 use dustbunny_core::settings::Settings;
 use dustbunny_core::volumes::VolumeInfo;
 use serde::{Deserialize, Serialize};
@@ -24,7 +26,6 @@ pub const FORECAST_ALERT_DAYS: u32 = 7;
 pub const FORECAST_ALERT_COOLDOWN_SECONDS: i64 = 24 * 60 * 60;
 
 const BYTES_PER_GB: u64 = 1_000_000_000;
-const MIN_ALERTABLE_TOTAL_BYTES: u64 = BYTES_PER_GB;
 const HYSTERESIS_PERCENT: u8 = 2;
 const HYSTERESIS_BYTES: u64 = 2 * BYTES_PER_GB;
 const SECONDS_PER_DAY: i64 = 24 * 60 * 60;
@@ -104,20 +105,6 @@ pub fn should_remind_maintenance(
     state
         .last_maintenance_reminder
         .is_none_or(|reminded_at| now.saturating_sub(reminded_at) >= window)
-}
-
-/// A local, writable, mounted filesystem with enough capacity to be worth
-/// warning about.
-pub fn is_alertable_volume(volume: &VolumeInfo) -> bool {
-    !volume.network
-        && !volume.removable
-        && !volume.read_only
-        && volume.total_bytes >= MIN_ALERTABLE_TOTAL_BYTES
-}
-
-pub fn is_below_threshold(volume: &VolumeInfo, settings: &Settings) -> bool {
-    free_percent(volume) <= f64::from(settings.low_disk_threshold_pct)
-        || volume.available_bytes <= threshold_bytes(settings)
 }
 
 /// Record the alerts that actually reached the user and forget the volumes
@@ -414,17 +401,6 @@ fn permission_label(state: PermissionState) -> &'static str {
         PermissionState::Denied => "denied",
         PermissionState::Prompt | PermissionState::PromptWithRationale => "prompt",
     }
-}
-
-fn threshold_bytes(settings: &Settings) -> u64 {
-    u64::from(settings.low_disk_threshold_gb) * BYTES_PER_GB
-}
-
-fn free_percent(volume: &VolumeInfo) -> f64 {
-    if volume.total_bytes == 0 {
-        return 0.0;
-    }
-    volume.available_bytes as f64 * 100.0 / volume.total_bytes as f64
 }
 
 fn cooldown_elapsed(record: Option<&VolumeAlertRecord>, now: i64) -> bool {

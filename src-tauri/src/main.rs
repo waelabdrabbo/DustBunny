@@ -15,6 +15,7 @@ mod quick_search;
 mod shell_integration;
 mod snap_layouts;
 mod state;
+mod system_status;
 mod trash_watch;
 mod tray;
 mod volumes;
@@ -134,6 +135,7 @@ fn main() {
             })?;
             app.manage(state);
             app.manage(debloat::DebloatState::default());
+            app.manage(system_status::SystemStatusState::default());
             window_chrome::create_main_window(app.handle())?;
             let tray_handle = app.handle().clone();
             std::thread::spawn(move || tray::sync(&tray_handle));
@@ -313,6 +315,9 @@ fn main() {
             debloat::debloat_relaunch_shell,
             debloat::debloat_export_profile,
             debloat::debloat_import_profile,
+            system_status::system_status_live,
+            system_status::system_status_release,
+            system_status::system_status_storage,
             commands::history_list,
             commands::growth_report,
             commands::history_delete,

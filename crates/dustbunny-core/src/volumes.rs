@@ -490,7 +490,7 @@ fn volume_id(mount_key: &[u8]) -> String {
 }
 
 #[cfg(target_os = "macos")]
-mod disk_identity {
+pub(crate) mod disk_identity {
     use super::{DiskIdentity, VolumeInfo};
     use plist::Value;
     use std::collections::HashMap;
@@ -690,7 +690,7 @@ mod disk_identity {
     }
 
     /// The device backing the filesystem at `mount`, e.g. `/dev/disk3s1s1`.
-    fn mount_device(mount: &str) -> Option<String> {
+    pub(crate) fn mount_device(mount: &str) -> Option<String> {
         let raw = std::ffi::CString::new(mount.as_bytes()).ok()?;
         // SAFETY: `raw` is NUL-terminated and the kernel fills the struct.
         let mut fs: libc::statfs = unsafe { std::mem::zeroed() };
@@ -737,7 +737,7 @@ mod disk_identity {
     }
 
     /// The whole disk a device identifier belongs to: `disk3s1s1` → `disk3`.
-    fn whole_disk_identifier(identifier: &str) -> Option<String> {
+    pub(crate) fn whole_disk_identifier(identifier: &str) -> Option<String> {
         let rest = identifier.strip_prefix("disk")?;
         let digits: String = rest
             .chars()

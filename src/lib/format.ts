@@ -186,6 +186,59 @@ export function formatSpeed(filesPerSecond: number, locale = "en"): string {
   );
 }
 
+/** Memory in binary units, so a 16 GB computer reads as 16 GB. */
+export function formatMemory(bytes: number, locale = "en"): string {
+  const megabytes = Math.max(0, Number.isFinite(bytes) ? bytes : 0) / 1024 ** 2;
+  const rounded = Math.round(megabytes);
+  if (rounded < 1000) return ltr(`${formatDigits(rounded, 0, locale)} MB`);
+  return ltr(`${formatDigits(megabytes / 1024, 1, locale)} GB`);
+}
+
+function formatDigits(value: number, digits: number, locale: string): string {
+  return numberFormat(locale, { maximumFractionDigits: digits }).format(value);
+}
+
+/** A transfer rate; a trickle reads as "<1 KB/s" instead of flickering. */
+export function formatRate(bytesPerSecond: number, locale = "en"): string {
+  if (!Number.isFinite(bytesPerSecond) || bytesPerSecond <= 0) {
+    return ltr("0 KB/s");
+  }
+  if (bytesPerSecond < 1000) return ltr("<1 KB/s");
+  return ltr(`${formatBytes(bytesPerSecond, locale)}/s`);
+}
+
+export function formatCelsius(celsius: number, locale = "en"): string {
+  return ltr(`${formatDigits(celsius, 0, locale)}°C`);
+}
+
+/** The two largest units of a running time, e.g. "5 days, 7 hours". */
+export function formatUptime(seconds: number, locale = "en"): string {
+  const minutes = Math.max(0, Math.floor(seconds / 60));
+  const days = Math.floor(minutes / 1440);
+  const hours = Math.floor((minutes % 1440) / 60);
+  const parts: [number, string][] =
+    days > 0
+      ? [
+          [days, "day"],
+          [hours, "hour"],
+        ]
+      : [
+          [hours, "hour"],
+          [minutes % 60, "minute"],
+        ];
+  const shown = parts.filter(([value]) => value > 0);
+  return new Intl.ListFormat(locale, { type: "unit", style: "long" }).format(
+    (shown.length > 0 ? shown : [[0, "minute"] as [number, string]]).map(
+      ([value, unit]) =>
+        numberFormat(locale, {
+          style: "unit",
+          unit,
+          unitDisplay: "long",
+        }).format(value),
+    ),
+  );
+}
+
 export function shortName(name: string): string {
   const clean = name.replace(/[\\/]+$/, "");
   const parts = clean.split(/[\\/]/).filter(Boolean);

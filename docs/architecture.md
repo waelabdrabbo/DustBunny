@@ -58,6 +58,20 @@ The global search shortcut summons a floating panel rather than the main window.
 
 `apps.rs` inventories installed applications through a platform profile (`AppEnvironment`), so macOS bundles, Windows installs, and Linux desktop entries are exercised with synthetic tables in tests. Companion paths match a bundle id on component boundaries, a package id, or an installer-derived folder name and are selected by default; looser matches are listed unselected for review. Uninstall and reset plans go through the same cleanup validation and Trash-first execution as the Cleanup page.
 
+## System status
+
+`system_status/` reads the computer for the System status page. The page pulls (`system_status_live` every 2 s, `system_status_storage` every 30 s), so nothing samples once it unmounts, and both commands return `null` without sampling while the window is hidden or minimised. One `LiveSampler` lives in managed state because rates need the previous sample; a new page visit (a new `session` id) or a pause over 10 s discards that baseline, and the rates read `measuring` until the next sample. Disk and battery are a separate request because a dead network mount can block the volume list. Leaving or hiding the page calls `system_status_release`, which closes the sensors. On Linux a graphics card that is idle and may power down is read at most every 30 s, and NVML closes meanwhile. Low-disk problems are reported once per pool of shared free space (`storage_pool.rs`).
+
+Each reading is `measuring`, `ready`, or `unavailable`. Core cards always show; a hardware card is `null`, and hidden, when its sensor was missing at the start of the visit, and a later failure reads `unavailable` in place. Low disk space uses the alert threshold in `low_disk.rs`; a busy processor or low memory must last 30 s before it is reported.
+
+| Reading               | macOS                                         | Windows                             | Linux                     |
+| --------------------- | --------------------------------------------- | ----------------------------------- | ------------------------- |
+| Battery               | IOKit power sources                           | `GetSystemPowerStatus`              | `/sys/class/power_supply` |
+| Graphics use          | `IOAccelerator` statistics (undocumented)     | PDH `GPU Engine` counters           | `gpu_busy_percent`, NVML  |
+| Processor temperature | HID sensors through `sysinfo` (undocumented)  | None without a kernel driver        | `hwmon`                   |
+| Graphics temperature  | HID sensors where the chip names them         | `D3DKMT_ADAPTER_PERFDATA`           | `hwmon`, NVML             |
+| Fans                  | `AppleSMC`, read commands only (undocumented) | `D3DKMT_ADAPTER_PERFDATA` (GPU fan) | `hwmon`                   |
+
 ## Dev & AI runtimes
 
 `runtimes/` probes local AI model stores, container engines, Xcode, and package-manager caches concurrently and skips any tool that is not installed. A probe answers from `runtimes/size-cache.json` first; a background pass measures unknown stores and emits `runtimes-updated`, and a plan waits for a fully sized probe. Each item is bound server-side to a typed operation, so a plan names items by id only: file removals are validated against the item's own store root and land in the Trash, and tool-owned state is released through the tool's own allowlisted command. The project artifact sweeper is a manual scan with live progress.

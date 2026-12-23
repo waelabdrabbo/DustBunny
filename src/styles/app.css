@@ -6425,6 +6425,25 @@ button.chip:hover:not(:disabled) svg {
   min-block-size: 0;
 }
 
+.meter {
+  overflow: hidden;
+  block-size: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--track);
+}
+
+.meter-fill {
+  display: block;
+  block-size: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: inline-size var(--motion-base) var(--ease-out);
+}
+
+.meter-fill[data-tone="warning"] {
+  background: var(--warning-mark);
+}
+
 .progress-bar {
   position: relative;
   overflow: hidden;

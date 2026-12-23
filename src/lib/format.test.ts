@@ -4,10 +4,13 @@ import {
   dirForLocale,
   formatBytes,
   formatDuration,
+  formatMemory,
   formatPercent,
+  formatRate,
+  formatUptime,
+  isUnder,
   percentOf,
   shortName,
-  isUnder,
   tildePath,
   trimSeparators,
 } from "./format";
@@ -208,5 +211,27 @@ describe("tildePath", () => {
     expect(tildePath("C:\\Users\\meow\\x", "C:\\Users\\me")).toBe(
       "C:\\Users\\meow\\x",
     );
+  });
+});
+
+describe("status formatters", () => {
+  const plain = (text: string) => text.replace(/[\u2066\u2069]/g, "");
+
+  it("reads memory in the units it is sold in", () => {
+    expect(plain(formatMemory(16 * 1024 ** 3))).toBe("16 GB");
+    expect(plain(formatMemory(230 * 1024 ** 2))).toBe("230 MB");
+    expect(plain(formatMemory(1023 * 1024 ** 2))).toBe("1 GB");
+  });
+
+  it("keeps a trickle of traffic steady", () => {
+    expect(plain(formatRate(0))).toBe("0 KB/s");
+    expect(plain(formatRate(140))).toBe("<1 KB/s");
+    expect(plain(formatRate(2_500_000))).toBe("2.5 MB/s");
+  });
+
+  it("shows at most two units of running time", () => {
+    expect(formatUptime(5 * 86_400 + 7 * 3_600 + 240)).toBe("5 days, 7 hours");
+    expect(formatUptime(3_600)).toBe("1 hour");
+    expect(formatUptime(20)).toBe("0 minutes");
   });
 });

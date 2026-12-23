@@ -211,6 +211,14 @@ function HelpBody() {
         keywords: "ssh sftp rclone cloud drive server",
       },
       {
+        id: "status",
+        title: t("help.status"),
+        body: t("help.statusBody"),
+        group: "system",
+        keywords: "cpu processor memory battery temperature fan network gpu",
+        action: { label: t("help.openStatus"), to: "/status" },
+      },
+      {
         id: "cleanup",
         title: t("help.cleanup"),
         body: t("help.cleanupBody"),

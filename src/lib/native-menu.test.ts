@@ -178,6 +178,7 @@ describe("native-menu", () => {
     expect(controller).not.toBeNull();
     expect(viewItemIds()).toEqual([
       "scan",
+      "status",
       "cleanup",
       "apps",
       "runtimes",
@@ -188,6 +189,7 @@ describe("native-menu", () => {
     ]);
     expect(e2eViewIds()).toEqual([
       "scan",
+      "status",
       "cleanup",
       "apps",
       "runtimes",
@@ -212,6 +214,7 @@ describe("native-menu", () => {
       "live",
       "---",
       "scan",
+      "status",
       "cleanup",
       "apps",
       "runtimes",
@@ -225,6 +228,7 @@ describe("native-menu", () => {
       "treemap",
       "live",
       "scan",
+      "status",
       "cleanup",
       "apps",
       "runtimes",
@@ -239,6 +243,7 @@ describe("native-menu", () => {
       "treemap",
       "---",
       "scan",
+      "status",
       "cleanup",
       "apps",
       "runtimes",
@@ -251,6 +256,7 @@ describe("native-menu", () => {
       "sunburst",
       "treemap",
       "scan",
+      "status",
       "cleanup",
       "apps",
       "runtimes",
@@ -262,6 +268,7 @@ describe("native-menu", () => {
     await controller!.setScanView({ chart: false, live: false });
     expect(viewItemIds()).toEqual([
       "scan",
+      "status",
       "cleanup",
       "apps",
       "runtimes",
@@ -272,6 +279,7 @@ describe("native-menu", () => {
     ]);
     expect(e2eViewIds()).toEqual([
       "scan",
+      "status",
       "cleanup",
       "apps",
       "runtimes",
@@ -315,6 +323,7 @@ describe("native-menu", () => {
       "treemap",
       "---",
       "scan",
+      "status",
       "cleanup",
       "apps",
       "runtimes",

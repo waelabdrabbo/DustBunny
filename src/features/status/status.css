@@ -1,0 +1,109 @@
+.status-content {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  padding-block-end: var(--page-end-pad);
+}
+
+.status-summary {
+  align-items: center;
+  margin: 0;
+}
+
+.status-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: var(--space-4);
+}
+
+.status-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  min-inline-size: 0;
+  min-block-size: 132px;
+  padding: var(--space-4);
+  border-radius: var(--radius-md);
+  background: var(--surface);
+  box-shadow: var(--shadow-card);
+}
+
+.status-card-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  color: var(--text-soft);
+  font-size: var(--fs-body);
+  font-weight: var(--fw-medium);
+}
+
+.status-card-title svg {
+  flex: 0 0 auto;
+}
+
+.status-card-figure {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: var(--fs-title);
+  font-weight: var(--fw-semibold);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: -0.02em;
+  line-height: 1.2;
+}
+
+.status-card-figure.is-muted {
+  color: var(--muted);
+  font-size: var(--fs-read);
+  font-weight: var(--fw-medium);
+  letter-spacing: 0;
+}
+
+.status-card-caption {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
+}
+
+.status-process-table {
+  inline-size: 100%;
+  table-layout: fixed;
+  border-collapse: separate;
+  border-spacing: 0 var(--space-0-5);
+  font-variant-numeric: tabular-nums;
+}
+
+.status-process-table :is(th, td) {
+  padding: var(--space-2) var(--space-3);
+  text-align: end;
+  font-weight: var(--fw-regular, 400);
+}
+
+.status-process-table :is(th, td):first-child {
+  inline-size: 60%;
+  text-align: start;
+}
+
+.status-process-table thead th {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.status-process-table tbody th {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--fw-medium);
+}
+
+.status-process-count {
+  margin-inline-start: var(--space-2);
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-weight: 400;
+}
+
+.status-process-note {
+  padding: var(--space-1) var(--space-3);
+}

@@ -9,6 +9,7 @@ vi.mock("@/features/scan/ScanPage", () => ({
 vi.mock("@/features/cleanup/CleanupPage", () => ({
   default: () => <p>cleanup page</p>,
 }));
+vi.mock("@/features/status/StatusPage", () => ({ default: () => null }));
 vi.mock("@/features/apps/AppsPage", () => ({ default: () => null }));
 vi.mock("@/features/runtimes/RuntimesPage", () => ({ default: () => null }));
 vi.mock("@/features/debloat/DebloatPage", () => ({ default: () => null }));
