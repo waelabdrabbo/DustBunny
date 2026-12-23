@@ -67,6 +67,26 @@ export function sliceAt<T extends DrawnSlice>(
   return null;
 }
 
+const SEPARATOR_WIDTHS = [2, 1, 0.5] as const;
+const SEPARATOR_MAX_SHARE = 0.3;
+
+/**
+ * The separator a slice can carry at its mid radius without the line covering
+ * its colour, or zero when the slice is too thin for one. Widths come in steps
+ * so slices that share one can be stroked as a single path.
+ */
+export function separatorWidth(slice: {
+  a0: number;
+  a1: number;
+  y0: number;
+  y1: number;
+}): number {
+  const across = ((slice.a1 - slice.a0) * (slice.y0 + slice.y1)) / 2;
+  return (
+    SEPARATOR_WIDTHS.find((width) => width <= across * SEPARATOR_MAX_SHARE) ?? 0
+  );
+}
+
 export interface SunburstLayout {
   /** The partitioned tree, already pruned to its clickable slices. */
   root: LaidNode;

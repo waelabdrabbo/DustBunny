@@ -39,6 +39,7 @@ import {
 import { chordWidth, fitsHorizontally, labelAngle, wrapLines } from "./labels";
 import {
   layoutSunburst,
+  separatorWidth,
   sliceAt,
   type DrawnSlice,
   type LaidNode,
@@ -92,6 +93,7 @@ interface Props {
 const EMPTY_SET: ReadonlySet<number> = new Set();
 const DRAG_THRESHOLD = 9;
 const WIDE_GRADIENT_SPAN = 0.14;
+const HOVER_SEPARATOR = 1.2;
 const LABEL_FONT =
   '500 11px "Inter Variable", "IBM Plex Sans Arabic", sans-serif';
 const LABEL_LINE_HEIGHT = 13;
@@ -241,6 +243,34 @@ function addWedgeSubpath(
   ctx.arc(cx, cy, r1, a0, a1);
   ctx.arc(cx, cy, r0, a1, a0, true);
   ctx.closePath();
+}
+
+function strokeSeparators(
+  ctx: CanvasRenderingContext2D,
+  slices: readonly HitSlice[],
+  cx: number,
+  cy: number,
+  color: string,
+  scale = 1,
+): void {
+  const byWidth = new Map<number, HitSlice[]>();
+  for (const slice of slices) {
+    const width = separatorWidth(slice);
+    if (width === 0) continue;
+    const list = byWidth.get(width);
+    if (list) list.push(slice);
+    else byWidth.set(width, [slice]);
+  }
+  ctx.globalAlpha = 1;
+  ctx.strokeStyle = color;
+  for (const [width, list] of byWidth) {
+    ctx.beginPath();
+    for (const s of list) {
+      addWedgeSubpath(ctx, cx, cy, s.y0, s.y1, s.a0, s.a1);
+    }
+    ctx.lineWidth = width * scale;
+    ctx.stroke();
+  }
 }
 
 function wedgeGap(span: number): number {
@@ -955,16 +985,7 @@ const SunburstCanvas = memo(function SunburstCanvas({
         targetCtx.fill();
       }
 
-      if (drawn.length > 0) {
-        targetCtx.globalAlpha = 1;
-        targetCtx.beginPath();
-        for (const s of drawn) {
-          addWedgeSubpath(targetCtx, cx, cy, s.y0, s.y1, s.a0, s.a1);
-        }
-        targetCtx.lineWidth = 2;
-        targetCtx.strokeStyle = surfaceColor;
-        targetCtx.stroke();
-      }
+      strokeSeparators(targetCtx, drawn, cx, cy, surfaceColor);
 
       drawCenterDisc(targetCtx);
       layoutAndDrawLabels(targetCtx, labels, recordLabels);
@@ -1000,10 +1021,14 @@ const SunburstCanvas = memo(function SunburstCanvas({
           targetCtx.fill();
         }
       }
-      targetCtx.globalAlpha = 1;
-      targetCtx.lineWidth = 2.4;
-      targetCtx.strokeStyle = surfaceColor;
-      targetCtx.stroke();
+      strokeSeparators(
+        targetCtx,
+        [slice],
+        cx,
+        cy,
+        surfaceColor,
+        HOVER_SEPARATOR,
+      );
 
       const label = labelByKey?.get(slice.key);
       if (label) {
@@ -1181,10 +1206,13 @@ const SunburstCanvas = memo(function SunburstCanvas({
       } else if (batchStroke || wedge.alpha >= 0.95) {
         batchedStrokes.push(slice);
       } else {
-        ctx.globalAlpha = wedge.alpha;
-        ctx.lineWidth = 2;
-        ctx.strokeStyle = surfaceColor;
-        ctx.stroke();
+        const width = separatorWidth(slice);
+        if (width > 0) {
+          ctx.globalAlpha = wedge.alpha;
+          ctx.lineWidth = width;
+          ctx.strokeStyle = surfaceColor;
+          ctx.stroke();
+        }
       }
     };
 
@@ -1309,26 +1337,8 @@ const SunburstCanvas = memo(function SunburstCanvas({
         !hasFading,
       );
     }
-    if (batchedStrokes.length > 0) {
-      ctx.globalAlpha = 1;
-      ctx.beginPath();
-      for (const s of batchedStrokes) {
-        addWedgeSubpath(ctx, cx, cy, s.y0, s.y1, s.a0, s.a1);
-      }
-      ctx.lineWidth = 2;
-      ctx.strokeStyle = surfaceColor;
-      ctx.stroke();
-    }
-    if (hoveredSlices.length > 0) {
-      ctx.globalAlpha = 1;
-      ctx.beginPath();
-      for (const s of hoveredSlices) {
-        addWedgeSubpath(ctx, cx, cy, s.y0, s.y1, s.a0, s.a1);
-      }
-      ctx.lineWidth = 2.4;
-      ctx.strokeStyle = surfaceColor;
-      ctx.stroke();
-    }
+    strokeSeparators(ctx, batchedStrokes, cx, cy, surfaceColor);
+    strokeSeparators(ctx, hoveredSlices, cx, cy, surfaceColor, HOVER_SEPARATOR);
 
     nodesRef.current = drawn;
     drawCenterDisc(ctx);

@@ -251,6 +251,59 @@ describe("chart drill animation across container resizes", () => {
     expect(ctx.drawImage).toHaveBeenCalledTimes(2);
   });
 
+  it("never lets Sunburst separators cover the slices they divide", () => {
+    const slivers = Array.from({ length: 400 }, (_, index) =>
+      makeNode(100 + index, `sliver-${index}.bin`, 1),
+    );
+    const root = makeNode(1, "Root", 800, [
+      makeNode(21, "Many", 400, slivers),
+      makeNode(22, "Large", 400, [makeNode(33, "large.bin", 400)]),
+    ]);
+    const { container } = render(
+      <TooltipPrimitive.Provider>
+        <SunburstCanvas
+          focus={root}
+          metric="allocated"
+          locale="en"
+          theme="dark"
+          onFocus={vi.fn()}
+        />
+      </TooltipPrimitive.Provider>,
+    );
+    const ctx = container
+      .querySelector("canvas")!
+      .getContext("2d") as unknown as {
+      beginPath: ReturnType<typeof vi.fn>;
+      arc: ReturnType<typeof vi.fn>;
+      stroke: ReturnType<typeof vi.fn>;
+      lineWidth: number;
+    };
+    let arcs: number[] = [];
+    let widest = 0;
+    let worstCover = 0;
+    ctx.beginPath.mockImplementation(() => {
+      arcs = [];
+    });
+    ctx.arc.mockImplementation(
+      (_x: number, _y: number, r: number, a0: number, a1: number) => {
+        arcs.push(Math.abs(a1 - a0) * r);
+      },
+    );
+    ctx.stroke.mockImplementation(() => {
+      widest = Math.max(widest, ctx.lineWidth);
+      for (let index = 0; index + 1 < arcs.length; index += 2) {
+        const middle = (arcs[index]! + arcs[index + 1]!) / 2;
+        worstCover = Math.max(worstCover, ctx.lineWidth / middle);
+      }
+    });
+
+    emitResize(640, 524);
+    flushFrames(240);
+
+    expect(widest).toBe(2);
+    expect(worstCover).toBeLessThanOrEqual(0.5);
+  });
+
   it("keeps TreemapCanvas animating when container resizes right after drilling between levels 1 and 2", () => {
     const { root, apps } = makeFixture();
     const onFocus = vi.fn();
