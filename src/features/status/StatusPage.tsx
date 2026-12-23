@@ -7,7 +7,6 @@ import {
   BatteryLowIcon,
   BatteryMediumIcon,
   BatteryWarningIcon,
-  CheckCircleIcon,
   CpuIcon,
   FanIcon,
   GraphicsCardIcon,
@@ -24,13 +23,14 @@ import Button from "@/components/Button";
 import { ChipButton } from "@/components/Chip";
 import EmptyState from "@/components/EmptyState";
 import { LiveMark } from "@/components/LiveMark";
-import Notice from "@/components/Notice";
 import PageHeader from "@/components/PageHeader";
 import SearchField from "@/components/SearchField";
 import SectionHeading from "@/components/SectionHeading";
 import SegmentedControl from "@/components/SegmentedControl";
+import Skeleton from "@/components/Skeleton";
 import SrStatus from "@/components/SrStatus";
 import TextButton from "@/components/TextButton";
+import Toolbar from "@/components/Toolbar";
 import Tooltip from "@/components/Tooltip";
 import { isTauri } from "@/lib/api";
 import { errorMessage } from "@/lib/errors";
@@ -55,13 +55,15 @@ import type {
 } from "@/lib/types";
 import ProcessDetailDialog from "./ProcessDetailDialog";
 import ProcessIcon from "./ProcessIcon";
+import StatusSkeleton, { StatusProcessesSkeleton } from "./StatusSkeleton";
 import {
   AreaWave,
   CoreBars,
   FanBars,
-  HealthRing,
+  HealthPillars,
   SegmentedBar,
   type BarSegment,
+  type HealthPillar,
 } from "./StatusWidgets";
 import { useSystemStatus } from "./useSystemStatus";
 import "./status.css";
@@ -85,7 +87,7 @@ interface MetricHistory {
 }
 
 const MAX_HISTORY = 30;
-const DEFAULT_VISIBLE_APPS = 5;
+const DEFAULT_VISIBLE_APPS = 8;
 
 function pushSample(list: number[], value: number): number[] {
   const next = list.length >= MAX_HISTORY ? list.slice(1) : list;
@@ -100,6 +102,7 @@ export default function StatusPage() {
   return (
     <Page
       className="status-page"
+      mode="fill"
       header={
         <PageHeader
           title={t("status.title")}
@@ -154,7 +157,9 @@ export default function StatusPage() {
             onClick: () => void live.refetch(),
           }}
         />
-      ) : null}
+      ) : (
+        <StatusSkeleton label={t("status.measuring")} />
+      )}
     </Page>
   );
 }
@@ -253,14 +258,7 @@ function StatusContent({
 
   return (
     <div className="status-content">
-      <ProblemLine
-        problems={problems}
-        checked={
-          storage !== null &&
-          !storageFailed &&
-          live.processor.state !== "measuring"
-        }
-      />
+      <ProblemAnnouncement problems={problems} />
       <StatusCards
         live={live}
         diskReading={disk}
@@ -293,47 +291,16 @@ function useProblemText() {
   };
 }
 
-function ProblemLine({
-  problems,
-  checked,
-}: {
-  problems: StatusProblem[];
-  checked: boolean;
-}) {
+function ProblemAnnouncement({ problems }: { problems: StatusProblem[] }) {
   const { t } = useTranslation();
-  const navigate = useNavigate();
   const text = useProblemText();
   const [first, ...others] = problems;
-  if (!first && !checked) return null;
+  if (!first) return null;
 
-  const hasLowDisk = problems.some((problem) => problem.kind === "low_disk");
-  const summary = first
-    ? problems.map((problem) => text(problem)).join(" ")
-    : t("status.noProblems");
   const more =
     others.length > 0 ? t("status.moreProblems", { count: others.length }) : "";
   return (
-    <>
-      <Notice
-        className="status-summary"
-        variant="inline"
-        tone={first ? "warning" : "positive"}
-        icon={first ? WarningIcon : CheckCircleIcon}
-        actions={
-          hasLowDisk ? (
-            <Button size="sm" onClick={() => navigate("/cleanup")}>
-              {t("status.openCleanup")}
-            </Button>
-          ) : undefined
-        }
-      >
-        {summary}
-      </Notice>
-      {/* Figures move with every sample; without them the problem is heard once. */}
-      <SrStatus>
-        {first ? [text(first, true), more].filter(Boolean).join(" ") : ""}
-      </SrStatus>
-    </>
+    <SrStatus>{[text(first, true), more].filter(Boolean).join(" ")}</SrStatus>
   );
 }
 
@@ -376,6 +343,7 @@ function StatusCard({
 }: CardProps) {
   const { t } = useTranslation();
   const ready = state === "ready";
+  const measuring = state === "measuring";
   const hasDetails = ready && details && details.length > 0;
   const pill =
     ready && badge ? (
@@ -388,10 +356,16 @@ function StatusCard({
       ) : (
         <span className="status-card-pill">{badge}</span>
       )
+    ) : measuring ? (
+      <Skeleton width={56} height={22} />
     ) : null;
 
   return (
-    <section className="status-card" aria-label={title}>
+    <section
+      className="status-card"
+      aria-label={title}
+      aria-busy={measuring || undefined}
+    >
       <div className="status-card-head">
         <h2 className="status-card-title">
           <Icon size={16} weight="duotone" aria-hidden="true" />
@@ -401,17 +375,34 @@ function StatusCard({
       </div>
       <div className="status-card-metric">
         <p className={cn("status-card-figure", !ready && "is-muted")}>
-          {ready
-            ? figure
-            : state === "measuring"
-              ? t("status.measuring")
-              : t("status.unavailable")}
+          {ready ? (
+            figure
+          ) : measuring ? (
+            <>
+              <span className="sr-only">{t("status.measuring")}</span>
+              <Skeleton width={96} height={24} />
+            </>
+          ) : (
+            t("status.unavailable")
+          )}
         </p>
         {ready ? figureAside : null}
       </div>
-      {ready ? children : null}
+      {ready ? (
+        children
+      ) : measuring ? (
+        <div className="status-viz" aria-hidden="true">
+          <Skeleton width="100%" height={10} />
+        </div>
+      ) : null}
       {ready && caption ? (
         <p className="status-card-caption">{caption}</p>
+      ) : measuring ? (
+        <Skeleton
+          className="status-card-caption-skeleton"
+          width="68%"
+          height={10}
+        />
       ) : null}
     </section>
   );
@@ -470,6 +461,7 @@ function StatusCards({
   history: MetricHistory;
 }) {
   const { t, i18n } = useTranslation();
+  const navigate = useNavigate();
   const locale = i18n.language;
   const percent = (share: number) => formatPercent(share, locale, 0);
 
@@ -882,6 +874,13 @@ function StatusCards({
                 size: formatBytes(disk.available_bytes, locale),
               })
             : null
+        }
+        figureAside={
+          diskIsLow ? (
+            <Button size="sm" onClick={() => navigate("/cleanup")}>
+              {t("status.openCleanup")}
+            </Button>
+          ) : undefined
         }
         caption={
           disk
@@ -1319,6 +1318,68 @@ function HealthCard({
     ? shortChipLabel(processor.name)
     : (info?.model_identifier ?? t("status.details"));
 
+  const hasLowDisk = problems.some((p) => p.kind === "low_disk");
+  const hasLowMem = problems.some((p) => p.kind === "low_memory");
+  const hasBusyCpu = problems.some((p) => p.kind === "busy_processor");
+
+  const diskUsedShare =
+    disk && disk.total_bytes > 0
+      ? 1 - disk.available_bytes / disk.total_bytes
+      : null;
+
+  const pillars: HealthPillar[] = [
+    {
+      key: "cpu",
+      label: t("status.healthPillar.cpu"),
+      tone: !processor
+        ? "muted"
+        : hasBusyCpu || processor.usage > 0.85
+          ? "warning"
+          : "positive",
+    },
+    {
+      key: "memory",
+      label: t("status.healthPillar.memory"),
+      tone: !memory
+        ? "muted"
+        : hasLowMem ||
+            memory.pressure === "high" ||
+            memory.pressure === "elevated"
+          ? "warning"
+          : "positive",
+    },
+    {
+      key: "disk",
+      label: t("status.healthPillar.disk"),
+      tone: !disk
+        ? "muted"
+        : hasLowDisk || (diskUsedShare !== null && diskUsedShare > 0.85)
+          ? "warning"
+          : "positive",
+    },
+    ...(cpuTemp !== null
+      ? [
+          {
+            key: "temp",
+            label: t("status.healthPillar.temp"),
+            tone: (cpuTemp >= 80 ? "warning" : "positive") as
+              "warning" | "positive",
+          },
+        ]
+      : battery !== null
+        ? [
+            {
+              key: "battery",
+              label: t("status.healthPillar.battery"),
+              tone: ((battery.health !== null && battery.health < 0.8) ||
+              (battery.state === "discharging" && battery.level <= 0.2)
+                ? "warning"
+                : "positive") as "warning" | "positive",
+            },
+          ]
+        : []),
+  ];
+
   const firstProblem = problems[0];
   const caption = firstProblem
     ? problemText(firstProblem)
@@ -1343,9 +1404,14 @@ function HealthCard({
           </span>
         </>
       }
-      figureAside={<HealthRing score={score} label={t("status.health")} />}
       caption={caption}
-    />
+    >
+      <HealthPillars
+        score={score}
+        label={t("status.health")}
+        pillars={pillars}
+      />
+    </StatusCard>
   );
 }
 
@@ -1419,25 +1485,12 @@ function TopProcesses({
             : undefined
         }
         compact
-      >
-        {list ? (
-          <SegmentedControl
-            label={t("status.sortApps")}
-            value={sortBy}
-            onChange={setSortBy}
-            options={[
-              { value: "processor", label: t("status.processor") },
-              { value: "memory", label: t("status.memory") },
-              { value: "power", label: t("status.columnPower") },
-            ]}
-          />
-        ) : null}
-      </SectionHeading>
+      />
 
       <div className="status-process-panel">
         {list ? (
           <>
-            <div className="status-process-toolbar">
+            <Toolbar variant="inline" className="status-process-toolbar">
               <SearchField
                 value={query}
                 onChange={setQuery}
@@ -1446,50 +1499,65 @@ function TopProcesses({
                 placeholder={t("status.searchApps")}
                 containerClassName="status-process-search"
               />
-            </div>
+              <SegmentedControl
+                label={t("status.sortApps")}
+                value={sortBy}
+                onChange={setSortBy}
+                options={[
+                  { value: "processor", label: t("status.processor") },
+                  { value: "memory", label: t("status.memory") },
+                  { value: "power", label: t("status.columnPower") },
+                ]}
+              />
+            </Toolbar>
 
             {visibleRows.length > 0 ? (
-              <table
-                className="status-process-table"
+              <div
+                className="status-process-grid"
+                role="table"
                 aria-labelledby="status-top-apps"
               >
-                <thead>
-                  <tr>
-                    <th scope="col">{t("status.columnName")}</th>
-                    <th scope="col">{t("status.columnPid")}</th>
-                    <th
-                      scope="col"
+                <div className="status-process-head" role="rowgroup">
+                  <div className="status-process-row" role="row">
+                    <span role="columnheader">{t("status.columnName")}</span>
+                    <span role="columnheader">{t("status.columnPid")}</span>
+                    <span
+                      role="columnheader"
                       className={cn(sortBy === "processor" && "is-sorted")}
                       aria-sort={
                         sortBy === "processor" ? "descending" : undefined
                       }
                     >
                       {t("status.processor")}
-                    </th>
-                    <th
-                      scope="col"
+                    </span>
+                    <span
+                      role="columnheader"
                       className={cn(sortBy === "memory" && "is-sorted")}
                       aria-sort={sortBy === "memory" ? "descending" : undefined}
                     >
                       {t("status.memory")}
-                    </th>
-                    <th
-                      scope="col"
+                    </span>
+                    <span
+                      role="columnheader"
                       className={cn(sortBy === "power" && "is-sorted")}
                       aria-sort={sortBy === "power" ? "descending" : undefined}
                     >
                       {t("status.columnPower")}
-                    </th>
-                  </tr>
-                </thead>
-                <tbody>
+                    </span>
+                  </div>
+                </div>
+                <div className="status-process-scroll" role="rowgroup">
                   {visibleRows.map((entry) => (
-                    <tr
+                    <div
                       key={entry.name}
-                      className="is-clickable"
+                      className="status-process-row is-clickable"
+                      role="row"
                       onClick={() => openDetails(entry)}
                     >
-                      <th scope="row">
+                      <span
+                        role="rowheader"
+                        className="status-process-cell-name"
+                      >
                         <button
                           type="button"
                           className="status-process-trigger"
@@ -1517,21 +1585,32 @@ function TopProcesses({
                             ) : null}
                           </span>
                         </button>
-                      </th>
-                      <td className="status-process-pid">{entry.pid}</td>
-                      <td className={cn(sortBy === "processor" && "is-sorted")}>
+                      </span>
+                      <span role="cell" className="status-process-pid">
+                        {entry.pid}
+                      </span>
+                      <span
+                        role="cell"
+                        className={cn(sortBy === "processor" && "is-sorted")}
+                      >
                         {formatPercent(entry.usage, locale)}
-                      </td>
-                      <td className={cn(sortBy === "memory" && "is-sorted")}>
+                      </span>
+                      <span
+                        role="cell"
+                        className={cn(sortBy === "memory" && "is-sorted")}
+                      >
                         {formatMemory(entry.memory_bytes, locale)}
-                      </td>
-                      <td className={cn(sortBy === "power" && "is-sorted")}>
+                      </span>
+                      <span
+                        role="cell"
+                        className={cn(sortBy === "power" && "is-sorted")}
+                      >
                         {formatPower(entry.power_impact)}
-                      </td>
-                    </tr>
+                      </span>
+                    </div>
                   ))}
-                </tbody>
-              </table>
+                </div>
+              </div>
             ) : (
               <p className="status-card-caption status-process-empty">
                 {trimmed ? t("status.noMatchingApps") : t("status.noApps")}
@@ -1556,11 +1635,11 @@ function TopProcesses({
               ) : null}
             </div>
           </>
+        ) : processes.state === "measuring" ? (
+          <StatusProcessesSkeleton label={t("status.measuring")} />
         ) : (
           <p className="status-card-caption status-process-empty">
-            {processes.state === "measuring"
-              ? t("status.measuring")
-              : t("status.unavailable")}
+            {t("status.unavailable")}
           </p>
         )}
       </div>

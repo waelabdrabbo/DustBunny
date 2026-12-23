@@ -1963,6 +1963,13 @@
       "fair": "Fair",
       "attention": "Attention"
     },
+    "healthPillar": {
+      "cpu": "CPU",
+      "memory": "Memory",
+      "disk": "Disk",
+      "temp": "Temp",
+      "battery": "Battery"
+    },
     "detailChip": "Chip",
     "detailCpuCores": "CPU cores",
     "detailGpuCores": "GPU cores",

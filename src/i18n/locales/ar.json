@@ -2207,6 +2207,13 @@
       "fair": "متوسطة",
       "attention": "تحتاج انتباهًا"
     },
+    "healthPillar": {
+      "cpu": "المعالج",
+      "memory": "الذاكرة",
+      "disk": "القرص",
+      "temp": "الحرارة",
+      "battery": "البطارية"
+    },
     "detailChip": "المعالج",
     "detailCpuCores": "أنوية المعالج",
     "detailGpuCores": "أنوية الرسومات",

@@ -194,6 +194,23 @@ describe("StatusPage", () => {
 
   afterEach(() => onlineManager.setOnline(true));
 
+  it("shows a skeleton layout while the first sample is pending", () => {
+    apiMock.systemStatusLive.mockReturnValue(new Promise(() => {}));
+    apiMock.systemStatusStorage.mockReturnValue(new Promise(() => {}));
+    render(
+      <QueryClientProvider client={new QueryClient()}>
+        <MemoryRouter>
+          <StatusPage />
+        </MemoryRouter>
+      </QueryClientProvider>,
+    );
+    expect(document.querySelector(".status-skeleton")).not.toBeNull();
+    expect(
+      document.querySelectorAll(".status-skeleton .status-card").length,
+    ).toBe(8);
+    expect(screen.getByRole("status")).toHaveTextContent("Measuring…");
+  });
+
   it("keeps measuring while the computer is offline", async () => {
     onlineManager.setOnline(false);
     renderPage();
@@ -260,6 +277,9 @@ describe("StatusPage", () => {
   it("shows the core readings and leaves out hardware that is absent", async () => {
     renderPage();
     expect(await card("Processor")).toHaveTextContent("24%");
+    expect(
+      document.querySelector(".status-page.page-mode-fill"),
+    ).not.toBeNull();
     expect(await card("Memory")).toHaveTextContent("12 GB");
     expect(await card("Disk space")).toHaveTextContent("200 GB");
     expect(await card("Network activity")).toHaveTextContent("<1 KB/s");
@@ -269,9 +289,7 @@ describe("StatusPage", () => {
     expect(
       screen.getAllByText(/Running for 5 days, 7 hours/).length,
     ).toBeGreaterThan(0);
-    expect(
-      screen.getByText("No problems found in these readings."),
-    ).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Open Cleanup" })).toBeNull();
   });
 
   it("keeps a card whose reading failed and never shows a false zero", async () => {
@@ -346,13 +364,16 @@ describe("StatusPage", () => {
         ],
       },
     );
-    expect(await screen.findByRole("status")).toHaveTextContent(
+    const diskCard = await card("Disk space");
+    expect(screen.getByRole("status")).toHaveTextContent(
       "Macintosh HD is low on space. 1 more problem.",
     );
     expect(
       screen.getAllByText(/Only .*15 GB.* left on Macintosh HD/).length,
     ).toBeGreaterThan(0);
-    await userEvent.click(screen.getByRole("button", { name: "Open Cleanup" }));
+    await userEvent.click(
+      within(diskCard).getByRole("button", { name: "Open Cleanup" }),
+    );
     expect(screen.getByText("cleanup page")).toBeVisible();
   });
 
@@ -557,11 +578,12 @@ describe("StatusPage", () => {
       const meter = within(await card(name)).getByRole("meter");
       expect(meter.querySelector("[data-tone='warning']")).not.toBeNull();
     }
-    expect(
-      screen.getByText(
-        "The processor has been very busy for a while. Memory is running low.",
-      ),
-    ).toBeVisible();
+    expect(await card("System health")).toHaveTextContent(
+      "The processor has been very busy for a while.",
+    );
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "The processor has been very busy for a while. 1 more problem.",
+    );
   });
 
   it("switches busiest apps between processor, memory, and power rankings", async () => {

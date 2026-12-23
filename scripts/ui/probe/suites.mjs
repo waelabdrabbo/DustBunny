@@ -12282,7 +12282,8 @@ const STATUS_SNAPSHOT = `(function(){
       if (a.left < b.right - 1 && b.left < a.right - 1 && a.top < b.bottom - 1 && b.top < a.bottom - 1) overlaps += 1;
     });
   });
-  var scroller = document.querySelector('.status-page .page-scroll');
+  var scroller = document.querySelector('.status-page .status-process-scroll');
+  var pageScroll = document.querySelector('.status-page .page-scroll');
   return {
     titles: cards.map(function(card){ return card.getAttribute('aria-label'); }),
     figures: cards.map(function(card){
@@ -12291,9 +12292,10 @@ const STATUS_SNAPSHOT = `(function(){
     overlaps: overlaps,
     clipped: cards.filter(function(card){ return card.scrollWidth > card.clientWidth + 1; }).length,
     bordered: cards.filter(function(card){ return parseFloat(getComputedStyle(card).borderTopWidth) > 0; }).length,
-    rows: document.querySelectorAll('.status-process-table tbody tr').length,
+    rows: document.querySelectorAll('.status-process-scroll [role=row]').length,
     meters: document.querySelectorAll('.status-card [role=meter]').length,
-    sideways: scroller ? scroller.scrollWidth > scroller.clientWidth + 1 : null,
+    fillMode: !!document.querySelector('.status-page.page-mode-fill'),
+    sideways: pageScroll ? pageScroll.scrollWidth > pageScroll.clientWidth + 1 : null,
     overflow: scroller ? getComputedStyle(scroller).overflowY : null,
     railActive: !!document.querySelector('.rail-link.is-active[href="#/status"]')
   };
@@ -12344,11 +12346,13 @@ async function statusSuite(page) {
       state.overlaps === 0 &&
         state.clipped === 0 &&
         state.bordered === 0 &&
+        state.fillMode === true &&
         state.sideways === false &&
         state.overflow === "auto",
       {
         phase: 5,
-        expected: "borderless cards fit the grid and the page body scrolls",
+        expected:
+          "borderless cards fit the grid and the process list owns the scroll in fill mode",
         actual: state,
         selector: ".status-grid",
         target: "src/features/status/status.css",
@@ -12366,11 +12370,11 @@ async function statusSuite(page) {
         target: "src/features/status/useSystemStatus.ts",
       },
     ),
-    check("status.processes", state.rows > 0 && state.rows <= 5, {
+    check("status.processes", state.rows > 0 && state.rows <= 8, {
       phase: 5,
-      expected: "one to five apps",
+      expected: "one to eight apps",
       actual: state.rows,
-      selector: ".status-process-table",
+      selector: ".status-process-grid",
       target,
     }),
     check("status.rail", state.railActive, {

@@ -1,14 +1,11 @@
 .status-content {
   container: status / inline-size;
+  flex: 1 1 0;
+  min-block-size: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
-  padding-block-end: var(--page-end-pad);
-}
-
-.status-summary {
-  align-items: center;
-  margin: 0;
+  padding-block-start: var(--space-0-5);
 }
 
 .status-live-chip {
@@ -16,6 +13,7 @@
 }
 
 .status-grid {
+  flex: 0 0 auto;
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: var(--space-4);
@@ -38,7 +36,7 @@
   flex-direction: column;
   gap: var(--space-2-5);
   min-inline-size: 0;
-  min-block-size: 136px;
+  min-block-size: 168px;
   padding: var(--space-4);
   border-radius: var(--radius-md);
   background: var(--surface);
@@ -126,9 +124,11 @@
 
 .status-card-metric {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: var(--space-3);
+  gap: var(--space-1-5) var(--space-2);
+  min-block-size: 30px;
 }
 
 .status-card-figure {
@@ -145,35 +145,51 @@
   line-height: 1.2;
 }
 
-.status-health-ring {
-  flex: 0 0 auto;
-  inline-size: 44px;
-  block-size: 44px;
+.status-health-pillars {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-1-5);
+  inline-size: 100%;
 }
 
-.status-health-ring svg {
+.status-health-pillar {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-inline-size: 0;
+}
+
+.status-health-bar {
   display: block;
   inline-size: 100%;
-  block-size: 100%;
-  transform: rotate(-90deg);
+  block-size: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--track);
+  transition: background var(--motion-base) var(--ease-out);
 }
 
-.status-ring-track {
-  fill: none;
-  stroke: var(--track);
-  stroke-width: 4.5;
+.status-health-pillar[data-tone="positive"] .status-health-bar {
+  background: var(--positive);
 }
 
-.status-ring-fill {
-  fill: none;
-  stroke: var(--positive);
-  stroke-width: 4.5;
-  stroke-linecap: round;
-  transition: stroke-dashoffset var(--motion-base) var(--ease-out);
+.status-health-pillar[data-tone="warning"] .status-health-bar {
+  background: var(--warning-mark);
 }
 
-.status-ring-fill[data-tone="warning"] {
-  stroke: var(--warning-mark);
+.status-health-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: var(--fs-micro);
+  font-weight: var(--fw-medium);
+  line-height: 1.2;
+}
+
+.status-health-pillar[data-tone="warning"] .status-health-label {
+  color: var(--warning);
 }
 
 .status-viz {
@@ -348,12 +364,25 @@
   overflow-wrap: anywhere;
 }
 
+.status-card-caption-skeleton {
+  margin-block-start: auto;
+  margin-block-end: var(--space-1);
+}
+
 .status-processes {
+  flex: 1 1 0;
+  min-block-size: 0;
   display: flex;
   flex-direction: column;
 }
 
+.status-processes .section-heading {
+  min-block-size: 24px;
+}
+
 .status-process-panel {
+  flex: 1 1 0;
+  min-block-size: 0;
   display: flex;
   flex-direction: column;
   gap: var(--space-2);
@@ -361,16 +390,112 @@
   border-radius: var(--radius-md);
   background: var(--surface);
   box-shadow: var(--shadow-card);
+  overflow: hidden;
+}
+
+.status-process-grid {
+  flex: 1 1 0;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  font-variant-numeric: tabular-nums;
+}
+
+.status-process-head {
+  flex: 0 0 auto;
+}
+
+.status-process-scroll {
+  flex: 1 1 0;
+  min-block-size: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-0-5);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.status-process-row {
+  display: grid;
+  grid-template-columns: 46% repeat(4, minmax(0, 1fr));
+  align-items: center;
+  border-radius: var(--radius-sm);
+  transition: background var(--motion-fast) var(--ease-out);
+}
+
+.status-process-row > * {
+  padding: var(--space-2) var(--space-3);
+  text-align: end;
+  font-weight: var(--fw-regular);
+}
+
+.status-process-row > :first-child {
+  text-align: start;
+}
+
+.status-process-head .status-process-row > * {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+  font-weight: var(--fw-medium);
+}
+
+.status-process-head .status-process-row > .is-sorted {
+  color: var(--text);
+}
+
+.status-process-cell-name {
+  min-inline-size: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--fw-medium);
+}
+
+.status-process-scroll .status-process-row > [role="cell"] {
+  color: var(--text-soft);
+}
+
+.status-process-scroll .status-process-row > [role="cell"].is-sorted {
+  color: var(--text);
+  font-weight: var(--fw-medium);
+}
+
+.status-process-scroll .status-process-row > .status-process-pid {
+  color: var(--muted);
+  font-size: var(--fs-meta);
+}
+
+.status-process-row.is-clickable {
+  cursor: pointer;
+}
+
+.status-process-row.is-clickable:hover {
+  background: var(--row-hover);
 }
 
 .status-process-toolbar {
-  display: flex;
-  align-items: center;
-  gap: var(--space-3);
+  justify-content: space-between;
+  gap: var(--space-2-5) var(--space-3);
 }
 
 .status-process-search {
   inline-size: min(300px, 100%);
+}
+
+.status-process-panel .status-process-skeleton {
+  padding: var(--space-1) var(--space-0-5);
+  animation: none;
+}
+
+.status-process-skeleton .skeleton-row {
+  min-block-size: 38px;
+  padding-inline: var(--space-2-5);
+}
+
+.status-process-skeleton .skeleton-lead {
+  inline-size: 22px;
+  block-size: 22px;
+  border-radius: var(--radius-xs);
 }
 
 .status-process-table {
@@ -397,6 +522,10 @@
 }
 
 .status-process-table thead th {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+  background: var(--surface);
   color: var(--muted);
   font-size: var(--fs-meta);
   font-weight: var(--fw-medium);
@@ -515,12 +644,30 @@
 }
 
 .status-process-footer {
+  flex: 0 0 auto;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
   padding-inline: var(--space-2);
+}
+
+@media (max-height: 680px) {
+  .status-content {
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    margin-inline: calc(var(--page-pad) * -1);
+    padding-inline: var(--page-pad);
+  }
+
+  .status-processes,
+  .status-process-panel,
+  .status-process-grid,
+  .status-process-scroll {
+    flex: 0 0 auto;
+    overflow: visible;
+  }
 }
 
 .status-process-note,

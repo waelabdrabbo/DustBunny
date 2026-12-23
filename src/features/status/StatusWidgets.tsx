@@ -6,17 +6,28 @@ function clamp01(value: number): number {
   return Number.isFinite(value) ? Math.min(1, Math.max(0, value)) : 0;
 }
 
-/** Radial ring gauge for the System health summary card. */
-export function HealthRing({ score, label }: { score: number; label: string }) {
+export interface HealthPillar {
+  key: string;
+  label: string;
+  tone: "positive" | "warning" | "muted";
+}
+
+/** Per-subsystem status strip for the System health summary card. */
+export function HealthPillars({
+  score,
+  label,
+  pillars,
+}: {
+  score: number;
+  label: string;
+  pillars: HealthPillar[];
+}) {
   const share = clamp01(score / 100);
   const tone = score < 75 ? "warning" : "positive";
-  const r = 17;
-  const circumference = 2 * Math.PI * r;
-  const offset = circumference * (1 - share);
 
   return (
     <div
-      className="status-health-ring"
+      className="status-viz status-health-pillars"
       role="meter"
       aria-label={label}
       aria-valuemin={0}
@@ -24,18 +35,16 @@ export function HealthRing({ score, label }: { score: number; label: string }) {
       aria-valuenow={Math.round(share * 100)}
       data-tone={tone}
     >
-      <svg viewBox="0 0 44 44" aria-hidden="true">
-        <circle className="status-ring-track" cx="22" cy="22" r={r} />
-        <circle
-          className="status-ring-fill"
-          data-tone={tone}
-          cx="22"
-          cy="22"
-          r={r}
-          strokeDasharray={circumference}
-          strokeDashoffset={offset}
-        />
-      </svg>
+      {pillars.map((pillar) => (
+        <span
+          key={pillar.key}
+          className="status-health-pillar"
+          data-tone={pillar.tone}
+        >
+          <span className="status-health-bar" aria-hidden="true" />
+          <span className="status-health-label">{pillar.label}</span>
+        </span>
+      ))}
     </div>
   );
 }
