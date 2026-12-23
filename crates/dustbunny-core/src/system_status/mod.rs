@@ -11,7 +11,7 @@ mod sensors;
 mod storage;
 
 pub use problems::Problem;
-pub use processes::{ProcessEntry, ProcessList};
+pub use processes::{ProcessEntry, ProcessList, signal_processes};
 pub use sensors::{BatteryState, BatteryStatus, FanSpeed};
 pub use storage::{DiskSpace, StorageSampler, StorageStatus};
 
@@ -27,7 +27,7 @@ use sysinfo::{
 };
 
 const PROCESS_INTERVAL: Duration = Duration::from_millis(3_500);
-const BASELINE_LIFETIME: Duration = Duration::from_secs(10);
+const BASELINE_LIFETIME: Duration = Duration::from_secs(60);
 
 /// One reading and whether it can be shown yet.
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -57,25 +57,55 @@ impl<T> Reading<T> {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum MemoryPressure {
+    Normal,
+    Elevated,
+    High,
+}
+
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ProcessorUse {
     /// Share of the whole processor, from 0 to 1.
     pub usage: f32,
     pub cores: usize,
+    pub physical_cores: Option<usize>,
+    pub per_core: Vec<f32>,
+    pub frequency_mhz: Option<u64>,
+    pub load_average: Option<[f64; 3]>,
     pub name: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct MemoryUse {
     pub used_bytes: u64,
+    pub available_bytes: u64,
+    pub free_bytes: u64,
     pub total_bytes: u64,
     pub swap_used_bytes: u64,
+    pub swap_total_bytes: u64,
+    pub pressure: MemoryPressure,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ConnectionKind {
+    Wifi,
+    Ethernet,
+    Other,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct NetworkRate {
     pub received_per_second: f64,
     pub sent_per_second: f64,
+    pub total_received_bytes: u64,
+    pub total_sent_bytes: u64,
+    pub active_interface: Option<String>,
+    pub connection_kind: ConnectionKind,
+    pub ipv4: Option<String>,
+    pub proxy: Option<String>,
 }
 
 /// Sensors this computer has; an absent one is `None`.
@@ -85,6 +115,72 @@ pub struct TemperatureStatus {
     pub graphics: Option<Reading<f32>>,
 }
 
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct SystemInfo {
+    pub os_version: Option<String>,
+    pub model_identifier: Option<String>,
+    pub host_name: Option<String>,
+    pub gpu_name: Option<String>,
+    pub gpu_cores: Option<u32>,
+}
+
+impl SystemInfo {
+    fn detect() -> Self {
+        let (gpu_name, gpu_cores) = sensors::gpu_info();
+        Self {
+            os_version: System::long_os_version().or_else(System::os_version),
+            model_identifier: hardware_model(),
+            host_name: System::host_name(),
+            gpu_name,
+            gpu_cores,
+        }
+    }
+}
+
+#[cfg(target_os = "macos")]
+fn hardware_model() -> Option<String> {
+    let mut size = 0usize;
+    let name = c"hw.model".as_ptr();
+    // SAFETY: querying buffer length with a NUL-terminated sysctl name.
+    if unsafe {
+        libc::sysctlbyname(
+            name,
+            std::ptr::null_mut(),
+            &raw mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+        || size == 0
+        || size > 256
+    {
+        return None;
+    }
+    let mut buf = vec![0u8; size];
+    // SAFETY: `buf` has `size` writable bytes matching the queried length.
+    if unsafe {
+        libc::sysctlbyname(
+            name,
+            buf.as_mut_ptr().cast(),
+            &raw mut size,
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0
+    {
+        return None;
+    }
+    let end = buf.iter().position(|&b| b == 0).unwrap_or(buf.len());
+    String::from_utf8(buf[..end].to_vec())
+        .ok()
+        .filter(|s| !s.is_empty())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn hardware_model() -> Option<String> {
+    None
+}
+
 /// Cards that depend on hardware are `None` when this computer lacks it.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct LiveStatus {
@@ -92,6 +188,7 @@ pub struct LiveStatus {
     pub memory: Reading<MemoryUse>,
     pub network: Reading<NetworkRate>,
     pub uptime_seconds: Option<u64>,
+    pub system_info: SystemInfo,
     pub graphics: Option<Reading<f32>>,
     pub temperature: Option<TemperatureStatus>,
     pub fans: Option<Reading<Vec<FanSpeed>>>,
@@ -149,6 +246,7 @@ pub struct LiveSampler {
     process_list: Reading<ProcessList>,
     processor_problem: Sustained,
     memory_problem: Sustained,
+    system_info: SystemInfo,
     latest: Option<LiveStatus>,
 }
 
@@ -166,6 +264,7 @@ impl Default for LiveSampler {
             process_list: Reading::Measuring,
             processor_problem: Sustained::default(),
             memory_problem: Sustained::default(),
+            system_info: SystemInfo::detect(),
             latest: None,
         }
     }
@@ -229,6 +328,7 @@ impl LiveSampler {
             memory,
             network,
             uptime_seconds: Some(System::uptime()).filter(|seconds| *seconds > 0),
+            system_info: self.system_info.clone(),
             graphics: card(self.support.graphics, readings.graphics),
             temperature: temperature_card(
                 self.support,
@@ -269,9 +369,11 @@ impl LiveSampler {
     fn sample_processor(&mut self, has_baseline: bool) -> Reading<ProcessorUse> {
         if self.system.cpus().is_empty() {
             self.system
-                .refresh_cpu_list(CpuRefreshKind::nothing().with_cpu_usage());
+                .refresh_cpu_list(CpuRefreshKind::nothing().with_cpu_usage().with_frequency());
+        } else {
+            self.system
+                .refresh_cpu_specifics(CpuRefreshKind::nothing().with_cpu_usage().with_frequency());
         }
-        self.system.refresh_cpu_usage();
         let cpus = self.system.cpus();
         if cpus.is_empty() {
             return Reading::Unavailable;
@@ -280,9 +382,30 @@ impl LiveSampler {
             return Reading::Measuring;
         }
         let usage = self.system.global_cpu_usage() / 100.0;
+        let freqs: Vec<u64> = cpus
+            .iter()
+            .map(sysinfo::Cpu::frequency)
+            .filter(|freq| *freq > 0)
+            .collect();
+        let frequency_mhz =
+            (!freqs.is_empty()).then(|| freqs.iter().sum::<u64>() / freqs.len() as u64);
+        let load = System::load_average();
+        let load_average = (load.one > 0.0 || load.five > 0.0 || load.fifteen > 0.0).then_some([
+            load.one,
+            load.five,
+            load.fifteen,
+        ]);
+        let per_core: Vec<f32> = cpus
+            .iter()
+            .map(|cpu| (cpu.cpu_usage() / 100.0).clamp(0.0, 1.0))
+            .collect();
         Reading::from_option(usage.is_finite().then(|| ProcessorUse {
             usage: usage.clamp(0.0, 1.0),
             cores: cpus.len(),
+            physical_cores: System::physical_core_count(),
+            per_core,
+            frequency_mhz,
+            load_average,
             name: cpus[0].brand().trim().to_owned(),
         }))
     }
@@ -293,10 +416,22 @@ impl LiveSampler {
         let total_bytes = self.system.total_memory();
         let used_bytes = self.system.used_memory();
         let valid = total_bytes > 0 && used_bytes > 0 && used_bytes <= total_bytes;
-        Reading::from_option(valid.then(|| MemoryUse {
-            used_bytes,
-            total_bytes,
-            swap_used_bytes: self.system.used_swap(),
+        Reading::from_option(valid.then(|| {
+            let mut memory = MemoryUse {
+                used_bytes,
+                available_bytes: total_bytes.saturating_sub(used_bytes),
+                free_bytes: self.system.free_memory(),
+                total_bytes,
+                swap_used_bytes: self.system.used_swap(),
+                swap_total_bytes: self.system.total_swap(),
+                pressure: MemoryPressure::Normal,
+            };
+            memory.pressure = match problems::memory_level(&memory) {
+                problems::Level::Normal => MemoryPressure::Normal,
+                problems::Level::Elevated => MemoryPressure::Elevated,
+                problems::Level::High => MemoryPressure::High,
+            };
+            memory
         }))
     }
 
@@ -316,6 +451,7 @@ impl LiveSampler {
             ProcessRefreshKind::nothing()
                 .with_cpu()
                 .with_memory()
+                .with_disk_usage()
                 .with_exe(UpdateKind::OnlyIfNotSet)
                 .without_tasks(),
         );

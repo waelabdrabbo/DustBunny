@@ -7,6 +7,8 @@
 use crate::commands::{ApiResult, off_thread};
 use crate::state::AppState;
 use dustbunny_core::system_status::{LiveSampler, LiveStatus, StorageSampler, StorageStatus};
+use std::collections::HashMap;
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError, TryLockError};
 use tauri::{AppHandle, Manager, State, WebviewWindow};
 
@@ -14,6 +16,7 @@ use tauri::{AppHandle, Manager, State, WebviewWindow};
 pub struct SystemStatusState {
     live: Arc<Mutex<LiveSampler>>,
     storage: Arc<Mutex<StorageSampler>>,
+    icons: Arc<Mutex<HashMap<String, Option<String>>>>,
 }
 
 fn is_on_screen(window: &WebviewWindow) -> bool {
@@ -81,6 +84,44 @@ pub async fn system_status_storage(
         Ok(with_sampler(&sampler, |sampler| {
             sampler.sample(&session, &settings)
         }))
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn system_status_app_icon(
+    state: State<'_, SystemStatusState>,
+    path: String,
+    size_px: Option<u32>,
+) -> ApiResult<Option<String>> {
+    let icons = Arc::clone(&state.icons);
+    off_thread("system status icon", move || {
+        if path.trim().is_empty() {
+            return Ok(None);
+        }
+        let size = size_px.unwrap_or(48).clamp(16, 128);
+        let key = format!("{path}:{size}");
+        if let Ok(cache) = icons.lock()
+            && let Some(cached) = cache.get(&key)
+        {
+            return Ok(cached.clone());
+        }
+        let icon = crate::app_icon::icon_data_url_for_app(Path::new(&path), None, size);
+        if let Ok(mut cache) = icons.lock() {
+            if cache.len() >= 256 {
+                cache.clear();
+            }
+            cache.insert(key, icon.clone());
+        }
+        Ok(icon)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn system_status_terminate(pids: Vec<u32>, force: bool) -> ApiResult<usize> {
+    off_thread("system status terminate", move || {
+        dustbunny_core::system_status::signal_processes(&pids, force).map_err(Into::into)
     })
     .await
 }

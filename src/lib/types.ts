@@ -1900,22 +1900,40 @@ export type Reading<T> =
   | { state: "ready"; value: T }
   | { state: "unavailable" };
 
+export type MemoryPressure = "normal" | "elevated" | "high";
+
 export interface ProcessorUse {
   /** Share of the whole processor, from 0 to 1. */
   usage: number;
   cores: number;
+  physical_cores: number | null;
+  per_core: number[];
+  frequency_mhz: number | null;
+  load_average: [number, number, number] | null;
   name: string;
 }
 
 export interface MemoryUse {
   used_bytes: number;
+  available_bytes: number;
+  free_bytes: number;
   total_bytes: number;
   swap_used_bytes: number;
+  swap_total_bytes: number;
+  pressure: MemoryPressure;
 }
+
+export type ConnectionKind = "wifi" | "ethernet" | "other";
 
 export interface NetworkRate {
   received_per_second: number;
   sent_per_second: number;
+  total_received_bytes: number;
+  total_sent_bytes: number;
+  active_interface: string | null;
+  connection_kind: ConnectionKind;
+  ipv4: string | null;
+  proxy: string | null;
 }
 
 export interface FanSpeed {
@@ -1924,15 +1942,33 @@ export interface FanSpeed {
   max_rpm: number | null;
 }
 
-export interface ProcessEntry {
+export interface ProcessChild {
+  pid: number;
   name: string;
   usage: number;
   memory_bytes: number;
+  exe_path: string | null;
+}
+
+export interface ProcessEntry {
+  pid: number;
+  name: string;
+  app_path: string | null;
+  exe_path: string | null;
+  usage: number;
+  memory_bytes: number;
+  power_impact: number;
+  disk_read_bytes_per_sec: number;
+  disk_write_bytes_per_sec: number;
   process_count: number;
+  children: ProcessChild[];
 }
 
 export interface ProcessList {
   entries: ProcessEntry[];
+  by_memory: ProcessEntry[];
+  by_power: ProcessEntry[];
+  total_apps: number;
   partial: boolean;
 }
 
@@ -1946,12 +1982,21 @@ export type StatusProblem =
   | { kind: "low_memory"; available_bytes: number }
   | { kind: "busy_processor"; usage: number };
 
+export interface SystemInfo {
+  os_version: string | null;
+  model_identifier: string | null;
+  host_name: string | null;
+  gpu_name: string | null;
+  gpu_cores: number | null;
+}
+
 /** A card is null when this computer has no such sensor. */
 export interface LiveStatus {
   processor: Reading<ProcessorUse>;
   memory: Reading<MemoryUse>;
   network: Reading<NetworkRate>;
   uptime_seconds: number | null;
+  system_info?: SystemInfo;
   graphics: Reading<number> | null;
   temperature: {
     processor: Reading<number> | null;
@@ -1966,14 +2011,27 @@ export interface BatteryStatus {
   level: number;
   state: "charging" | "discharging" | "plugged_in";
   cycle_count: number | null;
+  health: number | null;
+  full_charge_mah: number | null;
+  design_capacity_mah: number | null;
+  temperature_c: number | null;
+  voltage_v: number | null;
+  amperage_a: number | null;
+  power_watts: number | null;
+  adapter_watts: number | null;
+  time_remaining_minutes: number | null;
 }
 
 export interface StorageStatus {
   disk: Reading<{
     volume_id: string;
     name: string;
+    mount: string;
+    file_system: string;
+    kind: string;
     available_bytes: number;
     total_bytes: number;
+    purgeable_bytes: number | null;
   }>;
   battery: Reading<BatteryStatus> | null;
   problems: StatusProblem[];

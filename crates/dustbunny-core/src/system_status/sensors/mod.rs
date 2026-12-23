@@ -61,6 +61,16 @@ pub struct BatteryStatus {
     pub level: f32,
     pub state: BatteryState,
     pub cycle_count: Option<u32>,
+    /// Battery health from 0 to 1 (`full_charge / design_capacity`).
+    pub health: Option<f32>,
+    pub full_charge_mah: Option<u32>,
+    pub design_capacity_mah: Option<u32>,
+    pub temperature_c: Option<f32>,
+    pub voltage_v: Option<f32>,
+    pub amperage_a: Option<f32>,
+    pub power_watts: Option<f32>,
+    pub adapter_watts: Option<u32>,
+    pub time_remaining_minutes: Option<u32>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -114,6 +124,17 @@ impl Sensors {
 
 pub(super) fn battery() -> Option<BatteryStatus> {
     platform::battery()
+}
+
+pub(super) fn gpu_info() -> (Option<String>, Option<u32>) {
+    #[cfg(target_os = "macos")]
+    {
+        macos::gpu_info()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        (None, None)
+    }
 }
 
 #[cfg_attr(not(any(unix, windows)), allow(dead_code))]

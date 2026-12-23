@@ -1,11 +1,12 @@
 use super::Reading;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::path::{Component, Path};
+use std::path::{Component, Path, PathBuf};
 use std::time::{Duration, Instant};
-use sysinfo::System;
+use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, Signal, System};
 
-pub(super) const MAX_ENTRIES: usize = 5;
+pub(super) const MAX_ENTRIES: usize = 50;
+const MAX_CHILDREN: usize = 25;
 /// Linux keeps only this much of a process name.
 const LINUX_NAME_LIMIT: usize = 15;
 
@@ -13,19 +14,41 @@ const LINUX_NAME_LIMIT: usize = 15;
 /// time and no memory; on Linux that is an ordinary kernel thread.
 const REFUSED_READS_ARE_ZERO: bool = cfg!(any(target_os = "macos", windows));
 
-/// One app with its helper processes folded in.
+/// One individual process belonging to an app group.
 #[derive(Clone, Debug, PartialEq, Serialize)]
-pub struct ProcessEntry {
+pub struct ProcessChild {
+    pub pid: u32,
     pub name: String,
     /// Share of the whole processor, from 0 to 1.
     pub usage: f64,
     pub memory_bytes: u64,
+    pub exe_path: Option<String>,
+}
+
+/// One app with its helper processes folded in.
+#[derive(Clone, Debug, PartialEq, Serialize)]
+pub struct ProcessEntry {
+    pub pid: u32,
+    pub name: String,
+    pub app_path: Option<String>,
+    pub exe_path: Option<String>,
+    /// Share of the whole processor, from 0 to 1.
+    pub usage: f64,
+    pub memory_bytes: u64,
+    /// Relative energy impact score (CPU core-percent + disk activity).
+    pub power_impact: f64,
+    pub disk_read_bytes_per_sec: f64,
+    pub disk_write_bytes_per_sec: f64,
     pub process_count: usize,
+    pub children: Vec<ProcessChild>,
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct ProcessList {
     pub entries: Vec<ProcessEntry>,
+    pub by_memory: Vec<ProcessEntry>,
+    pub by_power: Vec<ProcessEntry>,
+    pub total_apps: usize,
     /// The system refused to report on some processes.
     pub partial: bool,
 }
@@ -35,8 +58,13 @@ pub(super) struct Observed {
     pid: u32,
     started: u64,
     name: String,
+    raw_name: String,
+    app_path: Option<String>,
+    exe_path: Option<String>,
     cpu_ms: u64,
     memory_bytes: u64,
+    disk_read_bytes: u64,
+    disk_written_bytes: u64,
 }
 
 impl Observed {
@@ -50,12 +78,23 @@ pub(super) fn observe(system: &System) -> Vec<Observed> {
         .processes()
         .values()
         .filter(|process| process.pid().as_u32() != 0 && process.thread_kind().is_none())
-        .map(|process| Observed {
-            pid: process.pid().as_u32(),
-            started: process.start_time(),
-            name: app_name(&process.name().to_string_lossy(), process.exe()),
-            cpu_ms: process.accumulated_cpu_time(),
-            memory_bytes: process.memory(),
+        .map(|process| {
+            let raw_name = process.name().to_string_lossy().into_owned();
+            let exe = process.exe();
+            let disk = process.disk_usage();
+            Observed {
+                pid: process.pid().as_u32(),
+                started: process.start_time(),
+                name: app_name(&raw_name, exe),
+                raw_name,
+                app_path: bundle_path(exe)
+                    .or_else(|| exe.map(|p| p.to_string_lossy().into_owned())),
+                exe_path: exe.map(|p| p.to_string_lossy().into_owned()),
+                cpu_ms: process.accumulated_cpu_time(),
+                memory_bytes: process.memory(),
+                disk_read_bytes: disk.read_bytes,
+                disk_written_bytes: disk.written_bytes,
+            }
         })
         .collect()
 }
@@ -102,13 +141,14 @@ impl ProcessTracker {
         let Some(previous) = self.baseline.replace(Baseline { at: now, cpu_ms }) else {
             return Reading::Measuring;
         };
-        let elapsed_ms = now.duration_since(previous.at).as_secs_f64() * 1_000.0;
-        let capacity_ms = elapsed_ms * cores.max(1) as f64;
-        if capacity_ms <= 0.0 {
+        let elapsed_secs = now.duration_since(previous.at).as_secs_f64();
+        let cores = cores.max(1);
+        let capacity_ms = elapsed_secs * 1_000.0 * cores as f64;
+        if capacity_ms <= 0.0 || elapsed_secs <= 0.0 {
             return Reading::Measuring;
         }
         Reading::Ready {
-            value: rank(observed, &previous.cpu_ms, capacity_ms),
+            value: rank(observed, &previous.cpu_ms, capacity_ms, elapsed_secs, cores),
         }
     }
 }
@@ -117,6 +157,8 @@ fn rank(
     observed: Vec<Observed>,
     previous: &HashMap<(u32, u64), u64>,
     capacity_ms: f64,
+    elapsed_secs: f64,
+    cores: usize,
 ) -> ProcessList {
     let partial = REFUSED_READS_ARE_ZERO && observed.iter().any(Observed::is_blank);
     let mut apps: HashMap<String, ProcessEntry> = HashMap::new();
@@ -125,22 +167,69 @@ fn rank(
         let used_ms = previous
             .get(&(process.pid, process.started))
             .map_or(0, |before| process.cpu_ms.saturating_sub(*before));
+        let proc_usage = (used_ms as f64 / capacity_ms).clamp(0.0, 1.0);
+        let read_bps = process.disk_read_bytes as f64 / elapsed_secs;
+        let write_bps = process.disk_written_bytes as f64 / elapsed_secs;
         let entry = apps
             .entry(process.name.clone())
             .or_insert_with(|| ProcessEntry {
-                name: process.name,
+                pid: process.pid,
+                name: process.name.clone(),
+                app_path: process.app_path.clone(),
+                exe_path: process.exe_path.clone(),
                 usage: 0.0,
                 memory_bytes: 0,
+                power_impact: 0.0,
+                disk_read_bytes_per_sec: 0.0,
+                disk_write_bytes_per_sec: 0.0,
                 process_count: 0,
+                children: Vec::new(),
             });
-        entry.usage += used_ms as f64 / capacity_ms;
+        if entry.app_path.is_none() && process.app_path.is_some() {
+            entry.app_path = process.app_path.clone();
+        }
+        if entry.exe_path.is_none() && process.exe_path.is_some() {
+            entry.exe_path = process.exe_path.clone();
+        }
+        entry.usage += proc_usage;
         entry.memory_bytes = entry.memory_bytes.saturating_add(process.memory_bytes);
+        entry.disk_read_bytes_per_sec += read_bps;
+        entry.disk_write_bytes_per_sec += write_bps;
         entry.process_count += 1;
+        entry.children.push(ProcessChild {
+            pid: process.pid,
+            name: process.raw_name,
+            usage: proc_usage,
+            memory_bytes: process.memory_bytes,
+            exe_path: process.exe_path,
+        });
     }
     let mut entries: Vec<ProcessEntry> = apps.into_values().collect();
+    let total_apps = entries.len();
     for entry in &mut entries {
         entry.usage = entry.usage.clamp(0.0, 1.0);
+        let io_impact = ((entry.disk_read_bytes_per_sec + entry.disk_write_bytes_per_sec)
+            / (10.0 * 1024.0 * 1024.0))
+            .min(25.0);
+        entry.power_impact = entry.usage * cores as f64 * 100.0 + io_impact;
+        entry.children.sort_by(|a, b| {
+            b.usage
+                .total_cmp(&a.usage)
+                .then_with(|| b.memory_bytes.cmp(&a.memory_bytes))
+                .then_with(|| a.pid.cmp(&b.pid))
+        });
+        if let Some(lead) = entry.children.first() {
+            entry.pid = lead.pid;
+            if lead.exe_path.is_some() {
+                entry.exe_path = lead.exe_path.clone();
+            }
+        }
+        entry.children.truncate(MAX_CHILDREN);
     }
+
+    let mut by_memory = entries.clone();
+    let mut by_power = entries.clone();
+
     entries.sort_by(|a, b| {
         b.usage
             .total_cmp(&a.usage)
@@ -148,7 +237,45 @@ fn rank(
             .then_with(|| a.name.cmp(&b.name))
     });
     entries.truncate(MAX_ENTRIES);
-    ProcessList { entries, partial }
+
+    by_memory.sort_by(|a, b| {
+        b.memory_bytes
+            .cmp(&a.memory_bytes)
+            .then_with(|| b.usage.total_cmp(&a.usage))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    by_memory.truncate(MAX_ENTRIES);
+
+    by_power.sort_by(|a, b| {
+        b.power_impact
+            .total_cmp(&a.power_impact)
+            .then_with(|| b.usage.total_cmp(&a.usage))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    by_power.truncate(MAX_ENTRIES);
+
+    ProcessList {
+        entries,
+        by_memory,
+        by_power,
+        total_apps,
+        partial,
+    }
+}
+
+/// The outermost `.app` bundle path on macOS, if the executable lives inside one.
+fn bundle_path(exe: Option<&Path>) -> Option<String> {
+    let exe = exe?;
+    let mut prefix = PathBuf::new();
+    for part in exe.components() {
+        prefix.push(part.as_os_str());
+        if let Component::Normal(segment) = part
+            && segment.to_str().is_some_and(|s| s.ends_with(".app"))
+        {
+            return Some(prefix.to_string_lossy().into_owned());
+        }
+    }
+    None
 }
 
 /// The app a process belongs to: its outermost macOS bundle, or its own name
@@ -184,6 +311,49 @@ fn app_name(name: &str, exe: Option<&Path>) -> String {
     }
 }
 
+/// Sends a graceful termination signal (`force = false`) or immediate kill
+/// (`force = true`) to the given PIDs, refusing system PIDs (0, 1) and this
+/// process itself.
+pub fn signal_processes(pids: &[u32], force: bool) -> Result<usize, String> {
+    let self_pid = std::process::id();
+    let targets: Vec<Pid> = pids
+        .iter()
+        .copied()
+        .filter(|&pid| pid > 1 && pid != self_pid)
+        .map(Pid::from_u32)
+        .collect();
+    if targets.is_empty() {
+        return Err("Refusing to terminate a protected or current process.".to_owned());
+    }
+    let mut system = System::new();
+    system.refresh_processes_specifics(
+        ProcessesToUpdate::Some(&targets),
+        true,
+        ProcessRefreshKind::nothing(),
+    );
+    let signal = if force { Signal::Kill } else { Signal::Term };
+    let mut signaled = 0usize;
+    let mut found = 0usize;
+    for pid in targets {
+        if let Some(process) = system.process(pid) {
+            found += 1;
+            let sent = process
+                .kill_with(signal)
+                .unwrap_or_else(|| force && process.kill());
+            if sent {
+                signaled += 1;
+            }
+        }
+    }
+    if signaled > 0 {
+        Ok(signaled)
+    } else if found == 0 {
+        Err("The process is no longer running.".to_owned())
+    } else {
+        Err("Permission denied while signalling this process.".to_owned())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -193,8 +363,13 @@ mod tests {
             pid,
             started: 1,
             name: name.to_owned(),
+            raw_name: name.to_owned(),
+            app_path: None,
+            exe_path: None,
             cpu_ms,
             memory_bytes,
+            disk_read_bytes: 0,
+            disk_written_bytes: 0,
         }
     }
 
@@ -204,6 +379,10 @@ mod tests {
             "/Applications/Google Chrome.app/Contents/Frameworks/Helper.app/Contents/MacOS/Helper",
         );
         assert_eq!(app_name("Helper", Some(helper)), "Google Chrome");
+        assert_eq!(
+            bundle_path(Some(helper)).as_deref(),
+            Some("/Applications/Google Chrome.app")
+        );
         assert_eq!(app_name("chrome.exe", None), "chrome");
         assert_eq!(app_name("Setup.EXE", None), "Setup");
         assert_eq!(
@@ -236,9 +415,12 @@ mod tests {
             panic!("a second observation gives a reading");
         };
         assert_eq!(value.entries[0].name, "app");
+        assert_eq!(value.entries[0].pid, 1);
         assert!((value.entries[0].usage - 0.5).abs() < 1e-9);
+        assert!((value.entries[0].power_impact - 200.0).abs() < 1e-6);
         assert_eq!(value.entries[0].memory_bytes, 15);
         assert_eq!(value.entries[0].process_count, 2);
+        assert_eq!(value.entries[0].children.len(), 2);
         assert_eq!(value.entries[1].usage, 0.0);
     }
 
@@ -247,30 +429,61 @@ mod tests {
         let previous = HashMap::from([((7, 1), 100)]);
         let mut reused = process(7, "new", 900, 1);
         reused.started = 2;
-        assert_eq!(rank(vec![reused], &previous, 1_000.0).entries[0].usage, 0.0);
+        assert_eq!(
+            rank(vec![reused], &previous, 1_000.0, 1.0, 1).entries[0].usage,
+            0.0
+        );
     }
 
     #[test]
     fn a_process_the_system_hides_marks_the_list_partial() {
         let shown = || process(1, "app", 0, 10);
         let hidden = process(2, "MsMpEng", 0, 0);
-        let rank = |observed| rank(observed, &HashMap::new(), 1.0).partial;
+        let rank = |observed| rank(observed, &HashMap::new(), 1.0, 1.0, 1).partial;
         assert!(!rank(vec![shown()]));
         assert_eq!(rank(vec![shown(), hidden]), REFUSED_READS_ARE_ZERO);
     }
 
     #[test]
-    fn ties_keep_a_stable_order_and_the_list_stays_short() {
-        let observed = ["f", "e", "d", "c", "b", "a"]
-            .iter()
-            .enumerate()
-            .map(|(pid, name)| process(pid as u32 + 1, name, 0, 1))
+    fn ties_keep_a_stable_order_and_the_list_stays_capped() {
+        let observed = (0..60)
+            .map(|index| process(index as u32 + 1, &format!("app-{index:02}"), 0, 1))
             .collect();
-        let names: Vec<_> = rank(observed, &HashMap::new(), 1.0)
-            .entries
-            .into_iter()
-            .map(|entry| entry.name)
-            .collect();
-        assert_eq!(names, ["a", "b", "c", "d", "e"]);
+        let ranked = rank(observed, &HashMap::new(), 1.0, 1.0, 1);
+        assert_eq!(ranked.total_apps, 60);
+        assert_eq!(ranked.entries.len(), MAX_ENTRIES);
+        assert_eq!(ranked.entries[0].name, "app-00");
+    }
+
+    #[test]
+    fn memory_ranking_keeps_large_idle_apps() {
+        let mut previous = HashMap::new();
+        let mut observed = Vec::new();
+        for index in 1..=55u32 {
+            previous.insert((index, 1), 0);
+            observed.push(process(
+                index,
+                &format!("busy-{index:02}"),
+                100 + index as u64,
+                10,
+            ));
+        }
+        previous.insert((99, 1), 0);
+        observed.push(process(99, "heavy-idle", 0, 9_000));
+        let ranked = rank(observed, &previous, 10_000.0, 1.0, 4);
+        assert!(
+            !ranked
+                .entries
+                .iter()
+                .any(|entry| entry.name == "heavy-idle")
+        );
+        assert_eq!(ranked.by_memory[0].name, "heavy-idle");
+        assert_eq!(ranked.by_memory.len(), MAX_ENTRIES);
+    }
+
+    #[test]
+    fn refuses_to_signal_protected_or_self_pids() {
+        assert!(signal_processes(&[0, 1], false).is_err());
+        assert!(signal_processes(&[std::process::id()], true).is_err());
     }
 }

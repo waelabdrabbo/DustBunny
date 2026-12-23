@@ -1,5 +1,6 @@
-use super::{NetworkRate, Reading};
+use super::{ConnectionKind, NetworkRate, Reading};
 use std::collections::{HashMap, HashSet};
+use std::net::IpAddr;
 use std::path::Path;
 use std::time::Instant;
 use sysinfo::Networks;
@@ -31,10 +32,19 @@ impl NetworkTracker {
         networks.refresh(true);
         let root = cfg!(target_os = "linux").then(|| Path::new(LINUX_INTERFACES));
         let counted = counted_interfaces(networks.keys().map(String::as_str), root);
+        let mut ipv4_by_iface: HashMap<String, String> = HashMap::new();
         let interfaces = networks
             .iter()
             .filter(|(name, _)| counted.contains(name.as_str()))
             .map(|(name, data)| {
+                if let Some(ip) = data.ip_networks().iter().find_map(|net| match net.addr {
+                    IpAddr::V4(v4) if !v4.is_loopback() && !v4.is_link_local() => {
+                        Some(v4.to_string())
+                    }
+                    _ => None,
+                }) {
+                    ipv4_by_iface.insert(name.clone(), ip);
+                }
                 let totals = Totals {
                     received: data.total_received(),
                     sent: data.total_transmitted(),
@@ -42,7 +52,7 @@ impl NetworkTracker {
                 (name.clone(), totals)
             })
             .collect();
-        self.update(now, interfaces)
+        self.update_with_meta(now, interfaces, &ipv4_by_iface)
     }
 
     #[cfg(test)]
@@ -50,10 +60,20 @@ impl NetworkTracker {
         self.baseline.as_ref().map(|baseline| baseline.at)
     }
 
+    #[cfg(test)]
     fn update(
         &mut self,
         now: Instant,
         interfaces: HashMap<String, Totals>,
+    ) -> Reading<NetworkRate> {
+        self.update_with_meta(now, interfaces, &HashMap::new())
+    }
+
+    fn update_with_meta(
+        &mut self,
+        now: Instant,
+        interfaces: HashMap<String, Totals>,
+        ipv4_by_iface: &HashMap<String, String>,
     ) -> Reading<NetworkRate> {
         if interfaces.is_empty() {
             self.baseline = None;
@@ -70,24 +90,91 @@ impl NetworkTracker {
         let mut known = 0_usize;
         let mut received = 0_u64;
         let mut sent = 0_u64;
+        let mut total_received_bytes = 0_u64;
+        let mut total_sent_bytes = 0_u64;
+        let mut busiest: Option<(&str, u64, u64)> = None;
         for (name, totals) in &interfaces {
+            total_received_bytes = total_received_bytes.saturating_add(totals.received);
+            total_sent_bytes = total_sent_bytes.saturating_add(totals.sent);
             let Some(before) = previous.interfaces.get(name) else {
                 continue;
             };
             known += 1;
-            received = received.saturating_add(totals.received.saturating_sub(before.received));
-            sent = sent.saturating_add(totals.sent.saturating_sub(before.sent));
+            let delta_rx = totals.received.saturating_sub(before.received);
+            let delta_tx = totals.sent.saturating_sub(before.sent);
+            received = received.saturating_add(delta_rx);
+            sent = sent.saturating_add(delta_tx);
+            let delta = delta_rx.saturating_add(delta_tx);
+            let lifetime = totals.received.saturating_add(totals.sent);
+            let replace = match busiest {
+                None => true,
+                Some((best_name, best_delta, best_lifetime)) => {
+                    (delta, lifetime, std::cmp::Reverse(name.as_str()))
+                        > (best_delta, best_lifetime, std::cmp::Reverse(best_name))
+                }
+            };
+            if replace {
+                busiest = Some((name.as_str(), delta, lifetime));
+            }
         }
         if known == 0 || seconds <= 0.0 {
             return Reading::Measuring;
         }
+        let active_interface = busiest.map(|(name, _, _)| name.to_owned());
+        let connection_kind = active_interface
+            .as_deref()
+            .map_or(ConnectionKind::Other, classify_interface);
+        let ipv4 = active_interface
+            .as_deref()
+            .and_then(|name| ipv4_by_iface.get(name).cloned())
+            .or_else(|| ipv4_by_iface.values().next().cloned());
         Reading::Ready {
             value: NetworkRate {
                 received_per_second: received as f64 / seconds,
                 sent_per_second: sent as f64 / seconds,
+                total_received_bytes,
+                total_sent_bytes,
+                active_interface,
+                connection_kind,
+                ipv4,
+                proxy: detect_proxy(),
             },
         }
     }
+}
+
+fn classify_interface(name: &str) -> ConnectionKind {
+    let lower = name.to_ascii_lowercase();
+    if lower.contains("wi-fi")
+        || lower.contains("wifi")
+        || lower.starts_with("wl")
+        || (cfg!(target_os = "macos") && lower == "en0")
+    {
+        ConnectionKind::Wifi
+    } else if lower.contains("ethernet") || lower.starts_with("eth") || lower.starts_with("en") {
+        ConnectionKind::Ethernet
+    } else {
+        ConnectionKind::Other
+    }
+}
+
+fn detect_proxy() -> Option<String> {
+    for key in [
+        "HTTPS_PROXY",
+        "https_proxy",
+        "HTTP_PROXY",
+        "http_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+    ] {
+        if let Ok(value) = std::env::var(key) {
+            let trimmed = value.trim();
+            if !trimmed.is_empty() {
+                return Some(trimmed.to_owned());
+            }
+        }
+    }
+    None
 }
 
 /// The interfaces whose traffic nothing else repeats. Linux names virtual ones

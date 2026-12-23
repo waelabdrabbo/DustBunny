@@ -245,6 +245,10 @@ struct Cell {
     percent: f64,
     energy: Option<Charge>,
     charge: Option<Charge>,
+    health: Option<f32>,
+    temperature_c: Option<f32>,
+    voltage_v: Option<f32>,
+    power_watts: Option<f32>,
     state: BatteryState,
     cycle_count: Option<u32>,
 }
@@ -256,10 +260,27 @@ impl Cell {
             let full: f64 = value(&supply.join(format!("{unit}_full")))?;
             (now >= 0.0 && full > 0.0).then_some((now, full))
         };
+        let health_for = |unit: &str| {
+            let full: f64 = value(&supply.join(format!("{unit}_full")))?;
+            let design: f64 = value(&supply.join(format!("{unit}_full_design")))?;
+            (full > 0.0 && design > 0.0).then(|| (full / design).clamp(0.0, 1.0) as f32)
+        };
+        let voltage_v = value::<f64>(&supply.join("voltage_now"))
+            .filter(|uv| *uv > 0.0)
+            .map(|uv| (uv / 1_000_000.0) as f32);
+        let power_watts = value::<f64>(&supply.join("power_now"))
+            .filter(|uw| *uw >= 0.0)
+            .map(|uw| (uw / 1_000_000.0) as f32);
+        let temperature_c =
+            value::<f32>(&supply.join("temp")).and_then(|tenths| plausible_celsius(tenths / 10.0));
         Some(Self {
             percent: value(&supply.join("capacity"))?,
             energy: amount("energy"),
             charge: amount("charge"),
+            health: health_for("energy").or_else(|| health_for("charge")),
+            temperature_c,
+            voltage_v,
+            power_watts,
             state: match text(&supply.join("status")).as_deref() {
                 Some("Charging") => BatteryState::Charging,
                 Some("Discharging") => BatteryState::Discharging,
@@ -289,6 +310,10 @@ fn combine(cells: &[Cell]) -> Option<BatteryStatus> {
             }),
     };
     let any = |state| cells.iter().any(|cell| cell.state == state);
+    let power_watts = {
+        let watts: Vec<f32> = cells.iter().filter_map(|cell| cell.power_watts).collect();
+        (!watts.is_empty()).then(|| watts.iter().sum())
+    };
     Some(BatteryStatus {
         level: level.clamp(0.0, 1.0) as f32,
         state: if any(BatteryState::Charging) {
@@ -299,6 +324,18 @@ fn combine(cells: &[Cell]) -> Option<BatteryStatus> {
             BatteryState::PluggedIn
         },
         cycle_count: cells.iter().filter_map(|cell| cell.cycle_count).max(),
+        health: cells.iter().filter_map(|cell| cell.health).next(),
+        full_charge_mah: None,
+        design_capacity_mah: None,
+        temperature_c: cells
+            .iter()
+            .filter_map(|cell| cell.temperature_c)
+            .reduce(f32::max),
+        voltage_v: cells.iter().filter_map(|cell| cell.voltage_v).next(),
+        amperage_a: None,
+        power_watts,
+        adapter_watts: None,
+        time_remaining_minutes: None,
     })
 }
 

@@ -151,8 +151,12 @@ mod tests {
         assert_eq!(processor_level(0.90), Level::High);
         let memory = |used_bytes| MemoryUse {
             used_bytes,
+            available_bytes: 100u64.saturating_sub(used_bytes),
+            free_bytes: 0,
             total_bytes: 100,
             swap_used_bytes: 0,
+            swap_total_bytes: 0,
+            pressure: crate::system_status::MemoryPressure::Normal,
         };
         assert_eq!(available_memory_level(&memory(80)), Level::Normal);
         assert_eq!(available_memory_level(&memory(88)), Level::Elevated);

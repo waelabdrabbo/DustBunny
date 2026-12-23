@@ -503,6 +503,10 @@ export const api = {
     }),
   systemStatusRelease: (session: string) =>
     invoke<void>("system_status_release", { session }),
+  systemStatusAppIcon: (path: string, sizePx = 48) =>
+    invoke<string | null>("system_status_app_icon", { path, sizePx }),
+  systemStatusTerminate: (pids: number[], force: boolean) =>
+    invoke<number>("system_status_terminate", { pids, force }),
   runtimesProbe: (force = false) =>
     invoke<import("./types").RuntimeGroup[]>("runtimes_probe", { force }),
   runtimesPlan: (itemIds: string[]) =>

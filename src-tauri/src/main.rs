@@ -318,6 +318,8 @@ fn main() {
             system_status::system_status_live,
             system_status::system_status_release,
             system_status::system_status_storage,
+            system_status::system_status_app_icon,
+            system_status::system_status_terminate,
             commands::history_list,
             commands::growth_report,
             commands::history_delete,

@@ -256,10 +256,27 @@ fn battery_from(power: &SYSTEM_POWER_STATUS) -> Option<BatteryStatus> {
     } else {
         BatteryState::Discharging
     };
+    let time_remaining_minutes = if state == BatteryState::Discharging
+        && power.BatteryLifeTime != u32::MAX
+        && power.BatteryLifeTime > 0
+    {
+        Some(power.BatteryLifeTime / 60)
+    } else {
+        None
+    };
     Some(BatteryStatus {
         level: f32::from(power.BatteryLifePercent) / 100.0,
         state,
         cycle_count: None,
+        health: None,
+        full_charge_mah: None,
+        design_capacity_mah: None,
+        temperature_c: None,
+        voltage_v: None,
+        amperage_a: None,
+        power_watts: None,
+        adapter_watts: None,
+        time_remaining_minutes,
     })
 }
 

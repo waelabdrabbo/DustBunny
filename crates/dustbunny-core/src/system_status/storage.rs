@@ -11,8 +11,12 @@ use std::collections::HashSet;
 pub struct DiskSpace {
     pub volume_id: String,
     pub name: String,
+    pub mount: String,
+    pub file_system: String,
+    pub kind: String,
     pub available_bytes: u64,
     pub total_bytes: u64,
+    pub purgeable_bytes: Option<u64>,
 }
 
 /// The readings that change slowly or can block on a network mount, kept
@@ -58,8 +62,12 @@ fn disk_space(volume: &VolumeInfo) -> Option<DiskSpace> {
     (volume.total_bytes > 0).then(|| DiskSpace {
         volume_id: volume.id.clone(),
         name: volume.name.clone(),
+        mount: volume.mount.clone(),
+        file_system: volume.file_system.clone(),
+        kind: volume.kind.clone(),
         available_bytes: volume.available_bytes.min(volume.total_bytes),
         total_bytes: volume.total_bytes,
+        purgeable_bytes: volume.purgeable_bytes,
     })
 }
 

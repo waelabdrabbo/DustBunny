@@ -25,6 +25,12 @@ unsafe extern "C" {
         encoding: u32,
     ) -> CfTypeRef;
     fn CFStringGetTypeID() -> usize;
+    fn CFStringGetCString(
+        string: CfTypeRef,
+        buffer: *mut c_char,
+        buffer_size: isize,
+        encoding: u32,
+    ) -> u8;
     fn CFEqual(a: CfTypeRef, b: CfTypeRef) -> u8;
     fn CFNumberGetTypeID() -> usize;
     fn CFNumberGetValue(number: CfTypeRef, kind: isize, value: *mut c_void) -> u8;
@@ -50,6 +56,12 @@ unsafe extern "C" {
         allocator: CfTypeRef,
         options: u32,
     ) -> CfTypeRef;
+    fn IORegistryEntryCreateCFProperties(
+        entry: IoObject,
+        properties: *mut CfTypeRef,
+        allocator: CfTypeRef,
+        options: u32,
+    ) -> i32;
     fn IOServiceOpen(service: IoObject, task: u32, kind: u32, connection: *mut u32) -> i32;
     fn IOServiceClose(connection: u32) -> i32;
     fn IOConnectCallStructMethod(
@@ -132,6 +144,26 @@ fn boolean(value: CfTypeRef) -> Option<bool> {
     }
 }
 
+fn string_value(value: CfTypeRef) -> Option<String> {
+    let mut buf = [0_i8; 256];
+    // SAFETY: type is checked and `buf` has 256 writable bytes.
+    let ok = unsafe {
+        !value.is_null()
+            && CFGetTypeID(value) == CFStringGetTypeID()
+            && CFStringGetCString(value, buf.as_mut_ptr(), buf.len() as isize, UTF8) != 0
+    };
+    if !ok {
+        return None;
+    }
+    // SAFETY: `CFStringGetCString` writes a NUL-terminated UTF-8 string on success.
+    unsafe { CStr::from_ptr(buf.as_ptr()) }
+        .to_str()
+        .ok()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_owned)
+}
+
 fn is_text(value: CfTypeRef, expected: &CStr) -> bool {
     let Some(expected) = Owned::string(expected) else {
         return false;
@@ -150,10 +182,58 @@ fn property(object: &Object, key: &CStr) -> Option<Owned> {
     Owned::new(unsafe { IORegistryEntryCreateCFProperty(object.0, key.0, std::ptr::null(), 0) })
 }
 
+fn properties(object: &Object) -> Option<Owned> {
+    let mut dict: CfTypeRef = std::ptr::null();
+    // SAFETY: `object` is live and `dict` receives an owned CFDictionary on success.
+    let result =
+        unsafe { IORegistryEntryCreateCFProperties(object.0, &raw mut dict, std::ptr::null(), 0) };
+    (result == 0).then(|| Owned::new(dict)).flatten()
+}
+
 fn service(class: &CStr) -> Option<Object> {
     // SAFETY: the matching dictionary is consumed by the lookup.
     let object = unsafe { IOServiceGetMatchingService(0, IOServiceMatching(class.as_ptr())) };
     (object != 0).then_some(Object(object))
+}
+
+pub fn gpu_info() -> (Option<String>, Option<u32>) {
+    let mut iterator = 0;
+    // SAFETY: the matching dictionary is consumed and the iterator is owned.
+    let result = unsafe {
+        IOServiceGetMatchingServices(
+            0,
+            IOServiceMatching(c"IOAccelerator".as_ptr()),
+            &raw mut iterator,
+        )
+    };
+    if result != 0 || iterator == 0 {
+        return (None, None);
+    }
+    let iterator = Object(iterator);
+    let mut name: Option<String> = None;
+    let mut cores: Option<u32> = None;
+    loop {
+        // SAFETY: the iterator is live; each returned object is owned.
+        let next = unsafe { IOIteratorNext(iterator.0) };
+        if next == 0 {
+            break;
+        }
+        let accelerator = Object(next);
+        if let Some(props) = properties(&accelerator) {
+            if name.is_none() {
+                name = string_value(entry(props.0, c"model"));
+            }
+            if cores.is_none() {
+                cores = number(entry(props.0, c"gpu-core-count"))
+                    .filter(|c| *c > 0.0 && *c < 1024.0)
+                    .map(|c| c as u32);
+            }
+        }
+        if name.is_some() && cores.is_some() {
+            break;
+        }
+    }
+    (name, cores)
 }
 
 fn graphics_usage() -> Option<f32> {
@@ -280,6 +360,15 @@ impl Smc {
         decode_smc(info.kind.to_be_bytes(), info.size, value.bytes)
     }
 
+    fn gpu_temperature(&self) -> Option<f32> {
+        const KEYS: [[u8; 4]; 6] = [*b"Tg0f", *b"Tg0j", *b"Tg0D", *b"Tg0P", *b"TG0P", *b"TG0D"];
+        let readings: Vec<f32> = KEYS
+            .into_iter()
+            .filter_map(|key| self.read(key).and_then(plausible_celsius))
+            .collect();
+        (!readings.is_empty()).then(|| readings.iter().sum::<f32>() / readings.len() as f32)
+    }
+
     fn fans(&self) -> Vec<FanSpeed> {
         let count = self.read(*b"FNum").unwrap_or(0.0) as u8;
         (0..count.min(MAX_FANS))
@@ -329,10 +418,12 @@ impl PlatformSensors {
         if self.smc.is_none() {
             self.smc = Smc::open();
         }
+        let gpu_temp = average(&labelled, &["GPU", "gACC MTR"])
+            .or_else(|| self.smc.as_ref().and_then(Smc::gpu_temperature));
         SensorReadings {
             graphics: graphics_usage().into(),
             processor_temperature: processor_temperature(&labelled).into(),
-            graphics_temperature: average(&labelled, &["GPU"]).into(),
+            graphics_temperature: gpu_temp.into(),
             fans: self
                 .smc
                 .as_ref()
@@ -381,13 +472,82 @@ pub fn battery() -> Option<BatteryStatus> {
         } else {
             BatteryState::Discharging
         };
+        let time_key = match state {
+            BatteryState::Charging => c"Time to Full Charge",
+            BatteryState::Discharging => c"Time to Empty",
+            BatteryState::PluggedIn => c"Time to Empty",
+        };
+        let time_remaining_minutes = if state == BatteryState::PluggedIn {
+            None
+        } else {
+            number(entry(source, time_key))
+                .filter(|minutes| minutes.is_finite() && *minutes > 0.0 && *minutes < 10_000.0)
+                .map(|minutes| minutes as u32)
+        };
+
+        let smart_props = service(c"AppleSmartBattery").and_then(|battery| properties(&battery));
+        let smart_entry = |key: &CStr| {
+            smart_props
+                .as_ref()
+                .map_or(std::ptr::null(), |dict| entry(dict.0, key))
+        };
+        let smart_num = |key: &CStr| number(smart_entry(key));
+        let battery_data = smart_entry(c"BatteryData");
+        let data_num = |key: &CStr| number(entry(battery_data, key));
+        let cycle_count = smart_num(c"CycleCount")
+            .filter(|cycles| *cycles >= 0.0)
+            .map(|cycles| cycles as u32);
+        let full_charge_mah = data_num(c"FullChargeCapacity")
+            .or_else(|| data_num(c"AppleRawMaxCapacity"))
+            .or_else(|| data_num(c"NominalChargeCapacity"))
+            .or_else(|| smart_num(c"AppleRawMaxCapacity"))
+            .filter(|mah| *mah > 0.0 && *mah < 100_000.0)
+            .map(|mah| mah as u32);
+        let design_capacity_mah = data_num(c"DesignCapacity")
+            .or_else(|| smart_num(c"DesignCapacity"))
+            .filter(|mah| *mah > 0.0 && *mah < 100_000.0)
+            .map(|mah| mah as u32);
+        let health = match (full_charge_mah, design_capacity_mah) {
+            (Some(full), Some(design)) if design > 0 => {
+                Some((full as f32 / design as f32).clamp(0.0, 1.0))
+            }
+            _ => None,
+        };
+        let temperature_c =
+            smart_num(c"Temperature").and_then(|raw| plausible_celsius((raw / 100.0) as f32));
+        let voltage_v = smart_num(c"Voltage")
+            .filter(|mv| *mv > 0.0 && *mv < 100_000.0)
+            .map(|mv| (mv / 1000.0) as f32);
+        let amperage_a = smart_num(c"InstantAmperage")
+            .or_else(|| smart_num(c"Amperage"))
+            .filter(|ma| ma.is_finite() && ma.abs() < 100_000.0)
+            .map(|ma| (ma / 1000.0) as f32);
+        let telemetry = smart_entry(c"PowerTelemetryData");
+        let telemetry_power_w = number(entry(telemetry, c"SystemPowerIn"))
+            .or_else(|| number(entry(telemetry, c"BatteryPower")))
+            .filter(|mw| mw.is_finite() && *mw > 0.0 && *mw < 500_000.0)
+            .map(|mw| (mw / 1000.0) as f32);
+        let power_watts = telemetry_power_w.or_else(|| match (voltage_v, amperage_a) {
+            (Some(v), Some(a)) => Some((v * a).abs()),
+            _ => None,
+        });
+        let adapter_watts = number(entry(smart_entry(c"AdapterDetails"), c"Watts"))
+            .filter(|watts| *watts > 0.0 && *watts < 1000.0)
+            .map(|watts| watts as u32);
+
         Some(BatteryStatus {
             level: (current / max).clamp(0.0, 1.0) as f32,
             state,
-            cycle_count: service(c"AppleSmartBattery")
-                .and_then(|battery| property(&battery, c"CycleCount"))
-                .and_then(|cycles| number(cycles.0))
-                .map(|cycles| cycles as u32),
+            cycle_count,
+            health,
+            full_charge_mah,
+            design_capacity_mah,
+            temperature_c,
+            voltage_v,
+            amperage_a,
+            power_watts,
+            adapter_watts,
+            time_remaining_minutes,
         })
     })
 }
