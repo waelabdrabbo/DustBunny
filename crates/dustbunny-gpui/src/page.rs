@@ -7,7 +7,7 @@ use gpui::{
     AnyElement, App, Entity, FontWeight, Global, IntoElement, ParentElement, Pixels, RenderOnce,
     Role, ScrollHandle, SharedString, Styled, Window, div, prelude::*, px, relative,
 };
-use gpui_base::{LayoutDirection, LogicalStyledExt as _};
+use gpui_base::{LayoutDirection, LogicalStyledExt as _, ScrollBounce};
 use gpui_component::scroll::ScrollableElement as _;
 
 use crate::shell::RAIL_COLLAPSED;
@@ -259,7 +259,9 @@ impl RenderOnce for Page {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(
+                    .child(ScrollBounce::new(
+                        "bounce",
+                        &self.scroll,
                         div()
                             .id("page-scroll")
                             .size_full()
@@ -269,7 +271,7 @@ impl RenderOnce for Page {
                             .pt(px(8.))
                             .pb(PAGE_PAD)
                             .children(self.children),
-                    )
+                    ))
                     .vertical_scrollbar(&self.scroll)
                     .into_any_element()
             })

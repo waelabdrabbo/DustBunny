@@ -21,7 +21,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, IntoElement, KeyDownEvent,
     Render, Role, ScrollHandle, SharedString, Subscription, Window, div, prelude::*, px,
 };
-use gpui_base::LogicalStyledExt as _;
+use gpui_base::{LogicalStyledExt as _, ScrollBounce};
 use gpui_component::WindowExt as _;
 use gpui_component::scroll::ScrollableElement as _;
 
@@ -373,7 +373,9 @@ impl HistoryDialog {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(
+                    .child(ScrollBounce::new(
+                        "bounce",
+                        &self.scroll,
                         div()
                             .id("history-table")
                             .size_full()
@@ -383,7 +385,7 @@ impl HistoryDialog {
                             .flex_col()
                             .gap(px(2.))
                             .children(rows),
-                    )
+                    ))
                     .vertical_scrollbar(&self.scroll),
             )
     }

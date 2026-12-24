@@ -23,7 +23,7 @@ use gpui::{
     AnyElement, App, AppContext as _, Context, Div, Entity, FontWeight, IntoElement, Render, Role,
     ScrollHandle, SharedString, Subscription, Task, Window, div, prelude::*, px,
 };
-use gpui_base::{LayoutDirection, LogicalStyledExt as _};
+use gpui_base::{LayoutDirection, LogicalStyledExt as _, ScrollBounce};
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
 use std::rc::Rc;
@@ -569,25 +569,27 @@ pub(super) fn dialog_split(
                         .relative()
                         .flex_1()
                         .min_h_0()
-                        .child(
+                        .bg(tokens(cx).bg)
+                        .map(|this| {
+                            if rtl {
+                                this.rounded_bl(RADIUS_LG)
+                            } else {
+                                this.rounded_br(RADIUS_LG)
+                            }
+                        })
+                        .child(ScrollBounce::new(
+                            "bounce",
+                            scroll,
                             div()
                                 .id("dialog-scroll")
                                 .size_full()
                                 .overflow_y_scroll()
                                 .track_scroll(scroll)
-                                .bg(tokens(cx).bg)
-                                .map(|this| {
-                                    if rtl {
-                                        this.rounded_bl(RADIUS_LG)
-                                    } else {
-                                        this.rounded_br(RADIUS_LG)
-                                    }
-                                })
                                 .pt(px(20.))
                                 .px(px(24.))
                                 .pb(px(24.))
                                 .child(content),
-                        )
+                        ))
                         .vertical_scrollbar(scroll),
                 ),
         )

@@ -34,7 +34,7 @@ use gpui::{
     Render, Role, ScrollHandle, SharedString, Styled as _, Subscription, Window, div, prelude::*,
     px, relative,
 };
-use gpui_base::LogicalStyledExt as _;
+use gpui_base::{LogicalStyledExt as _, ScrollBounce};
 use gpui_component::scroll::ScrollableElement as _;
 use std::collections::HashMap;
 use volumes::{DiskGroup, Level, Usage, group, type_shares};
@@ -1075,7 +1075,9 @@ impl Render for HomePage {
                 .min_h_0()
                 .mx(-PAGE_PAD)
                 .mb(-PAGE_PAD)
-                .child(
+                .child(ScrollBounce::new(
+                    "bounce",
+                    &self.scroll,
                     div()
                         .id("home-content")
                         .debug_selector(|| "home-content".into())
@@ -1114,7 +1116,7 @@ impl Render for HomePage {
                                         .child(t(cx, "home.dropHint")),
                                 ),
                         ),
-                )
+                ))
                 .vertical_scrollbar(&self.scroll),
         )
     }

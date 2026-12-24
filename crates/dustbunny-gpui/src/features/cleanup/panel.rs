@@ -34,7 +34,7 @@ use gpui::{
     KeyDownEvent, KeystrokeEvent, ParentElement as _, Render, Role, ScrollStrategy, SharedString,
     Subscription, UniformListScrollHandle, Window, div, prelude::*, px, uniform_list,
 };
-use gpui_base::LogicalStyledExt as _;
+use gpui_base::{LogicalStyledExt as _, ScrollBounce};
 use gpui_component::WindowExt as _;
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
@@ -1086,7 +1086,11 @@ impl CleanupPanel {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(rows.track_scroll(&self.scroll).size_full())
+                    .child(ScrollBounce::new(
+                        "bounce",
+                        &self.scroll,
+                        rows.track_scroll(&self.scroll).size_full(),
+                    ))
                     .vertical_scrollbar(&self.scroll),
             )
             .into_any_element()

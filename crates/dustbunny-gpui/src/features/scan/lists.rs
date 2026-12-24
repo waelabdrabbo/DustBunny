@@ -13,10 +13,10 @@ use crate::state::{SortField, UiState};
 use crate::theme::{FS_META, FS_MICRO, RADIUS_SM, tokens};
 use gpui::{
     AnyElement, ClickEvent, Context, Div, FontWeight, IntoElement, KeyDownEvent, MouseButton,
-    MouseDownEvent, ParentElement as _, Role, SharedString, Window, div, prelude::*, px, relative,
-    uniform_list,
+    MouseDownEvent, ParentElement as _, Role, SharedString, UniformListScrollHandle, Window, div,
+    prelude::*, px, relative, uniform_list,
 };
-use gpui_base::{LayoutDirection, LogicalStyledExt as _};
+use gpui_base::{LayoutDirection, LogicalStyledExt as _, ScrollBounce};
 use gpui_component::scroll::ScrollableElement as _;
 use std::rc::Rc;
 
@@ -194,7 +194,9 @@ impl Explorer {
                 .min_h_0()
                 .on_key_down(cx.listener(Self::table_key))
                 .on_mouse_down_out(cx.listener(Self::pressed_elsewhere))
-                .child(
+                .child(ScrollBounce::new(
+                    "bounce",
+                    &self.table_scroll,
                     uniform_list(
                         "table-rows",
                         self.lines.len(),
@@ -210,7 +212,7 @@ impl Explorer {
                     )
                     .track_scroll(&self.table_scroll)
                     .size_full(),
-                )
+                ))
                 .vertical_scrollbar(&self.table_scroll),
         )
         .into_any_element()
@@ -495,7 +497,13 @@ impl Explorer {
                             .child(t(cx, key))
                             .into_any_element()
                     } else {
-                        uniform_list(
+                        let scroll = window
+                            .use_keyed_state(("column-scroll", place), cx, |_, _| {
+                                UniformListScrollHandle::new()
+                            })
+                            .read(cx)
+                            .clone();
+                        let rows = uniform_list(
                             ("column", place),
                             total,
                             cx.processor(move |this, range: std::ops::Range<usize>, _, cx| {
@@ -508,9 +516,10 @@ impl Explorer {
                                     .collect::<Vec<_>>()
                             }),
                         )
+                        .track_scroll(&scroll)
                         .flex_1()
-                        .min_h_0()
-                        .into_any_element()
+                        .min_h_0();
+                        ScrollBounce::new("bounce", &scroll, rows).into_any_element()
                     })
             })
             .collect();

@@ -20,7 +20,7 @@ use gpui::{
     MouseDownEvent, ParentElement as _, Role, SharedString, Stateful, Window, div, prelude::*, px,
     relative,
 };
-use gpui_base::{ElementExt as _, LogicalStyledExt as _};
+use gpui_base::{ElementExt as _, LogicalStyledExt as _, ScrollBounce};
 use gpui_component::scroll::ScrollableElement as _;
 use std::sync::Arc;
 
@@ -421,7 +421,7 @@ impl Explorer {
                 .relative()
                 .flex_1()
                 .min_h_0()
-                .child(list)
+                .child(ScrollBounce::new("bounce", &self.list_scroll, list))
                 .vertical_scrollbar(&self.list_scroll)
                 .into_any_element()
         }

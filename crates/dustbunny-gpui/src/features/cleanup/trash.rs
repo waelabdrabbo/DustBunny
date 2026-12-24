@@ -5,9 +5,9 @@ use super::removal::show_result;
 use crate::components::{
     Button, ButtonVariant, Checkbox, CleanupFailure, CleanupSummary, ConfirmRequest, EmptyState,
     Feedback, FeedbackPlace, FeedbackTone, IconButton, Illustration, LoadingShape, LoadingState,
-    Message, RowMarkSize, SearchField, SectionHeading, SelectionBar, TagTone, confirm, control,
-    icon, inline_feedback, row_feedback, row_mark, selection_mark, selection_summary, size_figure,
-    tag, toolbar, toolbar_skeleton,
+    Message, RowMarkSize, SearchField, SectionHeading, SelectionBar, TagTone, bouncing_list,
+    confirm, control, icon, inline_feedback, row_feedback, row_mark, selection_mark,
+    selection_summary, size_figure, tag, toolbar, toolbar_skeleton,
 };
 use crate::format::{ago, bytes, compact_path, count, ltr};
 use crate::i18n::{t, t_with};
@@ -766,7 +766,7 @@ impl Render for TrashPane {
                 .relative()
                 .flex_1()
                 .min_h_0()
-                .child(rows.size_full())
+                .child(bouncing_list(&self.rows, px(ROW_HEIGHT), rows.size_full()))
                 .vertical_scrollbar(&self.rows),
         };
         pane.child(

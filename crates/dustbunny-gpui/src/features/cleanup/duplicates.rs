@@ -6,9 +6,9 @@ use crate::components::{
     Button, ButtonVariant, Checkbox, Collapse, ConfirmRequest, DIALOG_LG, DIALOG_SM, DialogFrame,
     DisclosureChevron, EmptyState, Feedback, Hint, Hinted as _, IconButton, Illustration, Message,
     Modal, Notice, NoticeTone, NoticeVariant, RowMarkSize, Select, SelectOption, Switch, TagTone,
-    TextButton, confirm, context_menu, control, dialog_actions, dialog_body, dialog_content, icon,
-    open_modal, outcome_tone, progress_bar, reveal_label, row_feedback, row_mark, size_figure,
-    spinner, tag,
+    TextButton, bouncing_list, confirm, context_menu, control, dialog_actions, dialog_body,
+    dialog_content, icon, open_modal, outcome_tone, progress_bar, reveal_label, row_feedback,
+    row_mark, size_figure, spinner, tag,
 };
 use crate::features::parts::picture;
 use crate::features::scan::preview_paths;
@@ -44,6 +44,7 @@ use std::sync::Arc;
 
 const THUMBNAIL_PX: u32 = 160;
 const THUMBNAILS: usize = 256;
+const GROUP_HEIGHT: f32 = 56.;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Busy {
@@ -1006,7 +1007,11 @@ impl CleanupPanel {
             .flex_1()
             .min_h_0()
             .on_key_down(cx.listener(Self::group_key))
-            .child(rows.size_full())
+            .child(bouncing_list(
+                &self.duplicates.rows,
+                px(GROUP_HEIGHT),
+                rows.size_full(),
+            ))
             .vertical_scrollbar(&self.duplicates.rows)
             .into_any_element()
     }
@@ -1052,7 +1057,7 @@ impl CleanupPanel {
             .accessibility_label(name.clone())
             .aria_expanded(open)
             .w_full()
-            .h(px(56.))
+            .h(px(GROUP_HEIGHT))
             .flex_row_dir(cx)
             .items_center()
             .gap(px(12.))

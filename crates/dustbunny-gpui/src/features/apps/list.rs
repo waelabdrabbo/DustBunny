@@ -5,8 +5,8 @@ use crate::components::{
     DeleteReview, DisclosureChevron, EmptyState, Feedback, FeedbackTone, Hint, Hinted as _,
     IconButton, Illustration, LoadingShape, LoadingState, Message, Notice, NoticeTone,
     NoticeVariant, OtherAction, ReviewGroup, ReviewItem, ReviewSummary, SearchField, Segment,
-    SegmentedControl, Select, SelectOption, SelectionBar, TagTone, confirm, control, icon,
-    mode_label, open_modal, retry_action, reveal_label, review_summary, row_feedback,
+    SegmentedControl, Select, SelectOption, SelectionBar, TagTone, bouncing_list, confirm, control,
+    icon, mode_label, open_modal, retry_action, reveal_label, review_summary, row_feedback,
     selection_summary, spinner, tag, toolbar, toolbar_skeleton,
 };
 use crate::features::cleanup::{failures, safety_name};
@@ -45,6 +45,7 @@ const REFRESH: &str = "apps.refresh";
 const LARGE_APP: u64 = 500 * 1024 * 1024;
 const UNUSED_SECONDS: i64 = 90 * 24 * 60 * 60;
 const STACKED: usize = 4;
+const ROW_HEIGHT: f32 = 62.;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Sort {
@@ -907,7 +908,7 @@ impl AppsList {
             .aria_expanded(open)
             .flex_1()
             .min_w_0()
-            .min_h(px(62.))
+            .min_h(px(ROW_HEIGHT))
             .py(px(10.))
             .flex_row_dir(cx)
             .items_center()
@@ -1613,13 +1614,15 @@ impl Render for AppsList {
                 .relative()
                 .flex_1()
                 .min_h_0()
-                .child(
+                .child(bouncing_list(
+                    &self.rows,
+                    px(ROW_HEIGHT),
                     list(
                         self.rows.clone(),
                         cx.processor(|this, index, window, cx| this.row(index, window, cx)),
                     )
                     .size_full(),
-                )
+                ))
                 .vertical_scrollbar(&self.rows)
         };
         card.child(self.head(cx))

@@ -29,7 +29,7 @@ use gpui::{
     IntoElement, KeystrokeEvent, Pixels, Render, Role, ScrollHandle, SharedString, Stateful,
     Subscription, Task, Window, div, prelude::*, px,
 };
-use gpui_base::{ElementExt as _, LogicalStyledExt as _};
+use gpui_base::{ElementExt as _, LogicalStyledExt as _, ScrollBounce};
 use gpui_component::WindowExt as _;
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
@@ -820,7 +820,9 @@ impl SearchView {
             .flex_auto()
             .min_h_0()
             .max_h(px(320.))
-            .child(
+            .child(ScrollBounce::new(
+                "bounce",
+                &self.scroll,
                 self.list(t(cx, "search.quickActions"))
                     .size_full()
                     .pb(px(8.))
@@ -832,7 +834,7 @@ impl SearchView {
                                 .illustration(Illustration::SearchEmpty),
                         )
                     }),
-            )
+            ))
             .vertical_scrollbar(&self.scroll)
             .into_any_element()
     }
@@ -994,7 +996,9 @@ impl SearchView {
                 .relative()
                 .flex_auto()
                 .min_h_0()
-                .child(
+                .child(ScrollBounce::new(
+                    "bounce",
+                    &self.scroll,
                     self.list(t(cx, "common.search"))
                         .size_full()
                         .child(
@@ -1013,7 +1017,7 @@ impl SearchView {
                             }
                             this.child(empty)
                         }),
-                )
+                ))
                 .vertical_scrollbar(&self.scroll)
                 .into_any_element(),
         )

@@ -37,7 +37,7 @@ use gpui::{
     IntoElement, ParentElement as _, Render, Role, ScrollHandle, SharedString, Subscription, Task,
     WeakEntity, Window, div, prelude::*, px, relative,
 };
-use gpui_base::LogicalStyledExt as _;
+use gpui_base::{LogicalStyledExt as _, ScrollBounce};
 use gpui_component::WindowExt as _;
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
@@ -1188,14 +1188,16 @@ impl DebloatPage {
                     .relative()
                     .flex_1()
                     .min_h_0()
-                    .child(
+                    .child(ScrollBounce::new(
+                        "bounce",
+                        &self.list,
                         div()
                             .id("debloat-scroll")
                             .size_full()
                             .overflow_y_scroll()
                             .track_scroll(&self.list)
                             .child(body),
-                    )
+                    ))
                     .vertical_scrollbar(&self.list),
             )
             .children(card_feedback(&self.feedback, PLAN, cx))

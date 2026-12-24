@@ -376,7 +376,10 @@ fn handle_actions(cx: &mut App) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::{KeyUpEvent, Keystroke, Modifiers, TestAppContext, VisualTestContext, px};
+    use gpui::{
+        KeyUpEvent, Keystroke, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
+        VisualTestContext, point, px, size,
+    };
 
     fn launch(name: &str, settings: Settings, cx: &mut TestAppContext) -> DataPaths {
         let dir =
@@ -414,6 +417,40 @@ mod tests {
 
         click("nav.status", &mut cx);
         assert_eq!(UiState::load(&paths.root).last_route, Route::Status);
+        std::fs::remove_dir_all(&paths.root).unwrap();
+    }
+
+    #[gpui::test]
+    fn settings_scroll_and_stretch_past_the_top_only_on_macos(cx: &mut TestAppContext) {
+        let paths = launch("bounce", Settings::default(), cx);
+        let window = cx.windows()[0];
+        let mut cx = VisualTestContext::from_window(window, cx);
+        cx.simulate_resize(size(px(900.), px(420.)));
+        cx.update(|window, cx| {
+            cx.set_reduce_motion(true);
+            settings::open(Section::General, window, cx);
+        });
+        cx.run_until_parked();
+        let rest = cx.debug_bounds("theme-0").unwrap();
+        let swipe = |delta: f32, touch_phase, cx: &mut VisualTestContext| {
+            cx.simulate_event(ScrollEvent {
+                position: rest.center(),
+                delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+                touch_phase,
+                ..ScrollEvent::default()
+            });
+            cx.debug_bounds("theme-0").unwrap().top() - rest.top()
+        };
+
+        swipe(0., TouchPhase::Started, &mut cx);
+        assert_eq!(swipe(200., TouchPhase::Moved, &mut cx), px(0.));
+        assert_eq!(swipe(-20., TouchPhase::Moved, &mut cx), px(-20.));
+        assert_eq!(swipe(20., TouchPhase::Moved, &mut cx), px(0.));
+
+        cx.update(|_, cx| cx.set_reduce_motion(false));
+        swipe(0., TouchPhase::Started, &mut cx);
+        let stretch = swipe(200., TouchPhase::Moved, &mut cx);
+        assert_eq!(stretch > px(0.), cfg!(target_os = "macos"));
         std::fs::remove_dir_all(&paths.root).unwrap();
     }
 

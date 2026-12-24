@@ -4,11 +4,12 @@ use crate::theme::{
     RADIUS_XS, tokens,
 };
 use gpui::{
-    AnyElement, App, CursorStyle, Div, ElementId, FontWeight, IntoElement, KeyDownEvent,
-    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels, RenderOnce,
-    Role, SharedString, Stateful, Styled, Window, canvas, div, prelude::*, px, relative,
+    AnyElement, App, CursorStyle, Div, ElementId, FontWeight, IntoElement, KeyDownEvent, List,
+    ListState, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, ParentElement, Pixels,
+    RenderOnce, Role, SharedString, Stateful, Styled, Window, canvas, div, prelude::*, px,
+    relative,
 };
-use gpui_base::{LayoutDirection, LogicalStyledExt as _};
+use gpui_base::{LayoutDirection, LogicalStyledExt as _, ScrollBounce};
 use std::rc::Rc;
 
 fn micro(text: impl Into<SharedString>, cx: &App) -> Div {
@@ -16,6 +17,14 @@ fn micro(text: impl Into<SharedString>, cx: &App) -> Div {
         .text_size(FS_MICRO)
         .text_color(tokens(cx).muted)
         .child(text.into())
+}
+
+/// A list that bounces at its ends. A list forgets the height of rows it has not
+/// drawn when its width changes, and the bounce would take that for the end, so
+/// every render gives them `row` again.
+pub fn bouncing_list(state: &ListState, row: Pixels, rows: List) -> impl IntoElement {
+    let state = state.clone().with_uniform_item_height(row);
+    ScrollBounce::new("bounce", &state, rows)
 }
 
 /// Equal cards in rows, first card at the edge the text starts from.
@@ -777,7 +786,48 @@ impl RenderOnce for SplitResizer {
 
 #[cfg(test)]
 mod tests {
-    use super::resized;
+    use super::{bouncing_list, resized};
+    use gpui::{
+        Context, IntoElement, ListAlignment, ListState, Render, ScrollDelta, ScrollEvent,
+        TestAppContext, TouchPhase, Window, div, list, point, prelude::*, px, size,
+    };
+
+    struct Rows(ListState);
+
+    impl Render for Rows {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let rows = list(self.0.clone(), |index, _, _| {
+                let height = if index % 5 == 0 { 90. } else { 62. };
+                div().h(px(height)).w_full().into_any_element()
+            });
+            let rows = bouncing_list(&self.0, px(62.), rows.size_full());
+            div().size_full().child(rows)
+        }
+    }
+
+    #[gpui::test]
+    fn one_swipe_goes_past_the_rows_drawn_so_far(cx: &mut TestAppContext) {
+        let rows = ListState::new(500, ListAlignment::Top, px(300.));
+        let (_, cx) = cx.add_window_view(|_, _| Rows(rows.clone()));
+        let swipe = |delta: f32, touch_phase| ScrollEvent {
+            position: point(px(200.), px(200.)),
+            delta: ScrollDelta::Pixels(point(px(0.), px(delta))),
+            touch_phase,
+            ..ScrollEvent::default()
+        };
+        for (width, packets, least) in [(600., 10, 80), (700., 10, 160), (700., 100, 490)] {
+            cx.simulate_resize(size(px(width), px(400.)));
+            cx.run_until_parked();
+            cx.simulate_event(swipe(0., TouchPhase::Started));
+            cx.simulate_event(swipe(-40., TouchPhase::Moved));
+            for _ in 0..packets {
+                cx.simulate_event(swipe(-600., TouchPhase::Moved));
+            }
+            cx.simulate_event(swipe(0., TouchPhase::Ended));
+            let row = rows.logical_scroll_top().item_ix;
+            assert!(row >= least, "stopped at row {row}, before {least}");
+        }
+    }
 
     #[test]
     fn the_splitter_moves_by_keys_within_its_range() {

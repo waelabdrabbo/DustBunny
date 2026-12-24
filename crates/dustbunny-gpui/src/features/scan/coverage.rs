@@ -25,7 +25,7 @@ use gpui::{
     IntoElement, ParentElement as _, PathBuilder, Pixels, Render, Role, ScrollHandle, SharedString,
     Window, canvas, div, point, prelude::*, px,
 };
-use gpui_base::LogicalStyledExt as _;
+use gpui_base::{LogicalStyledExt as _, ScrollBounce};
 use gpui_component::WindowExt as _;
 use gpui_component::scroll::ScrollableElement as _;
 use std::collections::HashMap;
@@ -956,7 +956,7 @@ impl Render for CoveragePanel {
             div()
                 .relative()
                 .size_full()
-                .child(panel)
+                .child(ScrollBounce::new("bounce", &self.scroll, panel))
                 .vertical_scrollbar(&self.scroll)
                 .into_any_element()
         } else {

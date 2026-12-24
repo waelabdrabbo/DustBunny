@@ -16,7 +16,7 @@ use gpui::{
     AnyElement, App, Context, Div, Entity, FontWeight, IntoElement, ListSizingBehavior, Pixels,
     Render, Role, SharedString, Styled, Task, Window, div, prelude::*, px, relative, uniform_list,
 };
-use gpui_base::{LayoutDirection, LogicalStyledExt as _};
+use gpui_base::{LayoutDirection, LogicalStyledExt as _, ScrollBounce};
 use gpui_component::WindowExt as _;
 use gpui_component::scroll::ScrollableElement as _;
 use std::{collections::HashSet, rc::Rc, time::Duration};
@@ -228,7 +228,9 @@ impl RenderOnce for ReviewList {
             .min_h_0()
             .rounded(RADIUS_SM)
             .overflow_hidden()
-            .child(
+            .child(ScrollBounce::new(
+                "bounce",
+                &scroll,
                 uniform_list("review-list", items.len(), move |range, _, cx| {
                     range
                         .map(|index| review_row(&items[index], on_remove.clone(), locked, cx))
@@ -237,7 +239,7 @@ impl RenderOnce for ReviewList {
                 .track_scroll(&scroll)
                 .with_sizing_behavior(ListSizingBehavior::Infer)
                 .size_full(),
-            )
+            ))
             .vertical_scrollbar(&scroll)
     }
 }
