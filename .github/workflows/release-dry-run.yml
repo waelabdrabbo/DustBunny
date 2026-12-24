@@ -14,6 +14,10 @@ on:
       - "src-tauri/linux.metainfo.xml.in"
       - "src-tauri/tauri*.conf.json"
       - "src-tauri/Cargo.toml"
+      - "scripts/bundle-native.mjs"
+      - "crates/dustbunny-gpui/tauri*.conf.json"
+      - "crates/dustbunny-gpui/build.rs"
+      - "crates/dustbunny-gpui/Cargo.toml"
       - "Cargo.lock"
       - "package.json"
       - "pnpm-lock.yaml"
@@ -30,6 +34,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
+        app: [tauri, native]
+        os: [macos-26, ubuntu-22.04, windows-latest]
         include:
           - os: macos-26
             args: "--target universal-apple-darwin --bundles app,dmg"
@@ -44,14 +50,14 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf libssl-dev libgtk-3-dev libayatana-appindicator3-dev zsync
+          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf libssl-dev libgtk-3-dev libayatana-appindicator3-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev zsync
       - uses: dtolnay/rust-toolchain@stable
       - name: macOS targets
         if: runner.os == 'macOS'
         run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
       - uses: Swatinem/rust-cache@v2
         with:
-          key: release
+          key: release-${{ matrix.app }}
       - uses: pnpm/action-setup@v6
         with:
           version: 12.6.0
@@ -64,11 +70,11 @@ jobs:
         shell: bash
         env:
           UPDATE_INFORMATION: "gh-releases-zsync|waelabdrabbo|DustBunny|latest|DustBunny_*_amd64.AppImage.zsync"
-        run: pnpm tauri build ${{ matrix.args }} --config '{"bundle":{"createUpdaterArtifacts":false}}'
+        run: ${{ matrix.app == 'native' && 'node scripts/bundle-native.mjs' || 'pnpm tauri build' }} ${{ matrix.args }} --config '{"bundle":{"createUpdaterArtifacts":false}}'
       - name: Verify AppImage metadata
         if: runner.os == 'Linux'
         run: |
-          mv src-tauri/*.AppImage.zsync target/release/bundle/appimage/
+          mv ${{ matrix.app == 'native' && 'crates/dustbunny-gpui' || 'src-tauri' }}/*.AppImage.zsync target/release/bundle/appimage/
           node scripts/verify-appimage.mjs
       - name: Verify macOS SDK
         if: runner.os == 'macOS'

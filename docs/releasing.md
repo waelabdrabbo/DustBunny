@@ -2,13 +2,13 @@
 
 Five GitHub Actions workflows live in `.github/workflows`, and `.github/dependabot.yml` keeps the actions and dependencies current with monthly grouped PRs.
 
-| Workflow              | Runs on                                                                                                    | Does                                                                                                         |
-| --------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `ci.yml`              | pushes to `main`, every PR                                                                                 | frontend checks, Rust fmt/clippy/test and an app build on macOS, Linux and Windows, a CLI smoke test         |
-| `release.yml`         | a pushed `v*` tag                                                                                          | checks the tag against the app version, runs `ci.yml`, opens a draft release, builds and uploads the bundles |
-| `release-dry-run.yml` | the 1st of each month, a manual run, PRs touching the release workflow, app config or dependency manifests | builds the same bundles unsigned and uploads nothing, so a broken release build shows up before a tag        |
-| `homebrew.yml`        | a published (non-pre) release, or a manual run                                                             | writes `Casks/dustbunny.rb` in `waelabdrabbo/homebrew-tap` with the universal DMG's checksum                 |
-| `winget.yml`          | a published (non-pre) release, or a manual run                                                             | opens a pull request on `microsoft/winget-pkgs` for `WaelAbdrabbo.DustBunny` with the NSIS installer         |
+| Workflow              | Runs on                                                                                                    | Does                                                                                                                                        |
+| --------------------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ci.yml`              | pushes to `main`, every PR                                                                                 | frontend checks, Rust fmt/clippy/test and an app build on macOS, Linux and Windows, a CLI smoke test                                        |
+| `release.yml`         | a pushed `v*` tag                                                                                          | checks the tag against the app version, runs `ci.yml`, opens a draft release, builds and uploads the bundles                                |
+| `release-dry-run.yml` | the 1st of each month, a manual run, PRs touching the release workflow, app config or dependency manifests | builds the same bundles unsigned, for the shipping and the native app, and uploads nothing, so a broken release build shows up before a tag |
+| `homebrew.yml`        | a published (non-pre) release, or a manual run                                                             | writes `Casks/dustbunny.rb` in `waelabdrabbo/homebrew-tap` with the universal DMG's checksum                                                |
+| `winget.yml`          | a published (non-pre) release, or a manual run                                                             | opens a pull request on `microsoft/winget-pkgs` for `WaelAbdrabbo.DustBunny` with the NSIS installer                                        |
 
 ## Cutting a release
 
@@ -73,6 +73,17 @@ Each submission is still reviewed by the WinGet maintainers before it reaches us
 ## Windows and Linux
 
 The Windows installer is not code-signed. Installs through WinGet usually avoid the SmartScreen prompt, while a browser download shows it (More info → Run anyway) until the installer builds reputation. SignPath Foundation offers free signing for open-source projects once the repository is public with a release history. Linux bundles need no signing.
+
+## Native app bundles
+
+`node scripts/bundle-native.mjs` takes the arguments of `tauri build`. It builds `crates/dustbunny-gpui`, names the binary `dustbunny`, and hands it to `tauri bundle` with the config in that crate, so the identifier, installers, signatures and `latest.json` stay the ones installed copies expect. To release the native app instead of the Tauri one, give the `tauri-action` step of `release.yml` these inputs, and install `libxkbcommon-x11-dev libwayland-dev libfontconfig-dev` on Linux:
+
+```yaml
+projectPath: crates/dustbunny-gpui
+tauriScript: node ../../scripts/bundle-native.mjs
+```
+
+The Tauri bundler always lists `libwebkit2gtk-4.1-0` and `libgtk-3-0` as dependencies of the `.deb`, although the native app uses neither.
 
 ## AppImage update metadata
 

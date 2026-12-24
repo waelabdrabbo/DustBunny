@@ -6,6 +6,7 @@ test-results
 playwright-report
 coverage
 .cargo-home
+vendor
 pnpm-lock.yaml
 Cargo.lock
 src-tauri/icons

@@ -144,6 +144,58 @@ fn compile(clauses: &[FilterClause]) -> Vec<Compiled> {
         .collect()
 }
 
+/// Clauses made ready to test many entries.
+pub struct Matcher(Vec<Compiled>);
+
+impl Matcher {
+    pub fn new(clauses: &[FilterClause]) -> Self {
+        Self(compile(clauses))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    fn names_folders(&self) -> bool {
+        self.0
+            .iter()
+            .any(|clause| matches!(clause, Compiled::Name { negated: false, .. }))
+    }
+
+    /// Whether an entry passes every clause on its own name, size and age.
+    pub fn matches(&self, name: &str, bytes: u64, mtime: i64, now_secs: i64) -> bool {
+        let lower = name.to_lowercase();
+        self.0.iter().all(|clause| match clause {
+            Compiled::Name { negated, matcher } => matcher.is_match(name, &lower) != *negated,
+            Compiled::Size {
+                negated,
+                op,
+                bytes: target,
+            } => op.holds(bytes, *target) != *negated,
+            Compiled::Age {
+                negated,
+                op,
+                seconds,
+            } => {
+                let matched =
+                    mtime > 0 && op.holds(now_secs.saturating_sub(mtime).max(0) as u64, *seconds);
+                matched != *negated
+            }
+        })
+    }
+
+    /// Whether a negated name rules out a folder with everything in it.
+    pub fn excludes(&self, folder: &str) -> bool {
+        self.0.iter().any(|clause| match clause {
+            Compiled::Name {
+                negated: true,
+                matcher,
+            } => matcher.is_match(folder, &folder.to_lowercase()),
+            _ => false,
+        })
+    }
+}
+
 /// The direct children of `focus` that pass every clause on their own name,
 /// size, or age. This is the folder listing's filter, so it stays a single
 /// level; a folder that only holds matches is not listed.
@@ -154,9 +206,8 @@ pub fn matched_children(
     metric: FilterMetric,
     now_secs: i64,
 ) -> Vec<NodeId> {
-    let compiled = compile(clauses);
-    if compiled.is_empty() || focus as usize >= tree.nodes.len() || tree.nodes[focus as usize].dead
-    {
+    let matcher = Matcher::new(clauses);
+    if matcher.is_empty() || focus as usize >= tree.nodes.len() || tree.nodes[focus as usize].dead {
         return Vec::new();
     }
     let bytes_of = |id: NodeId| {
@@ -174,21 +225,7 @@ pub fn matched_children(
             if node.dead {
                 return false;
             }
-            let name = tree.name(id);
-            let lower = name.to_lowercase();
-            compiled.iter().all(|clause| match clause {
-                Compiled::Name { negated, matcher } => matcher.is_match(&name, &lower) != *negated,
-                Compiled::Size { negated, op, bytes } => op.holds(bytes_of(id), *bytes) != *negated,
-                Compiled::Age {
-                    negated,
-                    op,
-                    seconds,
-                } => {
-                    let matched = node.mtime > 0
-                        && op.holds(now_secs.saturating_sub(node.mtime).max(0) as u64, *seconds);
-                    matched != *negated
-                }
-            })
+            matcher.matches(&tree.name(id), bytes_of(id), node.mtime, now_secs)
         })
         .collect()
 }
@@ -206,10 +243,8 @@ pub fn filter_subtree(
     limit: usize,
     posix_paths: bool,
 ) -> FilterResponse {
-    let compiled = compile(clauses);
-    let names_folders = compiled
-        .iter()
-        .any(|clause| matches!(clause, Compiled::Name { negated: false, .. }));
+    let matcher = Matcher::new(clauses);
+    let names_folders = matcher.names_folders();
     let bytes_of = |id: NodeId| {
         let node = &tree.nodes[id as usize];
         match metric {
@@ -234,17 +269,8 @@ pub fn filter_subtree(
             continue;
         }
         let name = tree.name(id);
-        let lower = name.to_lowercase();
         let is_dir = node.kind == EntryKind::Directory;
-        if is_dir
-            && compiled.iter().any(|clause| match clause {
-                Compiled::Name {
-                    negated: true,
-                    matcher,
-                } => matcher.is_match(&name, &lower),
-                _ => false,
-            })
-        {
+        if is_dir && matcher.excludes(&name) {
             continue;
         }
         if is_dir {
@@ -254,24 +280,7 @@ pub fn filter_subtree(
             continue;
         }
         let bytes = bytes_of(id);
-        let passes = compiled.iter().all(|clause| match clause {
-            Compiled::Name { negated, matcher } => matcher.is_match(&name, &lower) != *negated,
-            Compiled::Size {
-                negated,
-                op,
-                bytes: target,
-            } => op.holds(bytes, *target) != *negated,
-            Compiled::Age {
-                negated,
-                op,
-                seconds,
-            } => {
-                let matched = node.mtime > 0
-                    && op.holds(now_secs.saturating_sub(node.mtime).max(0) as u64, *seconds);
-                matched != *negated
-            }
-        });
-        if !passes {
+        if !matcher.matches(&name, bytes, node.mtime, now_secs) {
             continue;
         }
         total_matched += 1;
