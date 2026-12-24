@@ -1,3 +1,6 @@
+#[cfg(test)]
+mod copy_rules;
+
 use gpui::{App, Global, SharedString};
 use gpui_base::LayoutDirection;
 use std::collections::HashMap;

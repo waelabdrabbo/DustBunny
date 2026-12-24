@@ -23,11 +23,10 @@ jobs:
         shell: bash
         run: |
           tag="${GITHUB_REF_NAME#v}"
-          pkg=$(node -p "require('./package.json').version")
           cargo=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' Cargo.toml)
-          echo "tag=$tag package.json=$pkg Cargo.toml=$cargo"
-          if [ "$tag" != "$pkg" ] || [ "$tag" != "$cargo" ]; then
-            echo "::error::Tag v$tag does not match the versions in package.json and Cargo.toml"
+          echo "tag=$tag Cargo.toml=$cargo"
+          if [ "$tag" != "$cargo" ]; then
+            echo "::error::Tag v$tag does not match the version in Cargo.toml"
             exit 1
           fi
           echo "version=$tag" >> "$GITHUB_OUTPUT"
@@ -42,15 +41,11 @@ jobs:
     permissions:
       contents: write
     outputs:
-      release_id: ${{ steps.draft.outputs.id }}
       notes: ${{ steps.notes.outputs.notes }}
     steps:
       - uses: actions/checkout@v7
-        with:
-          sparse-checkout: scripts/release-notes.mjs
-          sparse-checkout-cone-mode: false
-      - id: draft
-        env:
+      - uses: dtolnay/rust-toolchain@stable
+      - env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
@@ -68,14 +63,13 @@ jobs:
               -F generate_release_notes=true \
               --jq .id)
           fi
-          echo "id=$id" >> "$GITHUB_OUTPUT"
       - id: notes
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ github.ref_name }}
         run: |
           notes=$(gh api "repos/$GITHUB_REPOSITORY/releases/generate-notes" \
-            -f tag_name="$TAG" --jq .body | node scripts/release-notes.mjs)
+            -f tag_name="$TAG" --jq .body | cargo xtask release-notes)
           printf '%s\n' "$notes"
           {
             echo "notes<<DUSTBUNNY_NOTES_EOF"
@@ -104,7 +98,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev patchelf libssl-dev libgtk-3-dev libayatana-appindicator3-dev libxkbcommon-x11-dev libwayland-dev libfontconfig-dev zsync
+          sudo apt-get install -y libxkbcommon-x11-dev libwayland-dev libfontconfig-dev patchelf zsync
       - uses: dtolnay/rust-toolchain@stable
       - name: macOS targets
         if: runner.os == 'macOS'
@@ -112,18 +106,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: release
-      - uses: pnpm/action-setup@v6
-        with:
-          version: 12.6.0
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
       - name: Check signing secrets
         shell: bash
         env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
@@ -131,7 +117,7 @@ jobs:
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
         run: |
-          required=(TAURI_SIGNING_PRIVATE_KEY)
+          required=(CARGO_PACKAGER_SIGN_PRIVATE_KEY)
           if [ "$RUNNER_OS" = "macOS" ]; then
             required+=(APPLE_CERTIFICATE APPLE_CERTIFICATE_PASSWORD APPLE_SIGNING_IDENTITY APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID)
           fi
@@ -143,32 +129,23 @@ jobs:
             fi
           done
           exit $missing
-      - uses: tauri-apps/tauri-action@v1
+      - name: Build signed bundles
+        shell: bash
         env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          CARGO_PACKAGER_SIGN_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           APPLE_CERTIFICATE: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE || '' }}
           APPLE_CERTIFICATE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_CERTIFICATE_PASSWORD || '' }}
           APPLE_SIGNING_IDENTITY: ${{ runner.os == 'macOS' && secrets.APPLE_SIGNING_IDENTITY || '' }}
           APPLE_ID: ${{ runner.os == 'macOS' && secrets.APPLE_ID || '' }}
           APPLE_PASSWORD: ${{ runner.os == 'macOS' && secrets.APPLE_PASSWORD || '' }}
           APPLE_TEAM_ID: ${{ runner.os == 'macOS' && secrets.APPLE_TEAM_ID || '' }}
-          UPDATE_INFORMATION: "gh-releases-zsync|waelabdrabbo|DustBunny|latest|DustBunny_*_amd64.AppImage.zsync"
-        with:
-          projectPath: crates/dustbunny-gpui
-          tauriScript: node ../../scripts/bundle-native.mjs
-          releaseId: ${{ needs.draft.outputs.release_id }}
-          tagName: ${{ github.ref_name }}
-          releaseBody: ${{ needs.draft.outputs.notes }}
-          releaseDraft: true
-          updaterJsonPreferNsis: true
-          retryAttempts: 1
-          args: ${{ matrix.args }}
+          UPDATE_INFORMATION: ${{ runner.os == 'Linux' && 'gh-releases-zsync|waelabdrabbo|DustBunny|latest|DustBunny_*_amd64.AppImage.zsync' || '' }}
+        run: cargo xtask bundle ${{ matrix.args }}
       - name: Verify macOS SDK
         if: runner.os == 'macOS'
         run: |
-          app=$(find target/universal-apple-darwin/release/bundle/macos -maxdepth 1 -name '*.app' | head -1)
+          app=target/universal-apple-darwin/release/bundle/DustBunny.app
           for arch in arm64 x86_64; do
             sdk=$(vtool -arch "$arch" -show-build "$app/Contents/MacOS/dustbunny" | awk '$1 == "sdk" { print $2 }')
             echo "$arch linked against macOS SDK $sdk"
@@ -180,36 +157,55 @@ jobs:
       - name: Verify notarization
         if: runner.os == 'macOS'
         run: |
-          app=$(find target/universal-apple-darwin/release/bundle/macos -maxdepth 1 -name '*.app' | head -1)
-          dmg=$(find target/universal-apple-darwin/release/bundle/dmg -maxdepth 1 -name '*.dmg' | head -1)
+          app=target/universal-apple-darwin/release/bundle/DustBunny.app
           codesign --verify --deep --strict --verbose=2 "$app"
           spctl --assess --type execute --verbose "$app"
           xcrun stapler validate "$app"
-          echo "Built $dmg"
       - name: Verify AppImage metadata
         if: runner.os == 'Linux'
-        run: |
-          mv crates/dustbunny-gpui/*.AppImage.zsync target/release/bundle/appimage/
-          node scripts/verify-appimage.mjs
-      - name: Upload versionless installers
+        run: cargo xtask verify-appimage
+      - name: Upload bundles
         shell: bash
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           stage="$RUNNER_TEMP/stable"
           mkdir -p "$stage"
+          bundle=target/release/bundle
+          if [ "$RUNNER_OS" = "macOS" ]; then
+            bundle=target/universal-apple-darwin/release/bundle
+          fi
+          cp "$bundle"/DustBunny_* "$stage/"
           case "$RUNNER_OS" in
             macOS)
-              cp target/universal-apple-darwin/release/bundle/dmg/*.dmg "$stage/DustBunny-macos-universal.dmg"
+              cp "$bundle"/*.dmg "$stage/DustBunny-macos-universal.dmg"
               ;;
             Windows)
-              cp target/release/bundle/nsis/*-setup.exe "$stage/DustBunny-windows-x64-setup.exe"
+              cp "$bundle"/*-setup.exe "$stage/DustBunny-windows-x64-setup.exe"
               ;;
             Linux)
-              cp target/release/bundle/appimage/*.AppImage "$stage/DustBunny-x86_64.AppImage"
+              cp "$bundle"/*.AppImage "$stage/DustBunny-x86_64.AppImage"
               zsyncmake -u DustBunny-x86_64.AppImage "$stage/DustBunny-x86_64.AppImage"
-              cp target/release/bundle/appimage/*.AppImage.zsync "$stage/"
-              cp target/release/bundle/deb/*.deb "$stage/DustBunny-linux-amd64.deb"
+              cp "$bundle"/*.deb "$stage/DustBunny-linux-amd64.deb"
               ;;
           esac
           gh release upload "$GITHUB_REF_NAME" "$stage"/* --clobber --repo "$GITHUB_REPOSITORY"
+
+  feed:
+    needs: [draft, build]
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Publish latest.json
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          NOTES: ${{ needs.draft.outputs.notes }}
+        run: |
+          mkdir feed
+          gh release download "$GITHUB_REF_NAME" -R "$GITHUB_REPOSITORY" -p '*.sig' -D feed
+          cargo xtask update-feed feed \
+            "https://github.com/$GITHUB_REPOSITORY/releases/download/$GITHUB_REF_NAME"
+          gh release upload "$GITHUB_REF_NAME" feed/latest.json --clobber -R "$GITHUB_REPOSITORY"

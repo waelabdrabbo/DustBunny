@@ -117,7 +117,7 @@ body text, 4.5:1 for meta and status text, 3:1 for marks and focus), and the one
 
 ## Checking a change
 
-- `cargo test -p dustbunny-gpui` and `pnpm i18n:check`.
+- `cargo test -p dustbunny-gpui`, which also checks the copy.
 - `DUSTBUNNY_GALLERY=1 cargo run -p dustbunny-gpui` shows every shared control.
 - A change is finished when the page, in dark, light and Arabic, shows no border, no icon beside a
   label on an action, and no surface that has nothing to separate it from the one behind it.

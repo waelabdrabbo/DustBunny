@@ -6,8 +6,9 @@
 - Remote scans are read-only: `origin` comes from `ScanOrigin`, SSH auth is memory-only, and cloud scans use the external `rclone` binary. The desktop Remote scans dialog is in `crates/dustbunny-gpui/src/features/connections`.
 - `crates/dustbunny-cli` — clap CLI over core; `dustbunny-cli` is the development/test binary.
 - `crates/dustbunny-gpui` — the desktop app, built on `gpui` and `gpui-component`; `src/features` holds the pages, `src/components` the shared controls, `src/charts` the charts, `src/services` the blocking work behind them. The debug binary is `dustbunny-gpui`; the bundle script ships it as `dustbunny`, which also answers the CLI subcommands.
+- `crates/xtask` — packaging and release tasks, run as `cargo xtask <task>`: `bundle`, `update-feed`, `verify-appimage`, `release-notes`, `icons`.
 - `gpui`, `gpui_platform`, `gpui-component` and `gpui-base` are pinned exactly: look signatures up in the pinned source (`.cargo-home/registry/src/*/gpui-*`) before using them. `vendor/gpui_platform_apple` is the 0.3.0 crate with one changed line that puts Arabic marks above their letters on macOS, selected by `[patch.crates-io]`.
-- Linux AppImage metadata: `beforeBundleCommand` renders `crates/dustbunny-gpui/linux.desktop` from `linux.desktop.in` beside it, using the `package.json` version and `bundle.homepage`; the release workflows set `UPDATE_INFORMATION` (a `gh-releases-zsync` pointer) so appimagetool embeds it and writes the `.AppImage.zsync` that the upload step publishes. Linux bundles build on `ubuntu-22.04` for glibc compatibility, and the stable copy is `DustBunny-x86_64.AppImage` (never put "Linux" in an AppImage name). The same hook renders the AppStream `linux.metainfo.xml` from its `.in` template for both Linux bundles. `scripts/verify-appimage.mjs` checks the result on Linux.
+- Linux AppImage metadata: `cargo xtask bundle` renders `crates/dustbunny-gpui/linux.desktop` from `linux.desktop.in` beside it, using the workspace version and `homepage` in `packager.json`; the release workflows set `UPDATE_INFORMATION` (a `gh-releases-zsync` pointer) so appimagetool embeds it, and the task writes the `.AppImage.zsync` that the upload step publishes. Linux bundles build on `ubuntu-22.04` for glibc compatibility, and the stable copy is `DustBunny-x86_64.AppImage` (never put "Linux" in an AppImage name). It also renders the AppStream `linux.metainfo.xml` from its `.in` template for both Linux bundles. `cargo xtask verify-appimage` checks the result on Linux.
 - `crates/dustbunny-core/src/runtimes` — managed AI models, container engines, Xcode, and package caches. `probe` answers from `runtimes/size-cache.json` first (`SizeMode::Cached`), a background pass measures unknown stores and emits `runtimes-updated`, and a plan waits for a fully sized probe. The page and panel are `src/features/runtimes`.
 - `crates/dustbunny-core/src/system_status` — readings for the System status page (`crates/dustbunny-gpui/src/services/system_status.rs`, `src/features/status`). The page pulls samples and the service skips a hidden window; never add a background sampler. Sensors are read-only, need no administrator rights, and never install a driver; undocumented macOS sources stay in `sensors/macos.rs`. Zero is a valid fan speed. On macOS use `used_memory`, never `available_memory`, which counts active pages as available.
 - The global search shortcut summons a floating panel, not the main window: `crates/dustbunny-gpui/src/features/search/panel.rs` shows the search view on the Dust Index only and hands anything that needs the app to the main window. `dustbunny --quick-search` toggles it; on Wayland that command is what the user binds, since no app can grab a global key there.
@@ -19,8 +20,8 @@
 
 - Rust: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
 - Desktop: `cargo run -p dustbunny-gpui`; `DUSTBUNNY_GALLERY=1` opens the component gallery.
-- Text: `pnpm i18n:check`, `pnpm format:check`.
-- Installer: `node scripts/bundle-native.mjs --bundles app --config '{"bundle":{"createUpdaterArtifacts":false}}'` (see `docs/releasing.md`).
+- Text: `cargo test -p dustbunny-gpui i18n`.
+- Installer: `cargo xtask bundle --bundles app` (see `docs/releasing.md`).
 - CLI: `cargo run -p dustbunny-cli --bin dustbunny-cli -- <args>`.
 
 ## Environment trap
@@ -32,13 +33,13 @@ export CARGO_HOME="$PWD/.cargo-home"
 export PATH="$HOME/.cargo/bin:$PATH"
 ```
 
-Keep that Cargo home for every build. Cargo records the registry source path in its fingerprints, so builds under `~/.cargo` and `.cargo-home` invalidate each other and every flip recompiles the whole dependency tree. Let a full rebuild finish: an interrupted one leaves rustc temp files in `target/debug/deps`, and once that directory holds tens of thousands of entries it costs about 13 ms to enumerate each one (roughly 14 minutes per pass), so cargo, prettier, `find`, and `du` all look hung. Recover by moving `target` out of the repository and rebuilding once, uninterrupted.
+Keep that Cargo home for every build. Cargo records the registry source path in its fingerprints, so builds under `~/.cargo` and `.cargo-home` invalidate each other and every flip recompiles the whole dependency tree. Let a full rebuild finish: an interrupted one leaves rustc temp files in `target/debug/deps`, and once that directory holds tens of thousands of entries it costs about 13 ms to enumerate each one (roughly 14 minutes per pass), so cargo, `find`, and `du` all look hung. Recover by moving `target` out of the repository and rebuilding once, uninterrupted.
 
-`.cargo-home/`, `target/`, `dist/`, and `node_modules/` are ignored. Never search inside them.
+`.cargo-home/`, `target/` and `dist/` are ignored. Never search inside them.
 
 macOS has no `timeout`; the sandbox blocks `/bin/ps`. The system `python3` has no Pillow — use the bundled interpreter from `load_workspace_dependencies` for image measurements.
 
-Run the `pnpm` and `node` scripts on the system node, not the one `load_workspace_dependencies` reports: that binary is signed under a different Team ID, so `dlopen` refuses the native `@tauri-apps/cli` binding the bundler needs. Keep `$HOME/.cargo/bin` first on `PATH` and leave the bundled node out of it.
+Keep `$HOME/.cargo/bin` first on `PATH`.
 
 ## Testing data
 
@@ -84,12 +85,6 @@ Pick the cheapest layer that can observe the behavior.
 - Test the contract, not the implementation: a dialog traps focus and returns it, a splitter resizes from the keyboard.
 - Test deletes, debloat, startup changes and uninstalls on fixtures or a virtual machine, never on real files or settings without asking.
 
-## Formatting
-
-Prettier covers the scripts, workflows, JSON and docs. It is configured in `.prettierrc` (print width 80) and `.prettierignore`; `pnpm format:check` passes and CI enforces it.
-
-`.prettierignore` selects which files are formatted, not which directories are walked: `prettier --check .` still traverses `target/`, `.cargo-home/`, and `dist/`, so a pathological build directory stalls `pnpm format:check` even though none of its files are checked.
-
 ## Conventions
 
 - Every destructive path goes through `cleanup::validate_path_for_cleanup`; never delete a path a view hands over unchecked.
@@ -112,10 +107,11 @@ Prettier covers the scripts, workflows, JSON and docs. It is configured in `.pre
 - Every modal goes through `open_modal` with a `DialogFrame`, its button row in `dialog_actions`; a yes-or-no question is `confirm`.
 - Build UI from `src/components` before writing markup, and look there first: choices, waits, empty states, section heads, disclosure rows, review lists, selection bars, notices, tags, figures and preferences all have a control. A new shared pattern goes there, not into a feature.
 - Warnings and errors stay inline, with the control, row, section, dialog or page that owns them, until dismissed; a success shows in the shared bottom-center `Callout` and clears itself. Publish both through `Feedback` (`inline_feedback`, `row_feedback`).
-- UI strings belong in `locales/*.json`; run `pnpm i18n:check`.
+- UI strings belong in `locales/*.json`; run `cargo test -p dustbunny-gpui i18n`.
 - Snapshot/index formats are versioned; bump the format and document migrations.
 - macOS draws the legacy traffic lights (16pt, lower) for a binary linked below SDK 26 or run before macOS 26, so releases build on `macos-26` and `src/chrome.rs` measures the native button height to centre them in the title row.
 - Window chrome is `src/chrome.rs`. macOS keeps the native traffic lights. Windows and Linux have no native title bar: the app draws the caption buttons over a title row the page header shares, Segoe Fluent Icons (MDL2 Assets on Windows 10) on Windows and round GNOME-style ones on Linux. Drag regions are `drag_strip`. `window-state.json` and `ui-state.json` are per-machine UI state.
-- The macOS Liquid Glass icon is `icons/AppIcon.icon`, compiled to `icons/Assets.car` and referenced only from `tauri.macos.conf.json`; run `pnpm icons:car` after editing the document. `pnpm icons` exports the full-bleed `assets/icon-source.png` from that same document with Icon Composer's `ictool`, regenerates the cross-platform icons from it, and rebuilds `icon.icns` from an 824-in-1024 copy with a baked ambient shadow, because macOS 15 and earlier still use Apple's legacy icon grid. `bundle.icon` in `tauri.conf.json` stays the cross-platform list.
+- The macOS Liquid Glass icon is `icons/AppIcon.icon`, compiled to `icons/Assets.car` and added to the app only on macOS by `cargo xtask bundle`; run `cargo xtask icons` after editing the document. It also exports the full-bleed `assets/icon-source.png` from that same document with Icon Composer's `ictool`, regenerates the cross-platform icons from it, and rebuilds `icon.icns` from an 824-in-1024 copy with a baked ambient shadow, because macOS 15 and earlier still use Apple's legacy icon grid. `icons` in `packager.json` is the cross-platform list.
+- Interface icons are Phosphor SVGs in `crates/dustbunny-gpui/assets/icons`, named `<icon>-<weight>.svg`. Copy new ones from `assets/<weight>` in the `phosphor-icons/core` repository; regular files there have no weight in their name.
 - Update signing key is outside the repo (`~/.tauri/dustbunny-updater.key`); never commit it.
 - Quick Look peeks go through the shared `QLPreviewPanel` in `src/services/quick_look.rs`.

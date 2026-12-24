@@ -4,15 +4,19 @@
 
 ## Current setup
 
-- Public key: `PUBLIC_KEY` in `updater.rs`, repeated for the bundler in `crates/dustbunny-gpui/tauri.conf.json` → `plugins.updater.pubkey`.
+- Public key: `PUBLIC_KEY` in `updater.rs`.
 - Endpoint: a constant in `updater.rs` ( `https://github.com/waelabdrabbo/DustBunny/releases/latest/download/latest.json`).
-- Updater artifacts: `bundle.createUpdaterArtifacts = true`.
+- Updater artifacts: `cargo xtask bundle` signs them when `CARGO_PACKAGER_SIGN_PRIVATE_KEY` is set. The signature records the version, and the app refuses a package signed for another one.
 - The private key for this workspace was generated at `~/.tauri/dustbunny-updater.key` (no password) and must never be committed. Add its contents to the GitHub Actions secret `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if you set one).
-- Release workflow: `.github/workflows/release.yml` builds signed bundles into a draft GitHub Release and lets `tauri-action` upload `.sig` files and `latest.json`. See [releasing.md](releasing.md).
+- Release workflow: `.github/workflows/release.yml` uploads the signed bundles and their `.sig` files to a draft GitHub Release, then `cargo xtask update-feed` writes `latest.json` from those signatures. See [releasing.md](releasing.md).
 
 ## Publishing a release
 
 Follow [releasing.md](releasing.md): bump the version, push a `v*` tag, then publish the draft. Existing installations check at most once per day (or manually in Settings → Updates), download, verify, install, and relaunch.
+
+## Rehearsing an update
+
+`DUSTBUNNY_UPDATE_FEED` and `DUSTBUNNY_UPDATE_KEY` replace the feed address and the public key while compiling; a finished app ignores them. Generate a throwaway key with `target/packager/bin/cargo-packager signer generate`, build an old and a new version with both variables set, write the feed with `cargo xtask update-feed`, serve the folder on localhost, and update the old copy with a temporary `DUSTBUNNY_DATA_DIR`. Never set them for a release.
 
 ## Platform notes
 

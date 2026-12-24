@@ -22,7 +22,7 @@
     </ul>
   </description>
   <launchable type="desktop-id">DustBunny.desktop</launchable>
-  <icon type="stock">dustbunny</icon>
+  <icon type="stock">DustBunny</icon>
   <screenshots>
     <screenshot type="default">
       <caption>See what fills a folder in the sunburst view</caption>

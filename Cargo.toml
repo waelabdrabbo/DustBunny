@@ -3,6 +3,7 @@ members = [
   "crates/dustbunny-core",
   "crates/dustbunny-cli",
   "crates/dustbunny-gpui",
+  "crates/xtask",
 ]
 exclude = ["vendor"]
 resolver = "3"
@@ -24,6 +25,7 @@ time = { version = "0.3", features = ["formatting", "parsing", "serde", "macros"
 postcard = { version = "1", features = ["use-std"] }
 zstd = { version = "0.14", features = ["zstdmt"] }
 globset = "0.4"
+regex = "1"
 os_str_bytes = "7"
 sysinfo = "0.39"
 crossbeam-channel = "0.5"

@@ -1859,6 +1859,7 @@ dependencies = [
  "objc2-core-graphics",
  "objc2-foundation 0.3.2",
  "raw-window-handle",
+ "regex",
  "reqwest",
  "rustls",
  "semver",
@@ -9752,6 +9753,17 @@ name = "xmlwriter"
 version = "0.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ec7a2a501ed189703dba8b08142f057e887dfc4b2cc4db2d343ac6376ba3e0b9"
+
+[[package]]
+name = "xtask"
+version = "0.1.2"
+dependencies = [
+ "clap",
+ "regex",
+ "serde_json",
+ "tempfile",
+ "time",
+]
 
 [[package]]
 name = "xxhash-rust"

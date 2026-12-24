@@ -15,9 +15,18 @@ use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-const RELEASES: &str =
-    "https://github.com/waelabdrabbo/DustBunny/releases/latest/download/latest.json";
-const PUBLIC_KEY: &str = "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVDOTA5NjVBMTg3OTdFM0MKUldROGZua1lXcGFRN0NCNzh0a004Ti94b0F5VFVIT0M0TXRXaitYYlpSdjhYUW1XK3UwaGNDa3gK";
+// Both overrides are read when compiling, for rehearsing an update against a
+// local feed with a throwaway key; a finished app cannot be pointed elsewhere.
+const RELEASES: &str = match option_env!("DUSTBUNNY_UPDATE_FEED") {
+    Some(feed) => feed,
+    None => "https://github.com/waelabdrabbo/DustBunny/releases/latest/download/latest.json",
+};
+const PUBLIC_KEY: &str = match option_env!("DUSTBUNNY_UPDATE_KEY") {
+    Some(key) => key,
+    None => {
+        "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVDOTA5NjVBMTg3OTdFM0MKUldROGZua1lXcGFRN0NCNzh0a004Ti94b0F5VFVIT0M0TXRXaitYYlpSdjhYUW1XK3UwaGNDa3gK"
+    }
+};
 const REPORT_EVERY: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -87,7 +87,7 @@ Installed copies update themselves through the signed updater.
 
 ## Build and run
 
-Prerequisites: Rust stable (edition 2024) and your platform's native build tools: Xcode command-line tools, Visual Studio Build Tools with a Windows 11 SDK, or on Linux `libxkbcommon-x11-dev libwayland-dev libfontconfig-dev`. Node.js 24+ and pnpm 12+ are needed only for the text checks and the installers. Cloud-drive scans additionally use the external `rclone` binary; SSH scans have no external dependency.
+Prerequisites: Rust stable (edition 2024) and your platform's native build tools: Xcode command-line tools, Visual Studio Build Tools with a Windows 11 SDK, or on Linux `libxkbcommon-x11-dev libwayland-dev libfontconfig-dev`. Cloud-drive scans additionally use the external `rclone` binary; SSH scans have no external dependency.
 
 ```bash
 cargo run -p dustbunny-gpui       # desktop app
@@ -109,7 +109,6 @@ Useful checks:
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-pnpm i18n:check && pnpm format:check
 ```
 
 > In this environment Cargo's home is redirected to the workspace-local `.cargo-home` so the sandboxed build can write its registry cache. That directory is ignored by Git. On a normal developer machine use the default Cargo home.
@@ -139,7 +138,7 @@ Search syntax supports fuzzy name terms, quoted phrases, `ext:`, `type:`, `size:
 
 ## Self-update
 
-The updater public key is committed in `crates/dustbunny-gpui/src/services/updater.rs` and `crates/dustbunny-gpui/tauri.conf.json`. The endpoint, set in the same files, points at this repository's GitHub Releases `latest.json`. The private key was generated outside the repository at `~/.tauri/dustbunny-updater.key` for this workspace and must be stored in `TAURI_SIGNING_PRIVATE_KEY` (and its password if used) in CI. See [docs/updates.md](docs/updates.md).
+The updater public key is committed in `crates/dustbunny-gpui/src/services/updater.rs`. The endpoint, set in the same file, points at this repository's GitHub Releases `latest.json`. The private key was generated outside the repository at `~/.tauri/dustbunny-updater.key` for this workspace and must be stored in `TAURI_SIGNING_PRIVATE_KEY` (and its password if used) in CI. See [docs/updates.md](docs/updates.md).
 
 macOS production updates require a signed/notarized app; unsigned local builds can be blocked by Gatekeeper. Linux AppImage updates in place; deb/rpm installs may require elevation. Windows per-user NSIS installs are the smoothest update path.
 

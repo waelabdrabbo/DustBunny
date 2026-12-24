@@ -6,11 +6,9 @@
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-pnpm i18n:check
-pnpm format:check
 ```
 
-Rust tests cover tree aggregation, scanner fixtures, permission denial, hardlink dedupe, snapshot round-trip, search parsing/filtering/fuzzy, diff totals, cleanup detection/safety, and index persistence. The desktop app's tests cover formatting, plural forms and RTL direction, theme contrast, chart layout and hit maths, and whole pages driven through `gpui`'s test window.
+Rust tests cover tree aggregation, scanner fixtures, permission denial, hardlink dedupe, snapshot round-trip, search parsing/filtering/fuzzy, diff totals, cleanup detection/safety, and index persistence. The desktop app's tests cover formatting, the copy standard in both languages, plural forms and RTL direction, theme contrast, chart layout and hit maths, and whole pages driven through `gpui`'s test window.
 
 ## Performance benchmarks
 

@@ -1,0 +1,46 @@
+{
+  "productName": "DustBunny",
+  "identifier": "app.dustbunny.desktop",
+  "publisher": "dustbunny",
+  "authors": ["DustBunny contributors"],
+  "homepage": "https://github.com/waelabdrabbo/DustBunny",
+  "copyright": "Copyright © 2026 Wael Abdrabbo and DustBunny contributors",
+  "category": "Utility",
+  "description": "Explore storage, search files, manage apps, and optimize your system.",
+  "longDescription": "DustBunny is a local-first, cross-platform toolkit for your disk and system. Explore storage with live sunburst and treemap views, search files across the computer, compare scans over time, scan SSH servers and cloud drives, manage applications and developer runtimes, apply reversible system optimizations, and clean up with review first. Includes a command-line interface.",
+  "binaries": [{ "path": "dustbunny", "main": true }],
+  "icons": [
+    "icons/32x32.png",
+    "icons/64x64.png",
+    "icons/128x128.png",
+    "icons/128x128@2x.png",
+    "icons/icon.png",
+    "icons/icon.icns",
+    "icons/icon.ico"
+  ],
+  "macos": { "minimumSystemVersion": "12.0" },
+  "linux": { "desktopFileName": "DustBunny" },
+  "deb": {
+    "packageName": "dust-bunny",
+    "depends": [
+      "libc6",
+      "libfontconfig1",
+      "libfreetype6",
+      "libvulkan1",
+      "libwayland-client0",
+      "libxcb1",
+      "libxkbcommon0",
+      "libxkbcommon-x11-0"
+    ],
+    "desktopTemplate": "linux.desktop",
+    "files": {
+      "../../LICENSE": "/usr/share/doc/dust-bunny/copyright",
+      "linux.metainfo.xml": "/usr/share/metainfo/DustBunny.metainfo.xml"
+    }
+  },
+  "appimage": {
+    "files": {
+      "linux.metainfo.xml": "/usr/share/metainfo/DustBunny.metainfo.xml"
+    }
+  }
+}
