@@ -7,7 +7,6 @@ target/
 test-results/
 *.snap
 .cargo-home/
-crates/dustbunny-gpui/gen/
 crates/dustbunny-gpui/linux.desktop
 crates/dustbunny-gpui/linux.metainfo.xml
 crates/dustbunny-gpui/*.AppImage.zsync
