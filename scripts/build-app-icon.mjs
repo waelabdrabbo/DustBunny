@@ -5,8 +5,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 const root = new URL("..", import.meta.url).pathname;
-const document = join(root, "src-tauri/icons/AppIcon.icon");
-const output = join(root, "src-tauri/icons/Assets.car");
+const document = join(root, "crates/dustbunny-gpui/icons/AppIcon.icon");
+const output = join(root, "crates/dustbunny-gpui/icons/Assets.car");
 const work = mkdtempSync(join(tmpdir(), "dustbunny-icon-"));
 
 try {

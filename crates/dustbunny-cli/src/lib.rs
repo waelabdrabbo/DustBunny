@@ -76,7 +76,7 @@ pub enum Command {
     },
 }
 
-/// How the Tauri entry point decides whether it is being invoked as a CLI or a
+/// How the desktop entry point decides whether it is being invoked as a CLI or a
 /// desktop application. Unknown first arguments are left to the GUI so macOS
 /// Finder arguments (for example `-psn_...`) do not become usage errors.
 pub fn should_run_cli(args: &[OsString]) -> bool {

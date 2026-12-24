@@ -6,36 +6,11 @@
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-pnpm typecheck
-pnpm lint
-pnpm test
 pnpm i18n:check
-pnpm rtl:check
-pnpm build
+pnpm format:check
 ```
 
-Rust tests cover tree aggregation, scanner fixtures, permission denial, hardlink dedupe, snapshot round-trip, search parsing/filtering/fuzzy, diff totals, cleanup detection/safety, and index persistence. Frontend tests cover formatting, RTL direction mapping, and path presentation.
-
-## Native UI audit harness (macOS)
-
-The native shell is checked with a real-WKWebView Playwright bridge, not browser mocks:
-
-```bash
-pnpm ui:fixture && pnpm ui:seed
-pnpm ui:boot
-pnpm ui:doctor
-pnpm ui:loop --native
-pnpm ui:report
-pnpm ui:stop
-```
-
-`pnpm ui:probe` also exposes `styles`, `dom`, `aria`, `highlight`, `shot`, `press`, `fill`, and
-`click` for targeted investigation. See [`docs/agent-ui-playbook.md`](agent-ui-playbook.md) for
-the full loop, phases, permissions, and troubleshooting.
-
-The harness is not part of `pnpm test`; it needs the `e2e-testing` Cargo feature, a visible
-window, and macOS Screen Recording permission for native screenshots. It is intentionally not
-wired into release builds. Windows/Linux native interaction remains manual.
+Rust tests cover tree aggregation, scanner fixtures, permission denial, hardlink dedupe, snapshot round-trip, search parsing/filtering/fuzzy, diff totals, cleanup detection/safety, and index persistence. The desktop app's tests cover formatting, plural forms and RTL direction, theme contrast, chart layout and hit maths, and whole pages driven through `gpui`'s test window.
 
 ## Performance benchmarks
 
@@ -58,7 +33,7 @@ diagnostic: keep them out of CI unless a hosted runner has stable timing.
 
 ## Manual macOS checklist
 
-1. Launch with a fixture: `DUSTBUNNY_DATA_DIR=/tmp/dustbunny-test cargo run -p dustbunny-app -- --path /tmp/fixture`.
+1. Launch with a fixture: `DUSTBUNNY_DATA_DIR=/tmp/dustbunny-test cargo run -p dustbunny-gpui -- --path /tmp/fixture`.
 2. Confirm home volume list is not duplicated, scan finishes, saving chip disappears, coverage shows 100%.
 3. Attach and eject a disk image while the app is open; confirm the disk list and totals update with a notice and no reload.
 4. Add/remove files; confirm totals/chart/ledger update without a rescan and that History keeps the measured totals after relaunch.
@@ -70,9 +45,9 @@ diagnostic: keep them out of CI unless a hosted runner has stable timing.
 10. Settings → Updates: check returns a controlled error/up-to-date state with the placeholder feed; install is tested against a local signed feed during release QA.
 11. CLI: scan, history, coverage, diff, index build/status/search, clean dry-run, completions.
 
-## Known untested in this session
+## Not covered by automation
 
-- Windows and Linux GUI interaction (CI builds only; the native UI harness is macOS-only).
-- Production signed/notarized self-update feed and install.
-- Gatekeeper behavior for unsigned bundles.
-- Additional locales beyond English and Arabic.
+- Real SSH and cloud scans, a real uninstall, and applying startup or debloat changes.
+- Open at login, the global shortcut, and tray menu clicks.
+- Installing an update, including one over a version from before the native app, and macOS notarization.
+- Intel Macs.

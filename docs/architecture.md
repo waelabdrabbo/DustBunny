@@ -1,10 +1,10 @@
 # Architecture
 
 ```text
-React UI
-  │ Tauri invoke / events
+dustbunny-gpui views
+  │ store::call / store::load, off the main thread; events back
   ▼
-src-tauri commands
+dustbunny-gpui services
   ├─ scan service (PreparedScan + background thread, events)
   ├─ live watcher (notify + directory diff → mutable tree/journal)
   ├─ snapshot/index service
@@ -21,7 +21,7 @@ dustbunny-core
 
 ## Scan tree
 
-Arena nodes have stable IDs for a session. Directories keep child vectors separately so live insert/remove never renumbers live references. Aggregate size/allocated/counts are maintained incrementally. Paths are stored as platform bytes; the frontend receives display strings plus opaque node IDs.
+Arena nodes have stable IDs for a session. Directories keep child vectors separately so live insert/remove never renumbers live references. Aggregate size/allocated/counts are maintained incrementally. Paths are stored as platform bytes; the interface receives display strings plus opaque node IDs.
 
 ## Snapshots
 
@@ -36,7 +36,7 @@ Live changes are applied in memory and record their counters in `meta.json` on a
 
 ## Live tree
 
-A completed scan starts a `notify` recursive watcher. Events are coalesced; only affected directories are re-listed. A directory is read before the tree write lock is taken and then reconciled by name in one pass, so a multi-thousand-entry cache folder neither holds the lock during filesystem I/O nor scans its siblings quadratically. Added subtrees are ingested, removed subtrees are detached, modified file metadata is updated, and one event per batch triggers frontend layout/list refetches. An out-of-sync state is surfaced; rescan/refresh recovers. A loaded snapshot that has a tree starts paused and can be resumed from the Live chip.
+A completed scan starts a `notify` recursive watcher. Events are coalesced; only affected directories are re-listed. A directory is read before the tree write lock is taken and then reconciled by name in one pass, so a multi-thousand-entry cache folder neither holds the lock during filesystem I/O nor scans its siblings quadratically. Added subtrees are ingested, removed subtrees are detached, modified file metadata is updated, and one event per batch triggers layout and list refreshes. An out-of-sync state is surfaced; rescan/refresh recovers. A loaded snapshot that has a tree starts paused and can be resumed from the Live chip.
 
 ## Remote sources
 
@@ -44,7 +44,7 @@ A completed scan starts a `notify` recursive watcher. Events are coalesced; only
 
 ## Mounted volumes
 
-`volumes::list_volumes` reads the platform mount table; `list_volumes_with_disks` adds the physical disk identity the home screen groups by. A desktop watcher polls the cheap listing, waits for a burst of container mounts to settle, and emits `volumes-changed` with the mounts that appeared or left. The frontend refreshes the `volumes` query and announces the change, so attaching or ejecting a disk needs no reload.
+`volumes::list_volumes` reads the platform mount table; `list_volumes_with_disks` adds the physical disk identity the home screen groups by. A desktop watcher polls the cheap listing, waits for a burst of container mounts to settle, and emits `volumes-changed` with the mounts that appeared or left. The interface refreshes its volume list and announces the change, so attaching or ejecting a disk needs no reload.
 
 ## Dust Index
 
@@ -52,7 +52,7 @@ A persistent tree under `search/index/`, built with the same scanner over config
 
 ## Quick Search
 
-The global search shortcut summons a floating panel rather than the main window. `src-tauri/src/quick_search.rs` creates a non-activating `NSPanel` on macOS and a frameless always-on-top window elsewhere, loading `quick-search.html`, which searches the Dust Index only. Actions that need the app are handed to the main window through `SearchHandoff`. `dustbunny --quick-search` toggles the panel; on Wayland that command is what the user binds, since no app can grab a global key there.
+The global search shortcut summons a floating panel rather than the main window. `features/search/panel.rs` opens it without bringing the main window forward and searches the Dust Index only. Actions that need the app are handed to the main window. `dustbunny --quick-search` toggles the panel; on Wayland that command is what the user binds, since no app can grab a global key there.
 
 ## Applications
 
@@ -60,9 +60,9 @@ The global search shortcut summons a floating panel rather than the main window.
 
 ## System status
 
-`system_status/` reads the computer for the System status page. The page pulls (`system_status_live` every 2 s, `system_status_storage` every 30 s), so nothing samples once it unmounts, and both commands return `null` without sampling while the window is hidden or minimised. One `LiveSampler` lives in managed state because rates need the previous sample; a new page visit (a new `session` id) or a pause over 10 s discards that baseline, and the rates read `measuring` until the next sample. Disk and battery are a separate request because a dead network mount can block the volume list. Leaving or hiding the page calls `system_status_release`, which closes the sensors. On Linux a graphics card that is idle and may power down is read at most every 30 s, and NVML closes meanwhile. Low-disk problems are reported once per pool of shared free space (`storage_pool.rs`).
+`system_status/` reads the computer for the System status page. The page pulls (`system_status_live` every 2 s, `system_status_storage` every 30 s), so nothing samples once it unmounts, and both calls return nothing without sampling while the window is hidden or minimised. One `LiveSampler` lives in the service state because rates need the previous sample; a new page visit (a new `session` id) or a pause over 10 s discards that baseline, and the rates read `measuring` until the next sample. Disk and battery are a separate request because a dead network mount can block the volume list. Leaving or hiding the page calls `system_status_release`, which closes the sensors. On Linux a graphics card that is idle and may power down is read at most every 30 s, and NVML closes meanwhile. Low-disk problems are reported once per pool of shared free space (`storage_pool.rs`).
 
-Each reading is `measuring`, `ready`, or `unavailable`. Core cards always show; a hardware card is `null`, and hidden, when its sensor was missing at the start of the visit, and a later failure reads `unavailable` in place. Low disk space uses the alert threshold in `low_disk.rs`; a busy processor or low memory must last 30 s before it is reported.
+Each reading is `measuring`, `ready`, or `unavailable`. Core cards always show; a hardware card is absent, and hidden, when its sensor was missing at the start of the visit, and a later failure reads `unavailable` in place. Low disk space uses the alert threshold in `low_disk.rs`; a busy processor or low memory must last 30 s before it is reported.
 
 | Reading               | macOS                                         | Windows                             | Linux                     |
 | --------------------- | --------------------------------------------- | ----------------------------------- | ------------------------- |

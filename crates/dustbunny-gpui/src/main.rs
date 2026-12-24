@@ -4,7 +4,7 @@ use dustbunny_core::store::DataPaths;
 use dustbunny_gpui::app::{self, Launch};
 use dustbunny_gpui::services::hotkey::PANEL_FLAG;
 use dustbunny_gpui::services::single_instance::{Claim, claim};
-use dustbunny_gpui::{assets::Assets, router::Route, state::data_dir};
+use dustbunny_gpui::{assets::Assets, router::Route};
 use std::ffi::OsString;
 
 fn main() {
@@ -21,7 +21,7 @@ fn main() {
         .with_writer(std::io::stderr)
         .init();
 
-    let paths = DataPaths::resolve(Some(data_dir()));
+    let paths = DataPaths::resolve(None);
     if let Err(err) = paths.ensure() {
         eprintln!("cannot initialize DustBunny data: {err}");
         std::process::exit(1);

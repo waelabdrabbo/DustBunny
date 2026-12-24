@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const dir = join(root, "src/i18n/locales");
+const dir = join(root, "crates/dustbunny-gpui/locales");
 const files = readdirSync(dir)
   .filter((file) => file.endsWith(".json"))
   .sort();
@@ -229,31 +229,29 @@ for (const file of files) {
   }
 }
 
-// A literal t("…") in the source must resolve, or the UI renders the raw key.
-// Plural keys resolve through their suffixed forms instead of the stem.
+// A literal t(cx, "…") in the source must resolve, or the UI renders the raw
+// key. Plural keys resolve through their suffixed forms instead of the stem.
 const codeKeys = new Map();
 const visitSource = (folder) => {
   for (const entry of readdirSync(folder, { withFileTypes: true })) {
     const path = join(folder, entry.name);
     if (entry.isDirectory()) {
-      if (entry.name !== "locales") visitSource(path);
+      visitSource(path);
       continue;
     }
-    if (!entry.name.endsWith(".ts") && !entry.name.endsWith(".tsx")) continue;
-    if (entry.name.includes(".test.")) continue;
-    const text = readFileSync(path, "utf8");
-    for (const match of text.matchAll(/\bt\(\s*"([^"$`]+)"/g)) {
-      codeKeys.set(match[1], path);
-    }
-    for (const match of text.matchAll(/\bt\(\s*'([^'$`]+)'/g)) {
+    if (!entry.name.endsWith(".rs")) continue;
+    const text = readFileSync(path, "utf8").split("#[cfg(test)]\nmod tests")[0];
+    for (const match of text.matchAll(
+      /\bt(?:_with|_count)?\(\s*&?\w+,\s*"([^"{]+)"/g,
+    )) {
       codeKeys.set(match[1], path);
     }
   }
 };
-visitSource(join(root, "src"));
+visitSource(join(root, "crates/dustbunny-gpui/src"));
 for (const [key, path] of codeKeys) {
   if (basePlain.has(key) || pluralBases.has(key)) continue;
-  console.error(`${path.replace(root, "")}: t("${key}") has no en.json entry`);
+  console.error(`${path.replace(root, "")}: "${key}" has no en.json entry`);
   failed = true;
 }
 

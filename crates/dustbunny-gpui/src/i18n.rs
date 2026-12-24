@@ -5,12 +5,10 @@ use std::sync::LazyLock;
 
 type Table = HashMap<String, SharedString>;
 
-static EN: LazyLock<Table> = LazyLock::new(|| {
-    table(include_str!("../../../src/i18n/locales/en.json")).expect("en.json is valid")
-});
-static AR: LazyLock<Table> = LazyLock::new(|| {
-    table(include_str!("../../../src/i18n/locales/ar.json")).expect("ar.json is valid")
-});
+static EN: LazyLock<Table> =
+    LazyLock::new(|| table(include_str!("../locales/en.json")).expect("en.json is valid"));
+static AR: LazyLock<Table> =
+    LazyLock::new(|| table(include_str!("../locales/ar.json")).expect("ar.json is valid"));
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Locale {
@@ -182,7 +180,7 @@ mod tests {
     }
 
     #[test]
-    fn locales_normalize_like_the_web_ui() {
+    fn locale_codes_normalize() {
         assert_eq!(Locale::normalize("ar_EG"), Locale::Ar);
         assert_eq!(Locale::normalize("en-GB"), Locale::En);
         assert_eq!(Locale::normalize("fr-FR"), Locale::En);

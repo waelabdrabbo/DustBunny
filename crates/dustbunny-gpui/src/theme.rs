@@ -53,16 +53,6 @@ macro_rules! tokens {
             pub fn light() -> Self {
                 Self { $($color: rgba($light).into(),)+ $($shadow: shadow(&$light_shadow),)+ }
             }
-
-            #[cfg(test)]
-            fn colors(&self) -> Vec<(String, Hsla)> {
-                vec![$((stringify!($color).replace('_', "-"), self.$color)),+]
-            }
-
-            #[cfg(test)]
-            fn shadows(&self) -> Vec<(String, &Shadow)> {
-                vec![$((stringify!($shadow).replace('_', "-"), &self.$shadow)),+]
-            }
         }
     };
 }
@@ -270,138 +260,65 @@ pub fn set_theme(setting: ThemeSetting, cx: &mut App) {
     cx.refresh_windows();
 }
 
+/// WCAG relative-luminance contrast between two opaque colours.
+#[cfg(test)]
+pub(crate) fn contrast(a: Hsla, b: Hsla) -> f32 {
+    fn luminance(color: Hsla) -> f32 {
+        let gpui::Rgba { r, g, b, .. } = color.into();
+        let [r, g, b] = [r, g, b].map(|channel| {
+            if channel <= 0.04045 {
+                channel / 12.92
+            } else {
+                ((channel + 0.055) / 1.055).powf(2.4)
+            }
+        });
+        0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    let (a, b) = (luminance(a), luminance(b));
+    (a.max(b) + 0.05) / (a.min(b) + 0.05)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::Rgba;
-    use std::collections::HashMap;
 
-    type Css = HashMap<String, String>;
-
-    fn stylesheet() -> (Css, Css) {
-        let css = include_str!("../../../src/styles/app.css");
-        let block = |start: &str| -> Css {
-            let body = css.split_once(start).unwrap().1.split_once('}').unwrap().0;
-            body.split(';')
-                .filter_map(|line| line.trim().strip_prefix("--")?.split_once(':'))
-                .map(|(name, value)| {
-                    let value = value.split_whitespace().collect::<Vec<_>>().join(" ");
-                    (name.to_owned(), value)
-                })
-                .collect()
-        };
-        let dark = block(":root {");
-        let mut light = dark.clone();
-        light.extend(block(":root[data-theme=\"light\"] {"));
-        (dark, light)
-    }
-
-    fn css_color(css: &Css, value: &str) -> [u8; 4] {
-        if let Some(name) = value.strip_prefix("var(--") {
-            return css_color(css, &css[name.trim_end_matches(')')]);
-        }
-        if let Some(mix) = value.strip_prefix("color-mix(in srgb, ") {
-            let (color, rest) = mix
-                .rsplit_once("%, transparent)")
-                .unwrap()
-                .0
-                .rsplit_once(' ')
-                .unwrap();
-            let [r, g, b, _] = css_color(css, color);
-            return [r, g, b, alpha(rest.parse::<f32>().unwrap() / 100.)];
-        }
-        if let Some(parts) = value.strip_prefix("rgba(") {
-            let parts: Vec<f32> = parts
-                .trim_end_matches(')')
-                .split(',')
-                .map(|part| part.trim().parse().unwrap())
-                .collect();
-            return [
-                parts[0] as u8,
-                parts[1] as u8,
-                parts[2] as u8,
-                alpha(parts[3]),
+    #[test]
+    fn text_and_marks_keep_their_contrast_in_both_themes() {
+        for t in [Tokens::dark(), Tokens::light()] {
+            let status = [t.positive, t.negative, t.warning, t.info];
+            let floors: [(f32, &[Hsla], &[Hsla]); 8] = [
+                (7., &[t.text], &[t.bg, t.surface, t.surface_hover]),
+                (7., &[t.text_soft], &[t.bg]),
+                (
+                    4.5,
+                    &[t.text, t.text_soft, t.muted],
+                    &[t.bg, t.surface, t.surface_raised],
+                ),
+                (4.5, &[t.accent_text], &[t.bg, t.surface]),
+                (4.5, &status, &[t.surface, t.surface_raised]),
+                (4.5, &[t.negative_ink], &[t.negative, t.negative_strong]),
+                (
+                    3.,
+                    &[t.muted],
+                    &[t.active, t.surface_sunken, t.surface_hover],
+                ),
+                (
+                    3.,
+                    &[t.warning_mark],
+                    &[t.surface_sunken, t.surface, t.surface_raised],
+                ),
             ];
-        }
-        let hex = u32::from_str_radix(value.strip_prefix('#').unwrap(), 16).unwrap();
-        let [_, r, g, b] = hex.to_be_bytes();
-        [r, g, b, 255]
-    }
-
-    fn alpha(value: f32) -> u8 {
-        (value * 255.).round() as u8
-    }
-
-    fn bytes(color: Hsla) -> [u8; 4] {
-        let Rgba { r, g, b, a } = color.into();
-        [r, g, b, a].map(alpha)
-    }
-
-    fn close(a: [u8; 4], b: [u8; 4]) -> bool {
-        a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 1)
-    }
-
-    #[test]
-    fn colors_and_shadows_match_the_stylesheet() {
-        let (dark, light) = stylesheet();
-        for (css, tokens) in [(dark, Tokens::dark()), (light, Tokens::light())] {
-            for (name, color) in tokens.colors() {
-                let expected = css_color(&css, &css[&name]);
-                assert!(
-                    close(bytes(color), expected),
-                    "{name}: {color:?} != {expected:?}"
-                );
-            }
-            for (name, layers) in tokens.shadows() {
-                let expected: Vec<_> = css[&name].split_inclusive(')').collect();
-                assert_eq!(layers.len(), expected.len(), "{name}");
-                for (layer, css_layer) in layers.iter().zip(expected) {
-                    let (lengths, color) = css_layer.split_once("rgba").unwrap();
-                    let mut lengths: Vec<f32> = lengths
-                        .trim_start_matches(',')
-                        .split_whitespace()
-                        .map(|length| length.trim_end_matches("px").parse().unwrap())
-                        .collect();
-                    lengths.resize(4, 0.);
-                    let actual = [
-                        layer.offset.x,
-                        layer.offset.y,
-                        layer.blur_radius,
-                        layer.spread_radius,
-                    ];
-                    assert_eq!(actual.map(f32::from).to_vec(), lengths, "{name}");
-                    let expected = css_color(&css, &format!("rgba{color}"));
-                    assert!(close(bytes(layer.color), expected), "{name}");
+            for (floor, inks, grounds) in floors {
+                for ink in inks {
+                    for ground in grounds {
+                        let ratio = contrast(*ink, *ground);
+                        assert!(ratio >= floor, "{ink:?} on {ground:?}: {ratio}");
+                    }
                 }
             }
-        }
-    }
-
-    /// WCAG relative-luminance contrast between two opaque colours.
-    fn contrast(a: Hsla, b: Hsla) -> f32 {
-        fn luminance(color: Hsla) -> f32 {
-            let Rgba { r, g, b, .. } = color.into();
-            let [r, g, b] = [r, g, b].map(|channel| {
-                if channel <= 0.04045 {
-                    channel / 12.92
-                } else {
-                    ((channel + 0.055) / 1.055).powf(2.4)
-                }
-            });
-            0.2126 * r + 0.7152 * g + 0.0722 * b
-        }
-        let (a, b) = (luminance(a), luminance(b));
-        (a.max(b) + 0.05) / (a.min(b) + 0.05)
-    }
-
-    #[test]
-    fn body_text_stays_readable_on_every_surface() {
-        for tokens in [Tokens::dark(), Tokens::light()] {
-            for ground in [tokens.bg, tokens.surface, tokens.surface_raised] {
-                for ink in [tokens.text, tokens.text_soft, tokens.muted] {
-                    assert!(contrast(ink, ground) >= 4.5);
-                }
-            }
+            assert!(contrast(t.accent_ink, t.accent) >= 4.5);
+            assert!(contrast(t.accent, t.bg) >= 3.);
+            assert!(contrast(t.focus, t.bg) >= 3.);
         }
     }
 

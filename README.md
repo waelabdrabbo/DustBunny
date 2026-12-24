@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="src-tauri/icons/128x128@2x.png" alt="DustBunny app icon" width="128" height="128">
+<img src="crates/dustbunny-gpui/icons/128x128@2x.png" alt="DustBunny app icon" width="128" height="128">
 
 # DustBunny
 
@@ -15,7 +15,7 @@
 
 </div>
 
-A local-first desktop toolkit for your disk and system on macOS, Windows, and Linux: explore storage, search every file, track changes over time, manage apps and developer runtimes, and tune the OS with undo. Built with **Rust + Tauri 2** and **React + TypeScript**.
+A local-first desktop toolkit for your disk and system on macOS, Windows, and Linux: explore storage, search every file, track changes over time, manage apps and developer runtimes, and tune the OS with undo. Built natively in **Rust** with **[GPUI](https://www.gpui.rs)**.
 
 DustBunny brings these jobs into one app:
 
@@ -58,9 +58,9 @@ DustBunny brings these jobs into one app:
 ### App
 
 - **CLI** for scanning, history, coverage, diff, export, search (scan and index), cleanup, apps, runtimes, debloat, snapshots, index management, completions, and info.
-- **Full RTL UI** with Arabic (including bidi path isolation, logical CSS, mirrored chrome, and RTL-aware charts) and English. Locale files are ready for additional languages.
+- **Full RTL UI** with Arabic (including bidi path isolation, mirrored chrome, and RTL-aware charts) and English. Locale files are ready for additional languages.
 - **Native desktop chrome** — light and dark themes, native menus, a tray with free-space readout, fill forecast and disk-space alerts, Quick Look previews, and keyboard shortcuts.
-- **Offline Help** with contextual troubleshooting, and **signed self-update** plumbing (Tauri updater) with a configurable release feed.
+- **Offline Help** with contextual troubleshooting, and **signed self-update** from the release feed.
 - **Local-first by default**: no telemetry, analytics, or remote content. Update checks, an SSH server you choose, and the `rclone` process you configure are the only network callers. See [remote scanning](docs/remote-scanning.md) for setup and limits.
 
 ## Screens
@@ -83,16 +83,14 @@ Get the latest build from the [Releases page](https://github.com/waelabdrabbo/Du
 | Windows 10/11 (x64)           | [DustBunny-windows-x64-setup.exe](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-windows-x64-setup.exe)                                                                           |
 | Linux (x64)                   | [AppImage](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-x86_64.AppImage) · [.deb](https://github.com/waelabdrabbo/DustBunny/releases/latest/download/DustBunny-linux-amd64.deb) |
 
-Installed copies update themselves through the signed Tauri updater.
+Installed copies update themselves through the signed updater.
 
 ## Build and run
 
-Prerequisites: Rust stable (edition 2024), Node.js 24+, pnpm 12+, and the platform Tauri prerequisites. Cloud-drive scans additionally use the external `rclone` binary; SSH scans have no external dependency.
+Prerequisites: Rust stable (edition 2024) and your platform's native build tools: Xcode command-line tools, Visual Studio Build Tools with a Windows 11 SDK, or on Linux `libxkbcommon-x11-dev libwayland-dev libfontconfig-dev`. Node.js 24+ and pnpm 12+ are needed only for the text checks and the installers. Cloud-drive scans additionally use the external `rclone` binary; SSH scans have no external dependency.
 
 ```bash
-pnpm install
-pnpm tauri:dev       # desktop app
-pnpm dev             # frontend only (the scanner API is unavailable in a plain browser)
+cargo run -p dustbunny-gpui       # desktop app
 ```
 
 CLI:
@@ -100,7 +98,7 @@ CLI:
 ```bash
 cargo run -p dustbunny-cli --bin dustbunny-cli -- scan ~/Projects --depth 2 --top 5
 # or, once the app binary is built:
-./target/debug/dustbunny scan ~/Projects
+./target/debug/dustbunny-gpui scan ~/Projects
 ```
 
 The app and CLI share `DUSTBUNNY_DATA_DIR` (defaults to the platform application-support directory). Scans are stored under `scans/`, the index under `search/index/`, and cleanup journals under `cleanup/`.
@@ -111,7 +109,7 @@ Useful checks:
 cargo fmt --all -- --check
 cargo clippy --workspace --all-targets -- -D warnings
 cargo test --workspace
-pnpm typecheck && pnpm lint && pnpm test && pnpm i18n:check && pnpm rtl:check && pnpm format:check && pnpm build
+pnpm i18n:check && pnpm format:check
 ```
 
 > In this environment Cargo's home is redirected to the workspace-local `.cargo-home` so the sandboxed build can write its registry cache. That directory is ignored by Git. On a normal developer machine use the default Cargo home.
@@ -141,7 +139,7 @@ Search syntax supports fuzzy name terms, quoted phrases, `ext:`, `type:`, `size:
 
 ## Self-update
 
-The updater public key is committed in `src-tauri/tauri.conf.json`. The endpoint currently points at this repository's GitHub Releases `latest.json`; set it to your release feed, then publish signed updater artifacts. The private key was generated outside the repository at `~/.tauri/dustbunny-updater.key` for this workspace and must be stored in `TAURI_SIGNING_PRIVATE_KEY` (and its password if used) in CI. See [docs/updates.md](docs/updates.md).
+The updater public key is committed in `crates/dustbunny-gpui/src/services/updater.rs` and `crates/dustbunny-gpui/tauri.conf.json`. The endpoint, set in the same files, points at this repository's GitHub Releases `latest.json`. The private key was generated outside the repository at `~/.tauri/dustbunny-updater.key` for this workspace and must be stored in `TAURI_SIGNING_PRIVATE_KEY` (and its password if used) in CI. See [docs/updates.md](docs/updates.md).
 
 macOS production updates require a signed/notarized app; unsigned local builds can be blocked by Gatekeeper. Linux AppImage updates in place; deb/rpm installs may require elevation. Windows per-user NSIS installs are the smoothest update path.
 
@@ -162,7 +160,7 @@ macOS production updates require a signed/notarized app; unsigned local builds c
 - System Optimization on Linux needs systemd; other init systems get no tweaks.
 - Only English and Arabic are translated; the localization pipeline and full RTL layout are ready for more.
 - Releases are signed and notarized in CI once the repository secrets are set; see [docs/releasing.md](docs/releasing.md).
-- The native UI audit harness is macOS-only. Windows and Linux are covered by CI builds and the Rust and frontend test suites, not by GUI automation.
+- CI builds the app and runs its tests on macOS, Windows, and Linux, but no GUI automation drives the running app.
 
 ## Support DustBunny
 

@@ -3,15 +3,11 @@ node_modules
 dist
 target
 test-results
-playwright-report
-coverage
 .cargo-home
 vendor
 pnpm-lock.yaml
 Cargo.lock
-src-tauri/icons
-src-tauri/gen
-src-tauri/linux.desktop
-src-tauri/linux.desktop.in
 assets
+crates/dustbunny-gpui/assets
+crates/dustbunny-gpui/icons
 docs/screenshots

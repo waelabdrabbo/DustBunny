@@ -6,19 +6,13 @@ target/
 *.log
 .env
 .env.local
-src-tauri/gen/
 test-results/
-playwright-report/
-coverage/
 *.snap
 .cargo-home/
-src-tauri/linux.desktop
-src-tauri/linux.metainfo.xml
-src-tauri/*.AppImage.zsync
+crates/dustbunny-gpui/gen/
+crates/dustbunny-gpui/linux.desktop
+crates/dustbunny-gpui/linux.metainfo.xml
 crates/dustbunny-gpui/*.AppImage.zsync
-
-# macOS UI audit harness
-.ui-session.json
 
 # Local planning documents (not committed)
 plans/

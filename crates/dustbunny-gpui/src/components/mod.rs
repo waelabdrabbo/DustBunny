@@ -1,4 +1,4 @@
-//! The shared controls every page builds from, matching `src/components`.
+//! The shared controls every page builds from.
 
 mod button;
 mod dialog;

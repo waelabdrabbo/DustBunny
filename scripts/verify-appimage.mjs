@@ -7,16 +7,16 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
-const config = JSON.parse(
-  readFileSync(join(root, "src-tauri", "tauri.conf.json"), "utf8"),
-);
+const readJson = (...path) =>
+  JSON.parse(readFileSync(join(root, ...path), "utf8"));
+const config = readJson("crates", "dustbunny-gpui", "tauri.conf.json");
+const { version } = readJson("package.json");
 const product = config.productName;
-const version = config.version;
 const homepage = config.bundle?.homepage;
 
 if (!product || !version || !homepage) {
   throw new Error(
-    "src-tauri/tauri.conf.json needs productName, version and bundle.homepage",
+    "tauri.conf.json needs productName and bundle.homepage, package.json a version",
   );
 }
 

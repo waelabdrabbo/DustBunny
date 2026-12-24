@@ -2969,7 +2969,7 @@ mod tests {
     }
 
     #[test]
-    fn dto_json_matches_the_frontend_contract() {
+    fn dto_json_keeps_its_field_names() {
         assert_eq!(
             serde_json::to_value(MatchKind::ExactBytes).unwrap(),
             serde_json::json!("exact_bytes")

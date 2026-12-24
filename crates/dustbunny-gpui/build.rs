@@ -5,7 +5,7 @@ fn main() {
         if std::env::var("OUT_DIR").is_ok_and(|dir| dir.contains("desktop-dev")) {
             return;
         }
-        let icon = "../../src-tauri/icons/icon.ico";
+        let icon = "icons/icon.ico";
         println!("cargo:rerun-if-changed={icon}");
         tauri_winres::WindowsResource::new()
             .set_icon(icon)

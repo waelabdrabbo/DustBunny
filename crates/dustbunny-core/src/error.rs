@@ -1,4 +1,4 @@
-/// Broad error categories, usable by the CLI and the Tauri layer without
+/// Broad error categories, usable by the CLI and the desktop app without
 /// string matching.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]

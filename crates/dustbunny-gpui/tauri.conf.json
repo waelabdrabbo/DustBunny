@@ -10,13 +10,13 @@
     "active": true,
     "targets": "all",
     "icon": [
-      "../../src-tauri/icons/32x32.png",
-      "../../src-tauri/icons/64x64.png",
-      "../../src-tauri/icons/128x128.png",
-      "../../src-tauri/icons/128x128@2x.png",
-      "../../src-tauri/icons/icon.png",
-      "../../src-tauri/icons/icon.icns",
-      "../../src-tauri/icons/icon.ico"
+      "icons/32x32.png",
+      "icons/64x64.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
     ],
     "category": "Utility",
     "shortDescription": "Explore storage, search files, manage apps, and optimize your system.",
@@ -30,15 +30,15 @@
     "linux": {
       "deb": {
         "depends": [],
-        "desktopTemplate": "../../src-tauri/linux.desktop",
+        "desktopTemplate": "linux.desktop",
         "files": {
           "/usr/share/doc/dust-bunny/copyright": "../../LICENSE",
-          "/usr/share/metainfo/DustBunny.metainfo.xml": "../../src-tauri/linux.metainfo.xml"
+          "/usr/share/metainfo/DustBunny.metainfo.xml": "linux.metainfo.xml"
         }
       },
       "appimage": {
         "files": {
-          "/usr/share/metainfo/DustBunny.metainfo.xml": "../../src-tauri/linux.metainfo.xml"
+          "/usr/share/metainfo/DustBunny.metainfo.xml": "linux.metainfo.xml"
         }
       }
     },

@@ -58,9 +58,9 @@ impl TrayAction {
 }
 
 #[cfg(target_os = "macos")]
-const TRAY_ICON_PNG: &[u8] = include_bytes!("../../../../src-tauri/icons/tray-template@2x.png");
+const TRAY_ICON_PNG: &[u8] = include_bytes!("../../icons/tray-template@2x.png");
 #[cfg(not(target_os = "macos"))]
-const TRAY_ICON_PNG: &[u8] = include_bytes!("../../../../src-tauri/icons/tray.png");
+const TRAY_ICON_PNG: &[u8] = include_bytes!("../../icons/tray.png");
 
 static SHOWN: AtomicBool = AtomicBool::new(false);
 

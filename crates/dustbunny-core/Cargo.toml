@@ -20,7 +20,6 @@ globset.workspace = true
 os_str_bytes = { workspace = true, features = ["conversions"] }
 sysinfo.workspace = true
 crossbeam-channel.workspace = true
-notify.workspace = true
 base64.workspace = true
 crc32fast.workspace = true
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "gif"] }

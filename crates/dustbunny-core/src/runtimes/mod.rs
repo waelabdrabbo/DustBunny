@@ -3,7 +3,7 @@
 //! A probe reads model stores, container engines, Xcode, and package-manager
 //! caches concurrently and skips any tool that is not installed. Each item it
 //! reports is bound server-side to a typed [`RuntimeOp`]; a plan names items
-//! by id only, so the frontend never supplies a path, program, or argument.
+//! by id only, so the interface never supplies a path, program, or argument.
 //! File removals go through [`validate_path_for_cleanup`] against the item's
 //! own store root and land in the Trash; tool-owned state is released through
 //! the tool's own allowlisted command.

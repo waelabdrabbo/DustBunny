@@ -1,6 +1,6 @@
 # CLI
 
-The same `dustbunny` binary runs the GUI and the CLI. When the first argument is a known subcommand, Tauri is never initialized, so scans work on a headless machine.
+The same `dustbunny` binary runs the GUI and the CLI. When the first argument is a known subcommand, the interface is never initialized, so scans work on a headless machine.
 
 ## Commands
 

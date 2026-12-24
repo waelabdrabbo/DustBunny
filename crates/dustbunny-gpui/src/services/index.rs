@@ -211,9 +211,8 @@ fn set_live_state(app: &Services, state: &AppState, live_state: &str) {
     app.emit(Event::IndexStatus(Box::new(status)));
 }
 
-fn is_e2e_fixture_mode() -> bool {
-    std::env::var_os("DUSTBUNNY_E2E_SOCKET").is_some()
-        || std::env::var_os("DUSTBUNNY_KEEP_TREES").is_some()
+fn keeps_fixture_trees() -> bool {
+    std::env::var_os("DUSTBUNNY_KEEP_TREES").is_some()
 }
 
 pub fn needs_background_sync(meta: &IndexMeta, now: OffsetDateTime) -> bool {
@@ -240,7 +239,7 @@ pub fn start_on_launch(app: Services) {
     let Ok(Some(meta)) = index_store.meta() else {
         return;
     };
-    if !is_e2e_fixture_mode() && needs_background_sync(&meta, OffsetDateTime::now_utc()) {
+    if !keeps_fixture_trees() && needs_background_sync(&meta, OffsetDateTime::now_utc()) {
         let app_handle = app.clone();
         let _ = std::thread::Builder::new()
             .name("dustbunny-index-auto-sync".to_owned())

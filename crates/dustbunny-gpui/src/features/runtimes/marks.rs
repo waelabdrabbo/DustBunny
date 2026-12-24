@@ -59,9 +59,8 @@ fn hue(runtime: RuntimeKind, light: bool) -> Option<u32> {
     Some(if light { bright } else { dark })
 }
 
-fn ink(runtime: RuntimeKind, cx: &App) -> Hsla {
-    let muted = tokens(cx).muted;
-    let Some(hue) = hue(runtime, is_light(cx)) else {
+fn ink(runtime: RuntimeKind, light: bool, muted: Hsla) -> Hsla {
+    let Some(hue) = hue(runtime, light) else {
         return muted;
     };
     let (hue, ground) = (rgb(hue), muted.to_rgb());
@@ -96,5 +95,35 @@ pub fn runtime_mark(runtime: RuntimeKind, cx: &App) -> impl IntoElement + use<> 
         .items_center()
         .justify_center()
         .size(px(18.))
-        .child(icon(glyph, px(15.), ink(runtime, cx)))
+        .child(icon(
+            glyph,
+            px(15.),
+            ink(runtime, is_light(cx), tokens(cx).muted),
+        ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::theme::{Tokens, contrast};
+
+    #[test]
+    fn every_mark_stays_visible_in_both_themes() {
+        use RuntimeKind as Kind;
+        for (light, tokens) in [(false, Tokens::dark()), (true, Tokens::light())] {
+            for runtime in [
+                Kind::Ollama,
+                Kind::LmStudio,
+                Kind::HuggingFace,
+                Kind::ComfyUi,
+                Kind::Docker,
+                Kind::Podman,
+                Kind::Xcode,
+                Kind::PackageManager,
+            ] {
+                let mark = ink(runtime, light, tokens.muted);
+                assert!(contrast(mark, tokens.surface_sunken) >= 3., "{runtime:?}");
+            }
+        }
+    }
 }

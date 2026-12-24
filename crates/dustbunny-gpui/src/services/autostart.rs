@@ -3,8 +3,7 @@
 use super::{ApiError, ApiResult, Services};
 use auto_launch::{AutoLaunch, AutoLaunchBuilder, MacOSLaunchMode};
 
-// shortcut: a separate login item keeps this build away from the shipping app's, use "DustBunny" at cutover
-const NAME: &str = "DustBunny Preview";
+const NAME: &str = "DustBunny";
 
 fn login_item() -> ApiResult<AutoLaunch> {
     let exe: std::path::PathBuf = match std::env::var_os("APPIMAGE") {

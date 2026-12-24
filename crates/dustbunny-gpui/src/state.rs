@@ -11,16 +11,6 @@ const GEOMETRY_VERSION: u32 = 2;
 pub const WINDOW_SIZE: (f32, f32) = (1440., 900.);
 pub const WINDOW_MIN_SIZE: (f32, f32) = (1140., 700.);
 
-// shortcut: a separate folder keeps this build away from the shipping app's data, use the default folder at cutover
-pub fn data_dir() -> PathBuf {
-    let default = dustbunny_core::default_data_dir();
-    if std::env::var_os("DUSTBUNNY_DATA_DIR").is_some() {
-        default
-    } else {
-        default.join("gpui-preview")
-    }
-}
-
 fn read<T: DeserializeOwned>(path: &Path) -> Option<T> {
     serde_json::from_slice(&std::fs::read(path).ok()?).ok()
 }

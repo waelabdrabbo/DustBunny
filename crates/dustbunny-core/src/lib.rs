@@ -2,7 +2,7 @@
 //!
 //! The core crate is UI-agnostic. It owns scanning, the mutable scan tree,
 //! coverage, snapshot persistence, search indexing, and cleanup safety so the
-//! Tauri app and the CLI share exactly the same behaviour.
+//! desktop app and the CLI share exactly the same behaviour.
 
 pub mod apps;
 pub mod automation;
