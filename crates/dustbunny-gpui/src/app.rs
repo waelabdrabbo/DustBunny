@@ -377,8 +377,8 @@ fn handle_actions(cx: &mut App) {
 pub(crate) mod tests {
     use super::*;
     use gpui::{
-        KeyUpEvent, Keystroke, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
-        VisualTestContext, point, px, size,
+        KeyUpEvent, Keystroke, Modifiers, MouseButton, ScrollDelta, ScrollEvent, TestAppContext,
+        TouchPhase, VisualTestContext, point, px, size,
     };
 
     pub(crate) fn launch(name: &str, settings: Settings, cx: &mut TestAppContext) -> DataPaths {
@@ -417,6 +417,41 @@ pub(crate) mod tests {
 
         click("nav.status", &mut cx);
         assert_eq!(UiState::load(&paths.root).last_route, Route::Status);
+        std::fs::remove_dir_all(&paths.root).unwrap();
+    }
+
+    /// The test window panics when the title bar asks it to move.
+    #[gpui::test]
+    fn a_press_on_the_collapsed_rail_toggle_never_reaches_the_title_bar(cx: &mut TestAppContext) {
+        let paths = launch("rail-press", Settings::default(), cx);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let window = cx.windows()[0];
+        let mut cx = VisualTestContext::from_window(window, cx);
+        cx.run_until_parked();
+        click("rail-toggle", &mut cx);
+        assert!(UiState::load(&paths.root).rail_collapsed);
+
+        let at = cx.debug_bounds("rail-toggle").unwrap().center();
+        cx.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(
+            at + point(px(4.), px(0.)),
+            MouseButton::Left,
+            Modifiers::default(),
+        );
+        cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+        cx.run_until_parked();
+        assert!(!UiState::load(&paths.root).rail_collapsed);
+
+        cx.update(|window, cx| {
+            window.blur(cx);
+            window.focus_next(cx);
+        });
+        cx.simulate_keystrokes("enter");
+        cx.simulate_event(KeyUpEvent {
+            keystroke: Keystroke::parse("enter").unwrap(),
+        });
+        cx.run_until_parked();
+        assert!(UiState::load(&paths.root).rail_collapsed);
         std::fs::remove_dir_all(&paths.root).unwrap();
     }
 

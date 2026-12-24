@@ -296,7 +296,8 @@ impl Shell {
     }
 
     fn rail_toggle(&mut self, cx: &App) -> impl IntoElement + use<> {
-        let focus = self.focus("rail-toggle", cx);
+        // Painted last, but still the first stop for Tab.
+        let focus = self.focus("rail-toggle", cx).tab_index(-1);
         let collapsed = UiState::read(cx).rail_collapsed;
         let label = t(
             cx,
@@ -740,7 +741,6 @@ impl Render for Shell {
                     .w(rail_width)
                     .child(drag_strip(div())),
             )
-            .child(self.rail_toggle(cx))
             .child(self.rail(layout, cx))
             .child(
                 div()
@@ -751,6 +751,8 @@ impl Render for Shell {
                     .h_full()
                     .child(page),
             )
+            // Above the page, whose title bar reaches under it once the rail collapses.
+            .child(self.rail_toggle(cx))
             .children(caption_buttons(window, cx))
             .child(DropOverlay::new(dropping))
             .child(self.tooltips.clone())
