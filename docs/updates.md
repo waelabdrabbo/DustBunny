@@ -7,7 +7,7 @@
 - Public key: `PUBLIC_KEY` in `updater.rs`.
 - Endpoint: a constant in `updater.rs` ( `https://github.com/waelabdrabbo/DustBunny/releases/latest/download/latest.json`).
 - Updater artifacts: `cargo xtask bundle` signs them when `CARGO_PACKAGER_SIGN_PRIVATE_KEY` is set. The signature records the version, and the app refuses a package signed for another one.
-- The private key for this workspace was generated at `~/.tauri/dustbunny-updater.key` (no password) and must never be committed. Add its contents to the GitHub Actions secret `TAURI_SIGNING_PRIVATE_KEY` (and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` if you set one).
+- The private key for this workspace was generated at `~/.dustbunny/updater.key` (no password) and must never be committed. Add its contents to the GitHub Actions secret `UPDATE_SIGNING_KEY` (and `UPDATE_SIGNING_KEY_PASSWORD` if you set one).
 - Release workflow: `.github/workflows/release.yml` uploads the signed bundles and their `.sig` files to a draft GitHub Release, then `cargo xtask update-feed` writes `latest.json` from those signatures. See [releasing.md](releasing.md).
 
 ## Publishing a release

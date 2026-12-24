@@ -21,18 +21,18 @@ Re-running a failed release job reuses the existing draft for the tag.
 
 ## Repository secrets
 
-| Secret                               | Used for                                                                                                |
-| ------------------------------------ | ------------------------------------------------------------------------------------------------------- |
-| `TAURI_SIGNING_PRIVATE_KEY`          | updater signatures: the contents of `~/.tauri/dustbunny-updater.key` (the name predates cargo-packager) |
-| `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | its password; leave unset when the key has none                                                         |
-| `APPLE_CERTIFICATE`                  | the Developer ID Application certificate as base64 `.p12`                                               |
-| `APPLE_CERTIFICATE_PASSWORD`         | the `.p12` export password                                                                              |
-| `APPLE_SIGNING_IDENTITY`             | e.g. `Developer ID Application: Your Name (TEAMID)`                                                     |
-| `APPLE_ID`                           | the Apple account that notarizes                                                                        |
-| `APPLE_PASSWORD`                     | an app-specific password for that account (appleid.apple.com → Sign-In and Security)                    |
-| `APPLE_TEAM_ID`                      | the ten-character team ID                                                                               |
-| `HOMEBREW_TAP_TOKEN`                 | a fine-grained token with Contents read/write on `waelabdrabbo/homebrew-tap` only                       |
-| `WINGET_TOKEN`                       | a classic token with the `public_repo` and `workflow` scopes; fine-grained tokens are not supported     |
+| Secret                        | Used for                                                                                            |
+| ----------------------------- | --------------------------------------------------------------------------------------------------- |
+| `UPDATE_SIGNING_KEY`          | updater signatures: the contents of `~/.dustbunny/updater.key`                                      |
+| `UPDATE_SIGNING_KEY_PASSWORD` | its password; leave unset when the key has none                                                     |
+| `APPLE_CERTIFICATE`           | the Developer ID Application certificate as base64 `.p12`                                           |
+| `APPLE_CERTIFICATE_PASSWORD`  | the `.p12` export password                                                                          |
+| `APPLE_SIGNING_IDENTITY`      | e.g. `Developer ID Application: Your Name (TEAMID)`                                                 |
+| `APPLE_ID`                    | the Apple account that notarizes                                                                    |
+| `APPLE_PASSWORD`              | an app-specific password for that account (appleid.apple.com → Sign-In and Security)                |
+| `APPLE_TEAM_ID`               | the ten-character team ID                                                                           |
+| `HOMEBREW_TAP_TOKEN`          | a fine-grained token with Contents read/write on `waelabdrabbo/homebrew-tap` only                   |
+| `WINGET_TOKEN`                | a classic token with the `public_repo` and `workflow` scopes; fine-grained tokens are not supported |
 
 Export the certificate from Keychain Access (My Certificates → the Developer ID Application entry, with its private key → Export as `.p12`), then encode it:
 

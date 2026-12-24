@@ -138,7 +138,7 @@ Search syntax supports fuzzy name terms, quoted phrases, `ext:`, `type:`, `size:
 
 ## Self-update
 
-The updater public key is committed in `crates/dustbunny-gpui/src/services/updater.rs`. The endpoint, set in the same file, points at this repository's GitHub Releases `latest.json`. The private key was generated outside the repository at `~/.tauri/dustbunny-updater.key` for this workspace and must be stored in `TAURI_SIGNING_PRIVATE_KEY` (and its password if used) in CI. See [docs/updates.md](docs/updates.md).
+The updater public key is committed in `crates/dustbunny-gpui/src/services/updater.rs`. The endpoint, set in the same file, points at this repository's GitHub Releases `latest.json`. The private key was generated outside the repository at `~/.dustbunny/updater.key` for this workspace and must be stored in `UPDATE_SIGNING_KEY` (and its password if used) in CI. See [docs/updates.md](docs/updates.md).
 
 macOS production updates require a signed/notarized app; unsigned local builds can be blocked by Gatekeeper. Linux AppImage updates in place; deb/rpm installs may require elevation. Windows per-user NSIS installs are the smoothest update path.
 
