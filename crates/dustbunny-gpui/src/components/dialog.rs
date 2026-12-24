@@ -118,6 +118,7 @@ pub fn open_modal<M: Modal>(view: Entity<M>, window: &mut Window, cx: &mut App) 
                     .child(
                         dialog_frame(cx)
                             .id("dialog-frame")
+                            .debug_selector(|| "dialog-frame".into())
                             .role(Role::Dialog)
                             .aria_label(frame.title.clone())
                             .when(!frame.bare, |this| this.child(dialog_head(&frame, cx)))

@@ -126,7 +126,9 @@ impl Feedback {
 pub enum NoticeVariant {
     /// Heads a page.
     Banner,
-    /// Sits in a section.
+    /// Sits on the page, between its cards.
+    Page,
+    /// Sits in a card or a dialog.
     #[default]
     Inline,
     /// A quiet line without chrome.
@@ -221,6 +223,7 @@ impl RenderOnce for Notice {
         use super::{Hint, Hinted as _};
         let colors = tokens(cx).clone();
         let banner = self.variant == NoticeVariant::Banner;
+        let titled = self.title.is_some();
         let spoken: SharedString = [&self.title, &self.body]
             .into_iter()
             .flatten()
@@ -255,21 +258,30 @@ impl RenderOnce for Notice {
                     .rounded(RADIUS_MD)
                     .bg(colors.surface)
                     .shadow(colors.shadow_card.clone()),
-                NoticeVariant::Inline => this
+                NoticeVariant::Page | NoticeVariant::Inline => this
                     .gap(px(8.))
                     .px(px(14.))
                     .py(px(12.))
                     .rounded(RADIUS_MD)
-                    .bg(colors.surface)
-                    .shadow(colors.shadow_card.clone()),
+                    .when(titled, |this| this.items_start())
+                    .map(|this| match self.variant {
+                        NoticeVariant::Page => {
+                            this.bg(colors.surface).shadow(colors.shadow_card.clone())
+                        }
+                        _ => this.bg(colors.surface_sunken),
+                    }),
                 NoticeVariant::Note => this.gap(px(8.)),
             })
             .children(self.icon.map(|name| {
-                icon(
+                let mark = icon(
                     name,
                     px(if banner { 18. } else { 14. }),
                     self.tone.ink(&colors),
-                )
+                );
+                div()
+                    .flex_none()
+                    .when(titled && !banner, |this| this.mt(px(4.)))
+                    .child(mark)
             }))
             .child(
                 div()

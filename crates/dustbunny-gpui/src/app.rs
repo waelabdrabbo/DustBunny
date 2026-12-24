@@ -374,14 +374,14 @@ fn handle_actions(cx: &mut App) {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use gpui::{
         KeyUpEvent, Keystroke, Modifiers, ScrollDelta, ScrollEvent, TestAppContext, TouchPhase,
         VisualTestContext, point, px, size,
     };
 
-    fn launch(name: &str, settings: Settings, cx: &mut TestAppContext) -> DataPaths {
+    pub(crate) fn launch(name: &str, settings: Settings, cx: &mut TestAppContext) -> DataPaths {
         let dir =
             std::env::temp_dir().join(format!("dustbunny-gpui-app-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);

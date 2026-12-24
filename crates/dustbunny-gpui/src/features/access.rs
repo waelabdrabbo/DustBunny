@@ -97,7 +97,7 @@ impl Render for AccessNotice {
             cx,
         );
         let notice = match (access, self.banner) {
-            (Some(false), false) => Notice::new(NoticeVariant::Inline, NoticeTone::Warning)
+            (Some(false), false) => Notice::new(NoticeVariant::Page, NoticeTone::Warning)
                 .icon("shield-warning-bold")
                 .body(Some(t(cx, "access.inlineBody")))
                 .child(

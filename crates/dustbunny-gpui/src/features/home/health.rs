@@ -2,7 +2,7 @@
 
 use crate::components::{
     Button, ButtonVariant, DIALOG_SM, DialogFrame, Modal, Notice, NoticeTone, NoticeVariant, Stat,
-    StatLayout, control, dialog_actions, dialog_body, open_modal, stat_list,
+    StatLayout, control, dialog_actions, dialog_body, dialog_content, open_modal, stat_list,
 };
 use crate::format::{ago_of, bytes, count, ltr, percent};
 use crate::i18n::{t, t_with};
@@ -172,11 +172,9 @@ impl Render for HealthReport {
                 "home.healthVerifiedHint",
             ),
         };
-        div()
+        dialog_content()
             .child(
                 dialog_body()
-                    .flex()
-                    .flex_col()
                     .gap(px(16.))
                     .child(
                         Notice::new(NoticeVariant::Inline, tone)
@@ -193,5 +191,43 @@ impl Render for HealthReport {
                         .on_click(|_, window, cx| window.close_dialog(cx)),
                 ),
             )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{TestAppContext, VisualTestContext};
+
+    #[gpui::test]
+    fn the_close_button_stays_inside_the_dialog(cx: &mut TestAppContext) {
+        let paths = crate::app::tests::launch("health", Default::default(), cx);
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let window = cx.windows()[0];
+        let mut cx = VisualTestContext::from_window(window, cx);
+        cx.update(|window, cx| {
+            let health = DiskHealth {
+                disk_id: "disk0".into(),
+                status: HealthStatus::Verified,
+                temperature_c: Some(37),
+                wear_used_pct: Some(2),
+                available_spare_pct: Some(100),
+                data_written_bytes: Some(1),
+                power_on_hours: Some(1),
+                critical_warning: false,
+                source: String::new(),
+                checked_at: String::new(),
+            };
+            let report = cx.new(|_| HealthReport {
+                health,
+                disk: "Disk".into(),
+            });
+            open_modal(report, window, cx);
+        });
+        cx.run_until_parked();
+        let dialog = cx.debug_bounds("dialog-frame").unwrap();
+        let close = cx.debug_bounds("close").unwrap();
+        assert!(close.bottom() <= dialog.bottom(), "{close:?} in {dialog:?}");
+        std::fs::remove_dir_all(&paths.root).unwrap();
     }
 }
