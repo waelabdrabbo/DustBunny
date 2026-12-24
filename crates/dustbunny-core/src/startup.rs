@@ -535,6 +535,7 @@ pub fn trash_orphaned_startup_items(
             items: plan_items,
             total_allocated,
             warnings: Vec::new(),
+            blocked: Vec::new(),
         });
         trashed = files.removed;
         result.removed += files.removed;

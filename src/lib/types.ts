@@ -1090,12 +1090,19 @@ export interface CleanupPlanItem {
   is_dir: boolean;
 }
 
+export interface CleanupBlockedItem {
+  node_id: number;
+  path: string;
+  reason: string;
+}
+
 export interface CleanupPlan {
   token: string;
   scan_id: string;
   items: CleanupPlanItem[];
   total_allocated: number;
   warnings: string[];
+  blocked?: CleanupBlockedItem[];
 }
 
 export interface CleanupResult {

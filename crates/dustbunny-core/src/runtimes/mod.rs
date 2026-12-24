@@ -1278,6 +1278,7 @@ fn run_trash_paths_batch(
             items: combined_items.clone(),
             total_allocated,
             warnings: Vec::new(),
+            blocked: Vec::new(),
         };
         let batch_result = match mode {
             DeleteMode::Trash => (environment.trasher)(&cleanup_plan),
@@ -1448,6 +1449,7 @@ pub(crate) fn remove_validated(
         items,
         total_allocated,
         warnings: Vec::new(),
+        blocked: Vec::new(),
     };
     match mode {
         DeleteMode::Trash => Ok((environment.trasher)(&plan)),

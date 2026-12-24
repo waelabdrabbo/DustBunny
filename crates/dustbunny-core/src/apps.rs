@@ -1006,6 +1006,7 @@ pub fn execute_app_actions_batch(
         items: user_items,
         total_allocated,
         warnings: warnings.clone(),
+        blocked: Vec::new(),
     };
     let mut result = if user_plan.items.is_empty() {
         CleanupResult {
@@ -2898,6 +2899,7 @@ pub fn strip_app_localizations(
             .fold(0u64, |acc, item| acc.saturating_add(item.allocated)),
         items: plan_items,
         warnings: Vec::new(),
+        blocked: Vec::new(),
     };
     let result = match mode {
         DeleteMode::Trash => trash_paths(&plan),

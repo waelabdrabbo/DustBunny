@@ -136,6 +136,7 @@ pub fn run(store: &SnapshotStore, args: CleanArgs) -> dustbunny_core::Result<i32
             total_allocated: items.iter().map(|item| item.allocated).sum(),
             items,
             warnings: vec!["Paths were supplied directly; verify the preview carefully.".into()],
+            blocked: Vec::new(),
         }
     } else {
         let category = args

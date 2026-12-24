@@ -384,6 +384,7 @@ pub fn execute_hygiene_rule(
             items: plan_items,
             total_allocated,
             warnings: Vec::new(),
+            blocked: Vec::new(),
         };
         let batch_res = trash_paths(&plan);
         trashed += batch_res.removed;

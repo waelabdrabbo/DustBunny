@@ -1497,6 +1497,7 @@ pub fn execute_domain_clean_in(
             items: delete_items,
             total_allocated,
             warnings: Vec::new(),
+            blocked: Vec::new(),
         };
         let batch_res = if permanent {
             delete_paths_permanently(&plan)

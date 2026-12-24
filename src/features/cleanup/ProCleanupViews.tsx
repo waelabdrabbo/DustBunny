@@ -895,6 +895,12 @@ export function DomainCleanersView() {
         warnings={reviewWarnings}
         error={execute.isError ? errorMessage(execute.error) : null}
         executing={execute.isPending}
+        onRemoveItem={(id) => {
+          toggleItem(id);
+          if (selectedItems.length <= 1) {
+            setReviewOpen(false);
+          }
+        }}
         onExecute={(mode) => execute.mutate({ mode })}
       />
       <CleanupResultDialog

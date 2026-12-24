@@ -235,4 +235,40 @@ describe("DeleteReviewDialog", () => {
       within(dialog).getByText("/Users/me/Library/WebKit/com.acme.alpha"),
     ).toBeInTheDocument();
   });
+
+  it("lets the user remove an item directly from the review list", async () => {
+    const user = userEvent.setup();
+    const onRemoveItem = vi.fn();
+    render(
+      <DeleteReviewDialog
+        open
+        onOpenChange={vi.fn()}
+        items={[
+          {
+            key: "a",
+            path: "/Users/me/Caches/a",
+            safety: "safe",
+            size: "1 MB",
+          },
+          {
+            key: "b",
+            path: "/Users/me/Caches/b",
+            safety: "review",
+            size: "2 MB",
+          },
+        ]}
+        totalBytes={3_000_000}
+        onExecute={vi.fn()}
+        onRemoveItem={onRemoveItem}
+      />,
+    );
+
+    const removeButtons = within(screen.getByRole("dialog")).getAllByRole(
+      "button",
+      { name: "Remove from cleanup" },
+    );
+    expect(removeButtons).toHaveLength(2);
+    await user.click(removeButtons[1]!);
+    expect(onRemoveItem).toHaveBeenCalledWith("b");
+  });
 });

@@ -481,6 +481,7 @@ fn trash_reclaim_sources(sources: &[PathBuf]) -> CleanupResult {
         items,
         total_allocated: 0,
         warnings: Vec::new(),
+        blocked: Vec::new(),
     };
     trash_paths(&plan)
 }

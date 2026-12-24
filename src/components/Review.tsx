@@ -1,6 +1,6 @@
 import type { CSSProperties, ReactNode, Ref } from "react";
 import { useTranslation } from "react-i18next";
-import { TrashIcon, WarningIcon } from "@phosphor-icons/react";
+import { TrashIcon, WarningIcon, XIcon } from "@phosphor-icons/react";
 import {
   cn,
   compactPath,
@@ -12,6 +12,7 @@ import {
 import type { CleanupProgressEvent } from "@/lib/api";
 import type { DeleteMode } from "@/lib/types";
 import CleanupProgress, { isCleanupProgressActive } from "./CleanupProgress";
+import IconButton from "./IconButton";
 import RetryAction from "./RetryAction";
 import SegmentedControl from "./SegmentedControl";
 import Tooltip from "./Tooltip";
@@ -200,17 +201,42 @@ interface ReviewRowProps {
   /** A short tag between the path and the size, e.g. a kind or badge. */
   tag?: ReactNode;
   size: string;
+  onRemove?: () => void;
+  removeLabel?: string;
+  removeDisabled?: boolean;
   style?: CSSProperties;
 }
 
-/** One planned path: safety dot, path, optional tag, size. */
-export function ReviewRow({ safety, path, tag, size, style }: ReviewRowProps) {
+/** One planned path: safety dot, path, optional tag, size, optional remove action. */
+export function ReviewRow({
+  safety,
+  path,
+  tag,
+  size,
+  onRemove,
+  removeLabel,
+  removeDisabled = false,
+  style,
+}: ReviewRowProps) {
+  const { t } = useTranslation();
   return (
     <div className="review-row" style={style}>
       <span className={cn("safety-dot", safety)} aria-hidden="true" />
       {path}
       {tag}
-      <span>{size}</span>
+      <span className="review-row-size">{size}</span>
+      {onRemove ? (
+        <IconButton
+          type="button"
+          size="sm"
+          className="review-row-remove"
+          onClick={onRemove}
+          label={removeLabel ?? t("cleanup.removeFromReview")}
+          disabled={removeDisabled}
+        >
+          <XIcon size={13} />
+        </IconButton>
+      ) : null}
     </div>
   );
 }

@@ -7393,10 +7393,75 @@ button.chip:hover:not(:disabled) svg {
   background: var(--row-hover);
 }
 
+.review-row > .review-row-size,
 .review-row > span:last-child {
   flex: 0 0 auto;
   color: var(--text-soft);
   font-variant-numeric: tabular-nums;
+}
+
+.review-row-remove {
+  flex: 0 0 auto;
+  inline-size: 22px;
+  block-size: 22px;
+  color: var(--muted);
+}
+
+.review-row-remove:hover:not(:disabled) {
+  color: var(--text);
+}
+
+.review-blocked {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1-5);
+  padding: var(--space-2-5) var(--space-3);
+  border-radius: var(--radius-sm);
+  background: var(--surface-sunken);
+}
+
+.review-blocked-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.review-blocked-head .review-warning {
+  margin: 0;
+}
+
+.review-blocked-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  max-block-size: 120px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.review-blocked-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--fs-micro);
+}
+
+.review-blocked-copy {
+  display: flex;
+  flex-direction: column;
+  min-inline-size: 0;
+  gap: 2px;
+}
+
+.review-blocked-reason {
+  color: var(--muted);
+  font-size: var(--fs-micro);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 .review-group-list {

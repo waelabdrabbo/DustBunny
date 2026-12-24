@@ -417,6 +417,13 @@ pub struct CleanupPlanItem {
     pub is_dir: bool,
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CleanupBlockedItem {
+    pub node_id: NodeId,
+    pub path: String,
+    pub reason: String,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CleanupPlan {
     pub token: String,
@@ -424,6 +431,8 @@ pub struct CleanupPlan {
     pub items: Vec<CleanupPlanItem>,
     pub total_allocated: u64,
     pub warnings: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub blocked: Vec<CleanupBlockedItem>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -1890,7 +1899,7 @@ pub fn plan_from_nodes_with_protected(
 /// filesystem checks can run after the lock is released.
 pub struct PlanSelection {
     /// Every live node the request named, each of which must pass validation.
-    checked: Vec<PathBuf>,
+    checked: Vec<(NodeId, PathBuf)>,
     /// The nodes the plan removes: no item sits inside another.
     selected: Vec<(NodeId, PathBuf, u64, bool)>,
 }
@@ -1917,7 +1926,7 @@ pub fn select_plan_nodes(tree: &Tree, nodes: Vec<NodeId>) -> Result<PlanSelectio
             return Err(Error::safety("the scan root cannot be cleaned"));
         }
         let path = tree.path(node);
-        checked.push(path.clone());
+        checked.push((node, path.clone()));
         if selected_ancestors.contains(&node) {
             continue;
         }
@@ -1951,19 +1960,38 @@ pub fn select_plan_nodes(tree: &Tree, nodes: Vec<NodeId>) -> Result<PlanSelectio
     Ok(PlanSelection { checked, selected })
 }
 
-/// Validate a selection and turn it into a plan.
+/// Validate a selection and turn it into a plan. Protected or out-of-scope
+/// paths are excluded from `items` and reported in `blocked` so the caller can
+/// explain them and let the user deselect them.
 pub fn plan_from_selection(
     scan_id: &str,
     selection: PlanSelection,
     validator: &CleanupValidator,
 ) -> Result<CleanupPlan> {
-    for path in &selection.checked {
-        validator.validate(path)?;
+    let mut failed: Vec<(NodeId, PathBuf, String)> = Vec::new();
+    for (node_id, path) in &selection.checked {
+        if let Err(err) = validator.validate(path) {
+            failed.push((*node_id, path.clone(), err.to_string()));
+        }
     }
     let mut items = Vec::with_capacity(selection.selected.len());
+    let mut blocked = Vec::new();
+    let mut blocked_ids = std::collections::HashSet::new();
     let mut warnings = Vec::new();
     let mut total = 0u64;
     for (node, path, allocated, is_dir) in selection.selected {
+        let failure = failed.iter().find(|(failed_id, failed_path, _)| {
+            *failed_id == node || (is_dir && path_is_under(failed_path, &path))
+        });
+        if let Some((_, _, reason)) = failure {
+            blocked_ids.insert(node);
+            blocked.push(CleanupBlockedItem {
+                node_id: node,
+                path: path.display().to_string(),
+                reason: reason.clone(),
+            });
+            continue;
+        }
         total = total.saturating_add(allocated);
         items.push(CleanupPlanItem {
             node_id: node,
@@ -1978,6 +2006,15 @@ pub fn plan_from_selection(
             is_dir,
         });
     }
+    for (failed_id, failed_path, reason) in failed {
+        if blocked_ids.insert(failed_id) {
+            blocked.push(CleanupBlockedItem {
+                node_id: failed_id,
+                path: failed_path.display().to_string(),
+                reason,
+            });
+        }
+    }
     if items.iter().any(|item| item.is_dir) {
         warnings.push("Selected folders may contain files that changed since the scan.".to_owned());
     }
@@ -1987,6 +2024,7 @@ pub fn plan_from_selection(
         items,
         total_allocated: total,
         warnings,
+        blocked,
     })
 }
 
@@ -3711,6 +3749,7 @@ mod tests {
             scan_id: "scan".to_owned(),
             total_allocated: paths.len() as u64 * 10,
             warnings: Vec::new(),
+            blocked: Vec::new(),
             items: paths
                 .iter()
                 .enumerate()
@@ -3886,6 +3925,7 @@ mod tests {
             items: vec![item],
             total_allocated: 4,
             warnings: Vec::new(),
+            blocked: Vec::new(),
         };
 
         let mut trashed: Option<Vec<u8>> = None;
@@ -3912,6 +3952,39 @@ mod tests {
         let _ = fs::remove_dir_all(dir);
     }
 
+    #[test]
+    fn plan_from_selection_separates_protected_items_into_blocked() {
+        let root = temp_root("plan-blocked");
+        let data = temp_root("plan-blocked-data");
+        fs::create_dir_all(&root).unwrap();
+        fs::create_dir_all(&data).unwrap();
+        let safe = root.join("safe.tmp");
+        let kept = root.join("protected.txt");
+        fs::write(&safe, b"1234").unwrap();
+        fs::write(&kept, b"5678").unwrap();
+
+        let validator = CleanupValidator::new(
+            std::slice::from_ref(&root),
+            &data,
+            std::slice::from_ref(&kept),
+        );
+        let selection = PlanSelection {
+            checked: vec![(1, safe.clone()), (2, kept.clone())],
+            selected: vec![(1, safe, 4, false), (2, kept, 4, false)],
+        };
+        let plan = plan_from_selection("scan", selection, &validator).unwrap();
+
+        assert_eq!(plan.items.len(), 1);
+        assert_eq!(plan.items[0].node_id, 1);
+        assert_eq!(plan.total_allocated, 4);
+        assert_eq!(plan.blocked.len(), 1);
+        assert_eq!(plan.blocked[0].node_id, 2);
+        assert!(plan.blocked[0].reason.contains("protected"));
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&data);
+    }
+
     #[cfg(unix)]
     #[test]
     fn deletion_refuses_a_target_whose_parent_became_a_symlink() {
@@ -3932,7 +4005,7 @@ mod tests {
         fs::create_dir_all(&data_dir).unwrap();
         let validator = CleanupValidator::new(std::slice::from_ref(&root), &data_dir, &[]);
         let selection = PlanSelection {
-            checked: vec![planned.clone()],
+            checked: vec![(1, planned.clone())],
             selected: vec![(0, planned.clone(), 4, false)],
         };
         let plan = plan_from_selection("scan", selection, &validator).unwrap();

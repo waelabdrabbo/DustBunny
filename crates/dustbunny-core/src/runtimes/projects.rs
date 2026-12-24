@@ -597,6 +597,7 @@ pub fn clean_project_artifacts(
         items,
         total_allocated,
         warnings: Vec::new(),
+        blocked: Vec::new(),
     };
     match mode {
         DeleteMode::Trash => Ok(trash_paths(&plan)),

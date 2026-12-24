@@ -61,6 +61,7 @@ export interface DeleteReviewDialogProps {
   initialMode?: DeleteMode;
   progress?: CleanupProgressEvent | null;
   onExecute: (mode: DeleteMode) => void;
+  onRemoveItem?: (key: string) => void;
   executeLabel?: (mode: DeleteMode, formattedSize: string) => string;
   header?: ReactNode;
 }
@@ -89,6 +90,7 @@ export default function DeleteReviewDialog({
   initialMode,
   progress,
   onExecute,
+  onRemoveItem,
   executeLabel,
   header,
 }: DeleteReviewDialogProps) {
@@ -336,6 +338,12 @@ export default function DeleteReviewDialog({
                                       }
                                       tag={item.tag}
                                       size={item.size}
+                                      onRemove={
+                                        onRemoveItem
+                                          ? () => onRemoveItem(item.key)
+                                          : undefined
+                                      }
+                                      removeDisabled={executing || loading}
                                     />
                                   ))}
                                 </div>
@@ -359,6 +367,12 @@ export default function DeleteReviewDialog({
                           }
                           tag={item.tag}
                           size={item.size}
+                          onRemove={
+                            onRemoveItem
+                              ? () => onRemoveItem(item.key)
+                              : undefined
+                          }
+                          removeDisabled={executing || loading}
                         />
                       ))}
                     </ReviewList>

@@ -385,6 +385,7 @@ pub fn clean_orphaned_leftovers(
             .fold(0u64, |sum, item| sum.saturating_add(item.allocated)),
         items,
         warnings: Vec::new(),
+        blocked: Vec::new(),
     };
     Ok(match mode {
         DeleteMode::Trash => trash_paths(&plan),
@@ -918,6 +919,7 @@ pub fn remove_system_extension(
             is_dir,
         }],
         warnings: Vec::new(),
+        blocked: Vec::new(),
     };
     Ok(match mode {
         DeleteMode::Trash => trash_paths(&plan),

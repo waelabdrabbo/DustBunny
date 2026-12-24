@@ -1981,4 +1981,92 @@ describe("CleanupPanel result", () => {
     ).toBe(true);
     expect(holders.has("cleanup")).toBe(false);
   });
+
+  it("lets the user deselect protected items and remove planned rows inside Review Cleanup", async () => {
+    const user = userEvent.setup();
+    apiMock.cleanupScan.mockResolvedValue(
+      scan({
+        categories: [
+          {
+            category: "large_files",
+            label: "Large files",
+            count: 2,
+            bytes: 300,
+            safe_bytes: 0,
+          },
+        ],
+        items: [
+          item({
+            node_id: 21,
+            category: "large_files",
+            name: "keep.bin",
+            path: "/fixture/keep.bin",
+            size: 100,
+            allocated: 100,
+          }),
+          item({
+            node_id: 22,
+            category: "large_files",
+            name: "protected.bin",
+            path: "/fixture/protected.bin",
+            size: 200,
+            allocated: 200,
+          }),
+        ],
+      }),
+    );
+    apiMock.cleanupPreview.mockResolvedValue({
+      token: "plan-1",
+      scan_id: "scan-1",
+      items: [
+        {
+          node_id: 21,
+          path: "/fixture/keep.bin",
+          path_b64: "",
+          category: "large_files",
+          safety: "review",
+          allocated: 100,
+          is_dir: false,
+        },
+      ],
+      total_allocated: 100,
+      warnings: [],
+      blocked: [
+        {
+          node_id: 22,
+          path: "/fixture/protected.bin",
+          reason: "/fixture/protected.bin is protected by your ignore list",
+        },
+      ],
+    });
+    renderPanel();
+
+    await user.click(
+      await screen.findByLabelText("Select for cleanup keep.bin"),
+    );
+    await user.click(screen.getByLabelText("Select for cleanup protected.bin"));
+    await user.click(screen.getByRole("button", { name: "Review cleanup" }));
+
+    const dialog = await screen.findByRole("dialog", {
+      name: "Review cleanup",
+    });
+    expect(dialog).toHaveTextContent(
+      /1.* protected item cannot be removed and was excluded\./,
+    );
+    expect(dialog).toHaveTextContent("/fixture/protected.bin");
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Deselect protected" }),
+    );
+    expect(dialog).not.toHaveTextContent("/fixture/protected.bin");
+
+    await user.click(
+      within(dialog).getByRole("button", { name: "Remove from cleanup" }),
+    );
+    await waitFor(() =>
+      expect(
+        screen.queryByRole("dialog", { name: "Review cleanup" }),
+      ).toBeNull(),
+    );
+  });
 });

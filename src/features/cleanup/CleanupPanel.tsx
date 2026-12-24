@@ -193,10 +193,14 @@ function CleanupReviewList({
   items,
   selectedById,
   locale,
+  onRemove,
+  removeDisabled,
 }: {
   items: CleanupPlan["items"];
   selectedById: ReadonlyMap<number, CleanupItem>;
   locale: string;
+  onRemove?: (nodeId: number) => void;
+  removeDisabled?: boolean;
 }) {
   const { t } = useTranslation();
   const scrollRef = useRef<HTMLDivElement>(null);
@@ -249,6 +253,8 @@ function CleanupReviewList({
           ) : undefined
         }
         size={formatBytes(item.allocated, locale)}
+        onRemove={onRemove ? () => onRemove(item.node_id) : undefined}
+        removeDisabled={removeDisabled}
       />
     );
   };
@@ -1483,15 +1489,17 @@ export default function CleanupPanel({ scanId, scanContext, roots }: Props) {
   };
 
   const preview = useMutation({
-    mutationFn: () =>
-      api.cleanupPreview(
+    mutationFn: (itemsOverride?: CleanupItem[]) => {
+      const list = itemsOverride ?? selectedItems;
+      return api.cleanupPreview(
         scanId,
-        selectedItems.map((item) => ({
+        list.map((item) => ({
           node_id: item.node_id,
           category: item.category,
           safety: item.safety,
         })),
-      ),
+      );
+    },
     onSuccess: (next) => {
       setPlan(next);
       setMode(settingsQuery.data?.delete_mode ?? defaultDeleteMode);
@@ -1501,6 +1509,69 @@ export default function CleanupPanel({ scanId, scanContext, roots }: Props) {
     },
     onError: fail,
   });
+
+  const removeFromReview = useCallback(
+    (nodeId: number) => {
+      setSelected((current) => {
+        const next = new Set(current);
+        next.delete(nodeId);
+        return next;
+      });
+      const remaining = selectedItems.filter((item) => item.node_id !== nodeId);
+      if (remaining.length === 0) {
+        setPlan(null);
+        setReviewOpen(false);
+        return;
+      }
+      setPlan((current) => {
+        if (!current) return current;
+        const nextItems = current.items.filter(
+          (item) => item.node_id !== nodeId,
+        );
+        const nextBlocked = current.blocked?.filter(
+          (item) => item.node_id !== nodeId,
+        );
+        return {
+          ...current,
+          items: nextItems,
+          total_allocated: nextItems.reduce(
+            (sum, item) => sum + item.allocated,
+            0,
+          ),
+          blocked: nextBlocked,
+        };
+      });
+      preview.mutate(remaining);
+    },
+    [preview, selectedItems],
+  );
+
+  const deselectBlocked = useCallback(
+    (nodeIds: number[]) => {
+      const idSet = new Set(nodeIds);
+      setSelected((current) => {
+        const next = new Set(current);
+        for (const id of idSet) next.delete(id);
+        return next;
+      });
+      const remaining = selectedItems.filter(
+        (item) => !idSet.has(item.node_id),
+      );
+      if (remaining.length === 0) {
+        setPlan(null);
+        setReviewOpen(false);
+        return;
+      }
+      setPlan((current) => {
+        if (!current) return current;
+        return {
+          ...current,
+          blocked: current.blocked?.filter((item) => !idSet.has(item.node_id)),
+        };
+      });
+    },
+    [selectedItems],
+  );
 
   const previewMutate = preview.mutate;
   const previewPending = preview.isPending;
@@ -1512,7 +1583,7 @@ export default function CleanupPanel({ scanId, scanContext, roots }: Props) {
       if (isEditableTarget(event.target)) return;
       if (selectedItems.length === 0 || previewPending) return;
       event.preventDefault();
-      previewMutate();
+      previewMutate(undefined);
     };
     window.addEventListener("keydown", handler);
     return () => window.removeEventListener("keydown", handler);
@@ -2429,7 +2500,7 @@ export default function CleanupPanel({ scanId, scanContext, roots }: Props) {
                       variant="primary"
                       disabled={preview.isPending}
                       loading={preview.isPending}
-                      onClick={() => preview.mutate()}
+                      onClick={() => preview.mutate(undefined)}
                     >
                       {t("cleanup.review")}
                     </Button>
@@ -2460,34 +2531,90 @@ export default function CleanupPanel({ scanId, scanContext, roots }: Props) {
           <div className="dialog-body review-dialog-body">
             {shownPlan ? (
               <>
-                <ReviewItemsSummary
-                  items={shownPlan.items}
-                  totalBytes={shownPlan.total_allocated}
-                  mode={mode}
-                  locale={locale}
-                />
-                <ReviewLedger>
-                  {t(
-                    pluralize(
-                      shownPlan.items.length,
-                      "cleanup.ledgerOne",
-                      "cleanup.ledgerMany",
-                    ),
-                    {
-                      count: formatCount(shownPlan.items.length, locale),
-                      size: formatBytes(shownPlan.total_allocated, locale),
-                      mode:
-                        mode === "permanent"
-                          ? t("cleanup.deletePermanently")
-                          : t("cleanup.moveToTrash"),
-                    },
-                  )}
-                </ReviewLedger>
-                <CleanupReviewList
-                  items={shownPlan.items}
-                  selectedById={selectedById}
-                  locale={locale}
-                />
+                {shownPlan.items.length > 0 ? (
+                  <>
+                    <ReviewItemsSummary
+                      items={shownPlan.items}
+                      totalBytes={shownPlan.total_allocated}
+                      mode={mode}
+                      locale={locale}
+                    />
+                    <ReviewLedger>
+                      {t(
+                        pluralize(
+                          shownPlan.items.length,
+                          "cleanup.ledgerOne",
+                          "cleanup.ledgerMany",
+                        ),
+                        {
+                          count: formatCount(shownPlan.items.length, locale),
+                          size: formatBytes(shownPlan.total_allocated, locale),
+                          mode:
+                            mode === "permanent"
+                              ? t("cleanup.deletePermanently")
+                              : t("cleanup.moveToTrash"),
+                        },
+                      )}
+                    </ReviewLedger>
+                    <CleanupReviewList
+                      items={shownPlan.items}
+                      selectedById={selectedById}
+                      locale={locale}
+                      onRemove={removeFromReview}
+                      removeDisabled={execute.isPending || preview.isPending}
+                    />
+                  </>
+                ) : null}
+                {shownPlan.blocked && shownPlan.blocked.length > 0 ? (
+                  <div className="review-blocked">
+                    <div className="review-blocked-head">
+                      <ReviewWarning>
+                        {shownPlan.items.length === 0
+                          ? t("cleanup.allBlocked")
+                          : t("cleanup.blockedNotice", {
+                              count: shownPlan.blocked.length,
+                              formatted: formatCount(
+                                shownPlan.blocked.length,
+                                locale,
+                              ),
+                            })}
+                      </ReviewWarning>
+                      <TextButton
+                        type="button"
+                        disabled={execute.isPending}
+                        onClick={() =>
+                          deselectBlocked(
+                            shownPlan.blocked!.map((item) => item.node_id),
+                          )
+                        }
+                      >
+                        {t("cleanup.deselectProtected")}
+                      </TextButton>
+                    </div>
+                    <div className="review-blocked-list">
+                      {shownPlan.blocked.map((item) => (
+                        <div key={item.node_id} className="review-blocked-row">
+                          <div className="review-blocked-copy">
+                            <ReviewPath path={item.path} />
+                            <span className="review-blocked-reason">
+                              {item.reason}
+                            </span>
+                          </div>
+                          <IconButton
+                            type="button"
+                            size="sm"
+                            className="review-row-remove"
+                            disabled={execute.isPending}
+                            onClick={() => deselectBlocked([item.node_id])}
+                            label={t("cleanup.removeFromReview")}
+                          >
+                            <XIcon size={13} />
+                          </IconButton>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
                 {shownPlan.warnings.map((warning) => (
                   <ReviewWarning key={warning}>{warning}</ReviewWarning>
                 ))}
@@ -2499,12 +2626,14 @@ export default function CleanupPanel({ scanId, scanContext, roots }: Props) {
                 {hasLeftovers ? (
                   <ReviewWarning>{t("cleanup.leftoverWarning")}</ReviewWarning>
                 ) : null}
-                <DeleteModeField
-                  value={mode}
-                  onChange={setMode}
-                  progress={cleanupProgress}
-                  error={executeError}
-                />
+                {shownPlan.items.length > 0 ? (
+                  <DeleteModeField
+                    value={mode}
+                    onChange={setMode}
+                    progress={cleanupProgress}
+                    error={executeError}
+                  />
+                ) : null}
               </>
             ) : (
               <InlineLoading label={t("cleanup.preflight")} />
@@ -2522,11 +2651,16 @@ export default function CleanupPanel({ scanId, scanContext, roots }: Props) {
             </Dialog.Close>
             <Button
               variant={mode === "permanent" ? "danger" : "primary"}
-              disabled={!shownPlan || execute.isPending}
+              disabled={
+                !shownPlan ||
+                shownPlan.items.length === 0 ||
+                execute.isPending ||
+                preview.isPending
+              }
               loading={execute.isPending}
               onClick={() => void requestExecute()}
             >
-              {shownPlan
+              {shownPlan && shownPlan.items.length > 0
                 ? mode === "permanent"
                   ? t("cleanup.executeDelete", {
                       size: formatBytes(shownPlan.total_allocated, locale),
