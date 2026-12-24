@@ -1,7 +1,9 @@
 use super::Reading;
 use serde::Serialize;
 use std::collections::HashMap;
-use std::path::{Component, Path, PathBuf};
+#[cfg(any(not(windows), test))]
+use std::path::PathBuf;
+use std::path::{Component, Path};
 use std::time::{Duration, Instant};
 use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, Signal, System};
 
@@ -73,6 +75,7 @@ impl Observed {
     }
 }
 
+#[cfg(not(windows))]
 pub(super) fn observe(system: &System) -> Vec<Observed> {
     system
         .processes()
@@ -97,6 +100,121 @@ pub(super) fn observe(system: &System) -> Vec<Observed> {
             }
         })
         .collect()
+}
+
+/// Reads every Windows process via `NtQuerySystemInformation(SystemProcessInformation)`
+/// so protected/elevated processes (Hyper-V, Defender, hardened VM helpers, System)
+/// report real CPU time and Private Working Set memory without administrator rights.
+#[cfg(windows)]
+pub(super) fn observe(system: &System) -> Vec<Observed> {
+    use windows_sys::Wdk::System::SystemInformation::{
+        NtQuerySystemInformation, SystemProcessInformation,
+    };
+    use windows_sys::Win32::Foundation::{STATUS_INFO_LENGTH_MISMATCH, UNICODE_STRING};
+
+    #[repr(C)]
+    struct SystemProcessInfo {
+        next_entry_offset: u32,
+        number_of_threads: u32,
+        working_set_private_size: i64,
+        hard_fault_count: u32,
+        number_of_threads_high_watermark: u32,
+        cycle_time: u64,
+        create_time: i64,
+        user_time: i64,
+        kernel_time: i64,
+        image_name: UNICODE_STRING,
+        base_priority: i32,
+        unique_process_id: *mut core::ffi::c_void,
+        inherited_from_unique_process_id: *mut core::ffi::c_void,
+        handle_count: u32,
+        session_id: u32,
+        unique_process_key: usize,
+        peak_virtual_size: usize,
+        virtual_size: usize,
+        page_fault_count: u32,
+        peak_working_set_size: usize,
+        working_set_size: usize,
+    }
+
+    let mut size: u32 = 512 * 1024;
+    let mut buf: Vec<u8> = Vec::new();
+    let ok = loop {
+        buf.resize(size as usize, 0);
+        let mut needed: u32 = 0;
+        // SAFETY: `buf` is writable for `size` bytes and `needed` receives the required size.
+        let status = unsafe {
+            NtQuerySystemInformation(
+                SystemProcessInformation,
+                buf.as_mut_ptr().cast(),
+                size,
+                &raw mut needed,
+            )
+        };
+        if status == STATUS_INFO_LENGTH_MISMATCH {
+            size = needed.saturating_add(64 * 1024).max(size.saturating_mul(2));
+            if size > 64 * 1024 * 1024 {
+                break false;
+            }
+            continue;
+        }
+        break status >= 0;
+    };
+    if !ok {
+        return Vec::new();
+    }
+
+    let mut out = Vec::new();
+    let mut offset = 0usize;
+    while offset + std::mem::size_of::<SystemProcessInfo>() <= buf.len() {
+        // SAFETY: `offset` is bounded within `buf` and `SystemProcessInfo` is read unaligned.
+        let info = unsafe {
+            std::ptr::read_unaligned(buf.as_ptr().add(offset).cast::<SystemProcessInfo>())
+        };
+        let pid = info.unique_process_id as usize as u32;
+        if pid != 0 {
+            let raw_name = if !info.image_name.Buffer.is_null() && info.image_name.Length > 0 {
+                let len = usize::from(info.image_name.Length) / 2;
+                // SAFETY: `NtQuerySystemInformation` points `Buffer` inside `buf` for `Length` bytes.
+                let slice = unsafe { std::slice::from_raw_parts(info.image_name.Buffer, len) };
+                String::from_utf16_lossy(slice)
+            } else if pid == 4 {
+                "System".to_owned()
+            } else {
+                String::new()
+            };
+            let proc_info = system.process(Pid::from_u32(pid));
+            let exe = proc_info.and_then(|p| p.exe());
+            let disk = proc_info.map(|p| p.disk_usage());
+            let cpu_100ns = info.user_time.max(0) as u64 + info.kernel_time.max(0) as u64;
+            let private_ws = info.working_set_private_size.max(0) as u64;
+            let memory_bytes = if private_ws > 0 {
+                private_ws
+            } else {
+                info.working_set_size as u64
+            };
+            out.push(Observed {
+                pid,
+                started: info.create_time.max(0) as u64,
+                name: app_name(&raw_name, exe),
+                raw_name,
+                app_path: exe.map(|p| p.to_string_lossy().into_owned()),
+                exe_path: exe.map(|p| p.to_string_lossy().into_owned()),
+                cpu_ms: cpu_100ns / 10_000,
+                memory_bytes,
+                disk_read_bytes: disk.map_or(0, |d| d.read_bytes),
+                disk_written_bytes: disk.map_or(0, |d| d.written_bytes),
+            });
+        }
+        if info.next_entry_offset == 0 {
+            break;
+        }
+        offset = match offset.checked_add(info.next_entry_offset as usize) {
+            Some(next) if next > offset => next,
+            _ => break,
+        };
+    }
+    out
 }
 
 struct Baseline {
@@ -264,6 +382,7 @@ fn rank(
 }
 
 /// The outermost `.app` bundle path on macOS, if the executable lives inside one.
+#[cfg(any(not(windows), test))]
 fn bundle_path(exe: Option<&Path>) -> Option<String> {
     let exe = exe?;
     let mut prefix = PathBuf::new();
@@ -380,8 +499,8 @@ mod tests {
         );
         assert_eq!(app_name("Helper", Some(helper)), "Google Chrome");
         assert_eq!(
-            bundle_path(Some(helper)).as_deref(),
-            Some("/Applications/Google Chrome.app")
+            bundle_path(Some(helper)).map(PathBuf::from),
+            Some(PathBuf::from("/Applications").join("Google Chrome.app"))
         );
         assert_eq!(app_name("chrome.exe", None), "chrome");
         assert_eq!(app_name("Setup.EXE", None), "Setup");
@@ -485,5 +604,20 @@ mod tests {
     fn refuses_to_signal_protected_or_self_pids() {
         assert!(signal_processes(&[0, 1], false).is_err());
         assert!(signal_processes(&[std::process::id()], true).is_err());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_observe_reads_self_and_system_processes() {
+        let system = System::new();
+        let observed = observe(&system);
+        let me = observed
+            .iter()
+            .find(|p| p.pid == std::process::id())
+            .expect("current process must be listed");
+        assert!(me.memory_bytes > 0);
+        if let Some(sys) = observed.iter().find(|p| p.pid == 4) {
+            assert!(sys.cpu_ms > 0 || sys.memory_bytes > 0);
+        }
     }
 }

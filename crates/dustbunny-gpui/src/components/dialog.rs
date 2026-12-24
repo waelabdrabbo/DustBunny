@@ -7,7 +7,7 @@ use crate::theme::{FS_BODY, FS_HEADING, FS_META, RADIUS_LG, tokens, ui_font};
 use futures_channel::oneshot;
 use gpui::{
     App, Div, Entity, FontWeight, Global, IntoElement, Pixels, Render, Role, SharedString,
-    Stateful, Styled, Window, div, prelude::*, px, relative,
+    Stateful, Styled, Window, anchored, deferred, div, point, prelude::*, px, relative,
 };
 use gpui_base::{LayoutDirection, LogicalStyledExt as _};
 use gpui_component::{
@@ -89,24 +89,43 @@ fn framed(dialog: Dialog, frame: &DialogFrame, window: &Window, cx: &App) -> Dia
         .on_ok(|_, _, _| false)
 }
 
+fn stacked_scrim(window: &Window, cx: &App) -> impl IntoElement {
+    let pad = gpui_component::window_paddings(window);
+    let view = window.viewport_size() - gpui::size(pad.left + pad.right, pad.top + pad.bottom);
+    // gpui-component paints its overlay in the non-deferred pass, behind
+    // gpui-base's first dialog layer (1010); 2009 sits between layers 1 and 2 (2010).
+    deferred(
+        anchored()
+            .position(point(pad.left, pad.top))
+            .snap_to_window()
+            .child(div().w(view.width).h(view.height).bg(tokens(cx).scrim)),
+    )
+    .with_priority(2009)
+}
+
 pub fn open_modal<M: Modal>(view: Entity<M>, window: &mut Window, cx: &mut App) -> DialogId {
+    let stacked = window.has_active_dialog(cx);
     window.open_dialog(cx, move |dialog, window, cx| {
         let frame = view.read(cx).frame(window, cx);
         let view = view.clone();
         framed(dialog, &frame, window, cx)
             .overlay_closable(!frame.busy)
-            .content(move |content, _, cx| {
-                content.min_h_0().rounded_none().child(
-                    dialog_frame(cx)
-                        .id("dialog-frame")
-                        .role(Role::Dialog)
-                        .aria_label(frame.title.clone())
-                        .when(!frame.bare, |this| this.child(dialog_head(&frame, cx)))
-                        .children(frame.feedback.as_ref().and_then(|feedback| {
-                            inline_feedback(feedback, None, FeedbackPlace::Dialog, cx)
-                        }))
-                        .child(view.clone()),
-                )
+            .content(move |content, window, cx| {
+                content
+                    .min_h_0()
+                    .rounded_none()
+                    .when(stacked, |this| this.child(stacked_scrim(window, cx)))
+                    .child(
+                        dialog_frame(cx)
+                            .id("dialog-frame")
+                            .role(Role::Dialog)
+                            .aria_label(frame.title.clone())
+                            .when(!frame.bare, |this| this.child(dialog_head(&frame, cx)))
+                            .children(frame.feedback.as_ref().and_then(|feedback| {
+                                inline_feedback(feedback, None, FeedbackPlace::Dialog, cx)
+                            }))
+                            .child(view.clone()),
+                    )
             })
     })
 }
@@ -251,6 +270,7 @@ pub fn confirm(
         window.close_dialog_by_id(id, cx);
     }
     let settled = answer.clone();
+    let stacked = window.has_active_dialog(cx);
     let id = window.open_dialog(cx, move |dialog, window, cx| {
         let mut frame = DialogFrame::new(request.title.clone());
         frame.width = DIALOG_SM;
@@ -267,50 +287,52 @@ pub fn confirm(
             .on_close(move |_, _, _| {
                 settle(&closed, false);
             })
-            .content(move |content, _, cx| {
+            .content(move |content, window, cx| {
                 let (cancel, ok) = (cancel.clone(), ok.clone());
-                content.child(
-                    dialog_frame(cx)
-                        .id("confirm-frame")
-                        .role(Role::AlertDialog)
-                        .aria_label(title.clone())
-                        .aria_description(message.clone())
-                        .child(dialog_title(title.clone()))
-                        .child(
-                            div()
-                                .mt(px(6.))
-                                .me(gpui::auto(), cx)
-                                .max_w(px(420.))
-                                .text_size(FS_BODY)
-                                .text_color(muted)
-                                .child(message.clone()),
-                        )
-                        .child(
-                            dialog_actions(cx)
-                                .child(
-                                    Button::new("confirm-cancel", t(cx, "common.cancel"))
-                                        .variant(ButtonVariant::Ghost)
-                                        .on_click(move |_, window, cx| {
-                                            if settle(&cancel, false) {
-                                                window.close_dialog(cx);
-                                            }
-                                        }),
-                                )
-                                .child(
-                                    Button::new("confirm-ok", ok_label.clone())
-                                        .variant(if danger {
-                                            ButtonVariant::Danger
-                                        } else {
-                                            ButtonVariant::Primary
-                                        })
-                                        .on_click(move |_, window, cx| {
-                                            if settle(&ok, true) {
-                                                window.close_dialog(cx);
-                                            }
-                                        }),
-                                ),
-                        ),
-                )
+                content
+                    .when(stacked, |this| this.child(stacked_scrim(window, cx)))
+                    .child(
+                        dialog_frame(cx)
+                            .id("confirm-frame")
+                            .role(Role::AlertDialog)
+                            .aria_label(title.clone())
+                            .aria_description(message.clone())
+                            .child(dialog_title(title.clone()))
+                            .child(
+                                div()
+                                    .mt(px(6.))
+                                    .me(gpui::auto(), cx)
+                                    .max_w(px(420.))
+                                    .text_size(FS_BODY)
+                                    .text_color(muted)
+                                    .child(message.clone()),
+                            )
+                            .child(
+                                dialog_actions(cx)
+                                    .child(
+                                        Button::new("confirm-cancel", t(cx, "common.cancel"))
+                                            .variant(ButtonVariant::Ghost)
+                                            .on_click(move |_, window, cx| {
+                                                if settle(&cancel, false) {
+                                                    window.close_dialog(cx);
+                                                }
+                                            }),
+                                    )
+                                    .child(
+                                        Button::new("confirm-ok", ok_label.clone())
+                                            .variant(if danger {
+                                                ButtonVariant::Danger
+                                            } else {
+                                                ButtonVariant::Primary
+                                            })
+                                            .on_click(move |_, window, cx| {
+                                                if settle(&ok, true) {
+                                                    window.close_dialog(cx);
+                                                }
+                                            }),
+                                    ),
+                            ),
+                    )
             })
     });
     cx.set_global(PendingConfirm(Some((id, answer))));

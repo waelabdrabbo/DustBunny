@@ -841,7 +841,7 @@ impl Render for CleanupPage {
             .feedback(&self.feedback)
             .action(switcher);
         match self.tab {
-            Tab::Automation => page.child(self.automation.clone()),
+            Tab::Automation => page.fill().child(self.automation.clone()),
             Tab::Domains => page.fill().child(self.domains.clone()),
             Tab::Smart => page
                 .fill()

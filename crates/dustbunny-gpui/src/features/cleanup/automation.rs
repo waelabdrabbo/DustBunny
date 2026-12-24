@@ -25,6 +25,7 @@ use gpui::{
 };
 use gpui_base::LogicalStyledExt as _;
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 const SETTINGS: &str = "automation-settings";
@@ -744,18 +745,42 @@ impl Render for AutomationView {
             .iter()
             .map(|rule| self.rule_row(rule, window, cx))
             .collect();
-        let list = if rows.is_empty() {
-            div().rounded(RADIUS_MD).bg(tokens(cx).control_bg).child(
-                EmptyState::new(t(cx, "cleanup.hygieneRulesEmptyTitle"))
-                    .illustration(Illustration::Rules)
-                    .bare()
-                    .body(t(cx, "cleanup.hygieneRulesEmptyBody")),
-            )
-        } else {
-            div().flex().flex_col().gap(px(4.)).children(rows)
-        };
+        let empty = rows.is_empty();
         let preview = self.preview.as_ref();
+        let list = if empty {
+            div()
+                .flex_1()
+                .min_h_0()
+                .flex()
+                .flex_col()
+                .justify_center()
+                .rounded(RADIUS_MD)
+                .bg(tokens(cx).control_bg)
+                .child(
+                    EmptyState::new(t(cx, "cleanup.hygieneRulesEmptyTitle"))
+                        .illustration(Illustration::Rules)
+                        .bare()
+                        .body(t(cx, "cleanup.hygieneRulesEmptyBody")),
+                )
+                .into_any_element()
+        } else {
+            div()
+                .id("hygiene-rules-scroll")
+                .flex_1()
+                .min_h_0()
+                .overflow_y_scrollbar()
+                .child(
+                    div()
+                        .flex()
+                        .flex_col()
+                        .gap(px(4.))
+                        .children(rows)
+                        .children(preview.map(|preview| self.matched(preview, cx))),
+                )
+                .into_any_element()
+        };
         div()
+            .size_full()
             .flex()
             .flex_col()
             .gap(px(16.))
@@ -763,6 +788,8 @@ impl Render for AutomationView {
             .child(self.schedule_card(cx))
             .child(
                 card(cx)
+                    .flex_1()
+                    .min_h_0()
                     .child(card_head(
                         "arrow-counter-clockwise-bold",
                         "cleanup.hygieneRules",
@@ -771,7 +798,9 @@ impl Render for AutomationView {
                     .children(self.slot(RULES, cx))
                     .child(self.builder(cx))
                     .child(list)
-                    .children(preview.map(|preview| self.matched(preview, cx))),
+                    .when(empty, |this| {
+                        this.children(preview.map(|preview| self.matched(preview, cx)))
+                    }),
             )
     }
 }

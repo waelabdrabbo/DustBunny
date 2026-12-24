@@ -10,6 +10,8 @@ use windows_sys::Wdk::Graphics::Direct3D::{
     D3DKMTQueryAdapterInfo, KMTQAITYPE_ADAPTERPERFDATA, KMTQAITYPE_ADAPTERPERFDATA_CAPS,
     KMTQUERYADAPTERINFOTYPE,
 };
+use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
+use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
 use windows_sys::Win32::System::Performance::{
     PDH_CSTATUS_NEW_DATA, PDH_CSTATUS_VALID_DATA, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_DOUBLE,
     PDH_HCOUNTER, PDH_HQUERY, PDH_MORE_DATA, PdhAddEnglishCounterW, PdhCloseQuery,
@@ -192,11 +194,123 @@ impl Drop for Adapter {
     }
 }
 
+/// Read-only handle to the installed NVIDIA Management Library (`nvml.dll`),
+/// which reports real GPU fan RPMs where WDDM `D3DKMT_ADAPTER_PERFDATA` leaves
+/// `FanRPM` at 0.
+struct Nvml {
+    lib: HMODULE,
+    shutdown: unsafe extern "C" fn() -> i32,
+    device_count: unsafe extern "C" fn(*mut u32) -> i32,
+    device_by_index: unsafe extern "C" fn(u32, *mut *mut c_void) -> i32,
+    num_fans: unsafe extern "C" fn(*mut c_void, *mut u32) -> i32,
+    fan_speed_rpm: unsafe extern "C" fn(*mut c_void, *mut NvmlFanSpeedInfo) -> i32,
+}
+
+#[repr(C)]
+struct NvmlFanSpeedInfo {
+    version: u32,
+    fan: u32,
+    speed: u32,
+}
+
+// SAFETY: NVML is thread-safe and `PlatformSensors` is held behind a lock.
+unsafe impl Send for Nvml {}
+
+impl Nvml {
+    /// # Safety
+    /// `T` is the C function pointer type `nvml.dll` declares for `symbol`.
+    unsafe fn symbol<T: Copy>(lib: HMODULE, symbol: &[u8]) -> Option<T> {
+        const { assert!(size_of::<T>() == size_of::<*mut c_void>()) };
+        // SAFETY: `lib` is loaded and `symbol` is NUL-terminated.
+        let addr = unsafe { GetProcAddress(lib, symbol.as_ptr()) }?;
+        // SAFETY: the caller names the matching function pointer type.
+        Some(unsafe { std::mem::transmute_copy(&addr) })
+    }
+
+    fn open() -> Option<Self> {
+        let name: Vec<u16> = "nvml.dll".encode_utf16().chain([0]).collect();
+        // SAFETY: NUL-terminated library name.
+        let lib = unsafe { LoadLibraryW(name.as_ptr()) };
+        if lib.is_null() {
+            return None;
+        }
+        // SAFETY: each type matches the declaration in `nvml.h`.
+        let loaded = unsafe {
+            (|| {
+                let init: unsafe extern "C" fn() -> i32 = Self::symbol(lib, b"nvmlInit_v2\0")?;
+                let shutdown = Self::symbol(lib, b"nvmlShutdown\0")?;
+                let device_count = Self::symbol(lib, b"nvmlDeviceGetCount_v2\0")?;
+                let device_by_index = Self::symbol(lib, b"nvmlDeviceGetHandleByIndex_v2\0")?;
+                let num_fans = Self::symbol(lib, b"nvmlDeviceGetNumFans\0")?;
+                let fan_speed_rpm = Self::symbol(lib, b"nvmlDeviceGetFanSpeedRPM\0")?;
+                if init() != 0 {
+                    return None;
+                }
+                Some(Self {
+                    lib,
+                    shutdown,
+                    device_count,
+                    device_by_index,
+                    num_fans,
+                    fan_speed_rpm,
+                })
+            })()
+        };
+        if loaded.is_none() {
+            // SAFETY: `lib` was loaded above and is not owned by a `Self`.
+            unsafe { FreeLibrary(lib) };
+        }
+        loaded
+    }
+
+    fn fans(&self, max_rpm: Option<u32>) -> Vec<super::FanSpeed> {
+        let mut count = 0u32;
+        if unsafe { (self.device_count)(&raw mut count) } != 0 {
+            return Vec::new();
+        }
+        let version = (1u32 << 24) | std::mem::size_of::<NvmlFanSpeedInfo>() as u32;
+        let mut out = Vec::new();
+        for index in 0..count {
+            let mut device: *mut c_void = std::ptr::null_mut();
+            if unsafe { (self.device_by_index)(index, &raw mut device) } != 0 || device.is_null() {
+                continue;
+            }
+            let mut fan_count = 0u32;
+            if unsafe { (self.num_fans)(device, &raw mut fan_count) } != 0 {
+                continue;
+            }
+            for fan in 0..fan_count {
+                let mut info = NvmlFanSpeedInfo {
+                    version,
+                    fan,
+                    speed: 0,
+                };
+                if unsafe { (self.fan_speed_rpm)(device, &raw mut info) } == 0 {
+                    out.extend(plausible_fan(info.speed, max_rpm));
+                }
+            }
+        }
+        out
+    }
+}
+
+impl Drop for Nvml {
+    fn drop(&mut self) {
+        // SAFETY: `nvmlInit_v2` succeeded in `open` and `self.lib` is owned here.
+        unsafe {
+            let _ = (self.shutdown)();
+            FreeLibrary(self.lib);
+        }
+    }
+}
+
 /// Processor temperature has no source here: Windows only exposes it to kernel
 /// drivers, and its thermal zones are not the processor.
 #[derive(Default)]
 pub struct PlatformSensors {
     engines: Option<EngineCounter>,
+    nvml: Option<Nvml>,
+    nvml_tried: bool,
 }
 
 impl PlatformSensors {
@@ -204,8 +318,13 @@ impl PlatformSensors {
         if self.engines.is_none() {
             self.engines = EngineCounter::open();
         }
+        if !self.nvml_tried {
+            self.nvml_tried = true;
+            self.nvml = Nvml::open();
+        }
         let mut hottest: Option<f32> = None;
-        let mut fans = Vec::new();
+        let mut d3d_fans = Vec::new();
+        let mut d3d_max_rpm: Option<u32> = None;
         for adapter in Adapter::all() {
             let Some(data) = adapter.query::<D3DKMT_ADAPTER_PERFDATA>(KMTQAITYPE_ADAPTERPERFDATA)
             else {
@@ -217,10 +336,23 @@ impl PlatformSensors {
             let max_rpm = adapter
                 .query::<D3DKMT_ADAPTER_PERFDATACAPS>(KMTQAITYPE_ADAPTERPERFDATA_CAPS)
                 .map_or(0, |caps| caps.MaxFanRPM);
+            if max_rpm > 0 {
+                d3d_max_rpm = Some(d3d_max_rpm.map_or(max_rpm, |cur| cur.max(max_rpm)));
+            }
             if data.FanRPM > 0 || max_rpm > 0 {
-                fans.extend(plausible_fan(data.FanRPM, Some(max_rpm)));
+                d3d_fans.extend(plausible_fan(data.FanRPM, Some(max_rpm)));
             }
         }
+        let nvml_fans = self
+            .nvml
+            .as_ref()
+            .map(|nvml| nvml.fans(d3d_max_rpm))
+            .unwrap_or_default();
+        let fans = if !nvml_fans.is_empty() {
+            nvml_fans
+        } else {
+            d3d_fans
+        };
         SensorReadings {
             graphics: self
                 .engines
@@ -316,5 +448,16 @@ mod tests {
         power.BatteryFlag = 1;
         power.BatteryLifePercent = 80;
         assert_eq!(battery_from(&power).unwrap().state, BatteryState::PluggedIn);
+    }
+
+    #[test]
+    fn nvml_reads_fans_when_available() {
+        let Some(nvml) = Nvml::open() else {
+            return;
+        };
+        let fans = nvml.fans(None);
+        for fan in &fans {
+            assert!(fan.rpm <= super::super::MAX_PLAUSIBLE_RPM);
+        }
     }
 }

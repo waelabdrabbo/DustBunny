@@ -23,9 +23,13 @@ type Handler = Rc<dyn Fn(&mut Window, &mut App)>;
 
 /// The image in a `data:` address.
 pub fn picture(data_url: &str) -> Option<Arc<Image>> {
-    let (_, encoded) = data_url.split_once("base64,")?;
-    let read = base64::engine::general_purpose::STANDARD.decode(encoded);
-    Some(Arc::new(Image::from_bytes(ImageFormat::Png, read.ok()?)))
+    let (header, encoded) = data_url.split_once(";base64,")?;
+    let mime = header.strip_prefix("data:")?;
+    let format = ImageFormat::from_mime_type(mime)?;
+    let read = base64::engine::general_purpose::STANDARD
+        .decode(encoded)
+        .ok()?;
+    Some(Arc::new(Image::from_bytes(format, read)))
 }
 
 /// What a search box holds, ready to compare.
@@ -574,4 +578,20 @@ pub fn review_ends(window: AnyWindowHandle, summary: CleanupSummary, cx: &mut Ap
             show_result(summary, None, window, cx);
         });
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn picture_keeps_format_from_data_url_mime() {
+        let png = picture("data:image/png;base64,iVBORw0KGgo=").expect("png");
+        assert_eq!(png.format, ImageFormat::Png);
+
+        let svg = picture("data:image/svg+xml;base64,PHN2Zy8+").expect("svg");
+        assert_eq!(svg.format, ImageFormat::Svg);
+
+        assert!(picture("data:application/octet-stream;base64,AA==").is_none());
+    }
 }

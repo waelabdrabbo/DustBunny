@@ -2,22 +2,24 @@
 
 use super::widgets::{Tone, core_bars, fan_bars, fan_share, parts_bar, pillars, wave};
 use super::{History, Peaks, ready};
-use crate::components::{Button, Hint, PILL, card_grid, hinted_text, icon, skeleton};
+use crate::components::{Button, PILL, card_grid, icon, skeleton};
 use crate::format::{bytes, celsius, count, ltr, memory, percent, rate, uptime};
 use crate::i18n::{t, t_count, t_with};
 use crate::menus::Navigate;
 use crate::page::content_width;
 use crate::router::Route;
-use crate::theme::{FS_BODY, FS_META, FS_READ, FS_TITLE, RADIUS_MD, tokens};
+use crate::theme::{FS_BODY, FS_META, FS_READ, FS_TITLE, RADIUS_MD, RADIUS_SM, tokens, ui_font};
 use dustbunny_core::system_status::{
     BatteryState, BatteryStatus, ConnectionKind, DiskSpace, LiveStatus, MemoryPressure, MemoryUse,
     Problem, ProcessorUse, Reading,
 };
 use gpui::{
-    AnyElement, App, Div, FontWeight, IntoElement, ParentElement as _, Role, SharedString, Window,
-    div, prelude::*, px, relative,
+    Anchor, AnyElement, App, Div, ElementId, FontWeight, InteractiveElement, Interactivity,
+    IntoElement, ParentElement as _, Role, SharedString, StyleRefinement, Styled, Window, div,
+    prelude::*, px, relative,
 };
 use gpui_base::LogicalStyledExt as _;
+use gpui_component::{Selectable, popover::Popover};
 
 type Rows = Vec<(SharedString, SharedString)>;
 
@@ -52,6 +54,48 @@ struct Card {
     drawing: Option<AnyElement>,
 }
 
+#[derive(IntoElement)]
+struct BadgeTrigger(gpui_base::Button);
+
+impl BadgeTrigger {
+    fn new(id: impl Into<ElementId>, cx: &App) -> Self {
+        let ring = tokens(cx).focus_ring();
+        Self(
+            gpui_base::Button::new(id)
+                .flex_none()
+                .focus_visible(|style| style.shadow(ring)),
+        )
+    }
+}
+
+impl Styled for BadgeTrigger {
+    fn style(&mut self) -> &mut StyleRefinement {
+        self.0.style()
+    }
+}
+
+impl InteractiveElement for BadgeTrigger {
+    fn interactivity(&mut self) -> &mut Interactivity {
+        self.0.interactivity()
+    }
+}
+
+impl Selectable for BadgeTrigger {
+    fn selected(self, selected: bool) -> Self {
+        Self(self.0.selected(selected).aria_expanded(selected))
+    }
+
+    fn is_selected(&self) -> bool {
+        self.0.is_selected()
+    }
+}
+
+impl RenderOnce for BadgeTrigger {
+    fn render(self, _: &mut Window, _: &mut App) -> impl IntoElement {
+        self.0
+    }
+}
+
 impl Card {
     fn new(id: &'static str, icon: &'static str, title: SharedString, state: State) -> Self {
         Self {
@@ -69,7 +113,7 @@ impl Card {
         }
     }
 
-    fn draw(self, window: &mut Window, cx: &mut App) -> AnyElement {
+    fn draw(self, _window: &mut Window, cx: &mut App) -> AnyElement {
         let colors = tokens(cx).clone();
         let measuring = self.state == State::Measuring;
         let ready = self.state == State::Ready;
@@ -89,21 +133,57 @@ impl Card {
             if self.details.is_empty() {
                 return pill(div()).child(text).into_any_element();
             }
-            let hint = Hint {
-                rows: self.details,
-                ..Hint::default()
-            };
-            hinted_text(
-                (self.id, 0usize),
-                pill(div())
+            let details = self.details;
+            let trigger = BadgeTrigger(
+                BadgeTrigger::new((self.id, 1usize), cx)
+                    .0
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .h(px(22.))
+                    .px(px(8.))
+                    .rounded(PILL)
+                    .bg(colors.control_bg)
+                    .text_size(FS_META)
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(colors.text_soft)
+                    .cursor_pointer()
                     .hover(|style| style.bg(colors.control_bg_hover).text_color(colors.text))
                     .child(text),
-                hint,
-                window,
-                cx,
-            )
-            .rounded(PILL)
-            .into_any_element()
+            );
+            Popover::new((self.id, 0usize))
+                .anchor(Anchor::TopRight)
+                .appearance(false)
+                .trigger(trigger)
+                .content(move |_, _, cx| {
+                    let colors = tokens(cx);
+                    div()
+                        .font(ui_font(cx))
+                        .flex()
+                        .flex_col()
+                        .gap(px(2.))
+                        .max_w(px(420.))
+                        .px(px(10.))
+                        .py(px(6.))
+                        .rounded(RADIUS_SM)
+                        .bg(colors.surface_raised)
+                        .shadow(colors.shadow_dialog.clone())
+                        .line_height(relative(1.45))
+                        .text_color(colors.text)
+                        .children(details.iter().cloned().map(|(name, reading)| {
+                            div()
+                                .flex_row_dir(cx)
+                                .items_baseline()
+                                .justify_between()
+                                .gap(px(16.))
+                                .min_w(px(220.))
+                                .py(px(2.))
+                                .text_size(FS_META)
+                                .child(div().flex_none().text_color(colors.muted).child(name))
+                                .child(div().font_weight(FontWeight::MEDIUM).child(reading))
+                        }))
+                })
+                .into_any_element()
         });
         let figure = div()
             .flex_row_dir(cx)

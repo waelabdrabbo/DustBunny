@@ -1571,7 +1571,56 @@ fn current_uid() -> u32 {
     unsafe { libc::geteuid() }
 }
 
-/// Ask a running app to quit gracefully, then re-check whether it exited.
+#[cfg(any(target_os = "windows", test))]
+fn matching_pids<'a>(
+    install_path: &str,
+    processes: impl IntoIterator<Item = (u32, &'a Path)>,
+) -> Vec<u32> {
+    let install_path = install_path.trim();
+    if install_path.is_empty() {
+        return Vec::new();
+    }
+    let install = Path::new(install_path);
+    processes
+        .into_iter()
+        .filter(|(_, exe)| path_is_under(exe, install))
+        .map(|(pid, _)| pid)
+        .collect()
+}
+
+#[cfg(target_os = "windows")]
+fn running_pids_under(install_path: &str) -> Vec<u32> {
+    use sysinfo::{ProcessRefreshKind, RefreshKind, UpdateKind};
+    let system = sysinfo::System::new_with_specifics(
+        RefreshKind::nothing()
+            .with_processes(ProcessRefreshKind::nothing().with_exe(UpdateKind::OnlyIfNotSet)),
+    );
+    matching_pids(
+        install_path,
+        system
+            .processes()
+            .iter()
+            .filter_map(|(pid, process)| Some((pid.as_u32(), process.exe()?))),
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn taskkill_pids(pids: &[u32], force: bool) {
+    if pids.is_empty() {
+        return;
+    }
+    let mut command = crate::process::command("taskkill");
+    if force {
+        command.arg("/F");
+    }
+    command.arg("/T");
+    for pid in pids {
+        command.arg("/PID").arg(pid.to_string());
+    }
+    let _ = command.status();
+}
+
+/// Ask a running app to quit gracefully, force-closing it if it stays running.
 pub fn quit_app(app: &InstalledAppRecord) -> Result<bool> {
     if !app.running {
         return Ok(true);
@@ -1597,13 +1646,8 @@ pub fn quit_app(app: &InstalledAppRecord) -> Result<bool> {
     }
     #[cfg(target_os = "windows")]
     {
-        let exe_name = Path::new(&app.install_path)
-            .file_name()
-            .and_then(OsStr::to_str)
-            .unwrap_or(&app.name);
-        let _ = crate::process::command("taskkill")
-            .args(["/IM", exe_name])
-            .status();
+        let pids = running_pids_under(&app.install_path);
+        taskkill_pids(&pids, false);
     }
     #[cfg(target_os = "linux")]
     {
@@ -1611,7 +1655,24 @@ pub fn quit_app(app: &InstalledAppRecord) -> Result<bool> {
             .args(["-TERM", "-f", &app.install_path])
             .status();
     }
-    for _ in 0..12 {
+    for _ in 0..6 {
+        std::thread::sleep(std::time::Duration::from_millis(250));
+        if !RunningApps::discover().is_running(&app.install_path) {
+            return Ok(true);
+        }
+    }
+    #[cfg(target_os = "windows")]
+    {
+        let remaining = running_pids_under(&app.install_path);
+        taskkill_pids(&remaining, true);
+    }
+    #[cfg(target_os = "linux")]
+    {
+        let _ = crate::process::command("pkill")
+            .args(["-KILL", "-f", &app.install_path])
+            .status();
+    }
+    for _ in 0..6 {
         std::thread::sleep(std::time::Duration::from_millis(250));
         if !RunningApps::discover().is_running(&app.install_path) {
             return Ok(true);
@@ -6959,5 +7020,23 @@ HKEY_LOCAL_MACHINE\Software\Microsoft\Windows\CurrentVersion\Uninstall\NoDisplay
             result.errors[0].message,
             "the item is still present after an administrator removal"
         );
+    }
+
+    #[test]
+    fn matching_pids_selects_only_processes_under_install_dir() {
+        let dir = Path::new(r"C:\Program Files\Google\Chrome\Application");
+        let chrome = dir.join("chrome.exe");
+        let helper = dir.join("130.0").join("elevation_service.exe");
+        let other = Path::new(r"C:\Program Files\Mozilla Firefox\firefox.exe");
+        let found = matching_pids(
+            &dir.display().to_string(),
+            [
+                (101, chrome.as_path()),
+                (102, helper.as_path()),
+                (200, other),
+            ],
+        );
+        assert_eq!(found, vec![101, 102]);
+        assert!(matching_pids("", [(101, chrome.as_path())]).is_empty());
     }
 }

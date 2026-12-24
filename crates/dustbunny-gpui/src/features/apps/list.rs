@@ -1,13 +1,13 @@
 use super::tools::SpaceTools;
 use super::{AppIcon, AppIconSize};
 use crate::components::{
-    Button, ButtonVariant, Checkbox, CleanupSummary, Collapse, ConfirmRequest, DeleteReview,
-    DisclosureChevron, EmptyState, Feedback, FeedbackTone, Hint, Hinted as _, IconButton,
-    Illustration, LoadingShape, LoadingState, Message, Notice, NoticeTone, NoticeVariant,
-    OtherAction, ReviewGroup, ReviewItem, ReviewSummary, SearchField, Segment, SegmentedControl,
-    Select, SelectOption, SelectionBar, TagTone, confirm, control, icon, mode_label, open_modal,
-    retry_action, reveal_label, review_summary, row_feedback, selection_summary, spinner, tag,
-    toolbar, toolbar_skeleton,
+    Button, ButtonVariant, Callout, Checkbox, CleanupSummary, Collapse, ConfirmRequest,
+    DeleteReview, DisclosureChevron, EmptyState, Feedback, FeedbackTone, Hint, Hinted as _,
+    IconButton, Illustration, LoadingShape, LoadingState, Message, Notice, NoticeTone,
+    NoticeVariant, OtherAction, ReviewGroup, ReviewItem, ReviewSummary, SearchField, Segment,
+    SegmentedControl, Select, SelectOption, SelectionBar, TagTone, confirm, control, icon,
+    mode_label, open_modal, retry_action, reveal_label, review_summary, row_feedback,
+    selection_summary, spinner, tag, toolbar, toolbar_skeleton,
 };
 use crate::features::cleanup::{failures, safety_name};
 use crate::features::parts::{
@@ -327,10 +327,9 @@ impl AppsList {
     fn quit(&mut self, id: String, name: String, cx: &mut Context<Self>) {
         self.quitting = Some(id.clone());
         cx.notify();
-        let asked = id.clone();
         call(
             cx,
-            move |app| apps_quit(app, asked),
+            move |app| apps_quit(app, id),
             move |this, result, cx| {
                 this.quitting = None;
                 let trouble = match result {
@@ -353,7 +352,7 @@ impl AppsList {
                     Err(error) => Some(failed(t(cx, "errors.generic"), error.message)),
                 };
                 if let Some(trouble) = trouble {
-                    this.tell(id, trouble, cx);
+                    Callout::show(trouble, cx);
                 }
                 cx.notify();
             },

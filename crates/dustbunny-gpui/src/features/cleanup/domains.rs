@@ -4,12 +4,12 @@
 use super::panel::item_count;
 use super::removal::{failures, safety_name, show_result};
 use crate::components::{
-    Button, ButtonVariant, Checkbox, CleanupSummary, Collapse, DeleteReview, DisclosureChevron,
-    EmptyState, Feedback, FeedbackPlace, FeedbackTone, Hint, Hinted as _, IconButton, Illustration,
-    LoadingShape, LoadingState, Message, ReviewGroup, ReviewItem, Segment, SegmentedControl,
-    SelectionBar, TagTone, control, hover_actions, icon, inline_feedback, open_modal, reveal_label,
-    row_feedback, selection_mark, selection_summary, size_figure, spinner, tag, toolbar,
-    toolbar_skeleton,
+    Button, ButtonVariant, Callout, Checkbox, CleanupSummary, Collapse, DeleteReview,
+    DisclosureChevron, EmptyState, Feedback, FeedbackPlace, FeedbackTone, Hint, Hinted as _,
+    IconButton, Illustration, LoadingShape, LoadingState, Message, ReviewGroup, ReviewItem,
+    Segment, SegmentedControl, SelectionBar, TagTone, control, hover_actions, icon,
+    inline_feedback, open_modal, reveal_label, row_feedback, selection_mark, selection_summary,
+    size_figure, spinner, tag, toolbar, toolbar_skeleton,
 };
 use crate::features::apps::{AppIcon, AppIconSize};
 use crate::format::{bytes, count};
@@ -312,7 +312,7 @@ impl DomainsView {
                 match result {
                     Ok(updated) if updated.running => {
                         let still = t_with(cx, "apps.quitStillRunning", &[("name", &name)]);
-                        this.tell(row, failed(t(cx, "apps.quit"), still), cx);
+                        Callout::show(failed(t(cx, "apps.quit"), still), cx);
                     }
                     Ok(_) => {
                         this.feedback.update(cx, |feedback, cx| {
@@ -321,7 +321,7 @@ impl DomainsView {
                         this.load(cx);
                     }
                     Err(error) => {
-                        this.tell(row, failed(t(cx, "errors.generic"), error.message), cx);
+                        Callout::show(failed(t(cx, "errors.generic"), error.message), cx);
                     }
                 }
                 cx.notify();
@@ -995,6 +995,7 @@ impl Render for DomainsView {
                 .illustration(Illustration::Error)
                 .body(message)
                 .large()
+                .bare()
                 .action(
                     Button::new("retry", t(cx, "common.retry"))
                         .variant(ButtonVariant::Primary)
@@ -1002,7 +1003,7 @@ impl Render for DomainsView {
                 )
                 .into_any_element()
         } else if self.visible().next().is_none() {
-            self.nothing(cx).large().into_any_element()
+            self.nothing(cx).large().bare().into_any_element()
         } else {
             let groups: Vec<_> = grouped(self.visible())
                 .into_iter()
@@ -1016,6 +1017,7 @@ impl Render for DomainsView {
                 .children(groups)
                 .into_any_element()
         };
+        let empty = !waiting && (scan.data.is_none() || self.visible().next().is_none());
         let head = if waiting {
             toolbar_skeleton(&[199., 121., 28.], cx)
         } else {
@@ -1040,15 +1042,25 @@ impl Render for DomainsView {
             .overflow_hidden()
             .child(head)
             .children(note.map(|note| div().flex_none().px(px(16.)).py(px(8.)).child(note)))
-            .child(
+            .child(if empty {
+                div()
+                    .flex_1()
+                    .min_h_0()
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .child(content)
+                    .into_any_element()
+            } else {
                 div()
                     .id("domain-scroll")
                     .flex_1()
                     .min_h_0()
                     .overflow_y_scrollbar()
-                    .child(content),
-            )
-            .child(self.selection_bar(cx))
+                    .child(content)
+                    .into_any_element()
+            })
+            .when(!empty, |this| this.child(self.selection_bar(cx)))
     }
 }
 

@@ -519,7 +519,12 @@ impl Render for ReviewDialog {
         };
         dialog_content().child(body).child(
             dialog_actions(cx)
-                .children(progress.map(|it| div().flex_1().min_w_0().max_w(px(320.)).child(it)))
+                .children(progress.map(|it| {
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .child(div().max_w(px(320.)).child(it))
+                }))
                 .child(
                     Button::new("cancel", t(cx, "common.cancel"))
                         .variant(ButtonVariant::Ghost)

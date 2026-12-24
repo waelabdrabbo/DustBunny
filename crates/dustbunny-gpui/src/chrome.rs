@@ -175,7 +175,7 @@ pub fn caption_buttons(window: &Window, cx: &App) -> Option<AnyElement> {
                 .on_click(move |_, window, cx| match area {
                     WindowControlArea::Min => window.minimize_window(),
                     WindowControlArea::Max => window.zoom_window(),
-                    _ => cx.dispatch_action(&crate::menus::CloseWindow),
+                    _ => window.dispatch_action(Box::new(crate::menus::CloseWindow), cx),
                 })
                 .child(svg().path(icon).size(px(14.)).text_color(if active {
                     colors.text

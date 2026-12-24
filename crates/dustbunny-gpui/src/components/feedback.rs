@@ -554,7 +554,14 @@ impl Render for Callout {
                             this.pointed = *over && open;
                             this.run(cx);
                         }))
-                        .child(icon("check-circle-fill", px(15.), colors.toast_icon))
+                        .child({
+                            let (glyph, color) = match message.tone {
+                                FeedbackTone::Success => ("check-circle-fill", colors.toast_icon),
+                                FeedbackTone::Warning => ("warning-bold", colors.warning),
+                                FeedbackTone::Error => ("warning-circle-bold", colors.negative),
+                            };
+                            icon(glyph, px(15.), color)
+                        })
                         .child(
                             div()
                                 .min_w_0()

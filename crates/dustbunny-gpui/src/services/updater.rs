@@ -61,6 +61,42 @@ fn failed(what: &str) -> impl Fn(&dyn Display) -> ApiError + '_ {
     move |err| ApiError::from(format!("{what}: {err}"))
 }
 
+fn describe_request_error(
+    what: &str,
+    timeout: bool,
+    connect: bool,
+    status: Option<u16>,
+    decode: bool,
+) -> String {
+    if timeout {
+        format!("{what}. The request timed out — check your internet connection and try again.")
+    } else if connect {
+        format!("{what}. Could not reach GitHub — check your internet connection and try again.")
+    } else if let Some(code) = status {
+        match code {
+            404 => format!("{what}. No published release manifest was found."),
+            403 | 429 => {
+                format!("{what}. GitHub rate-limited the request — try again in a few minutes.")
+            }
+            _ => format!("{what} (HTTP {code})."),
+        }
+    } else if decode {
+        format!("{what}. The release information could not be read.")
+    } else {
+        format!("{what}. Check your internet connection and try again.")
+    }
+}
+
+fn request_failed(what: &str, err: &reqwest::Error) -> ApiError {
+    ApiError::from(describe_request_error(
+        what,
+        err.is_timeout(),
+        err.is_connect(),
+        err.status().map(|code| code.as_u16()),
+        err.is_decode(),
+    ))
+}
+
 fn client() -> ApiResult<reqwest::blocking::Client> {
     if rustls::crypto::CryptoProvider::get_default().is_none() {
         let _ = rustls::crypto::ring::default_provider().install_default();
@@ -69,18 +105,18 @@ fn client() -> ApiResult<reqwest::blocking::Client> {
         .timeout(None)
         .connect_timeout(Duration::from_secs(30))
         .build()
-        .map_err(|err| failed("could not check for updates")(&err))
+        .map_err(|err| request_failed("Could not check for updates", &err))
 }
 
 fn newer(client: &reqwest::blocking::Client) -> ApiResult<Option<Release>> {
-    let failed = failed("could not check for updates");
+    let failed = failed("Could not check for updates");
     let release: Release = client
         .get(RELEASES)
         .timeout(Duration::from_secs(60))
         .send()
         .and_then(|answer| answer.error_for_status())
         .and_then(|answer| answer.json())
-        .map_err(|err| failed(&err))?;
+        .map_err(|err| request_failed("Could not check for updates", &err))?;
     let version = release.version().map_err(|err| failed(&err))?;
     let current = Version::parse(env!("CARGO_PKG_VERSION")).map_err(|err| failed(&err))?;
     Ok((version > current).then_some(release))
@@ -108,7 +144,7 @@ pub fn install(app: &Services) -> ApiResult<()> {
         return Err("an update is already being downloaded".to_owned().into());
     }
     let _guard = InstallGuard;
-    let failed = failed("could not install the update");
+    let failed = failed("Could not install the update");
     let client = client()?;
     let release = newer(&client)?
         .ok_or_else(|| ApiError::from("DustBunny is already up to date".to_owned()))?;
@@ -119,7 +155,7 @@ pub fn install(app: &Services) -> ApiResult<()> {
         .get(&package.url)
         .send()
         .and_then(|answer| answer.error_for_status())
-        .map_err(|err| failed(&err))?;
+        .map_err(|err| request_failed("Could not install the update", &err))?;
     let mut progress = UpdateProgress {
         version: release.version.trim_start_matches('v').to_owned(),
         downloaded: 0,
@@ -446,5 +482,23 @@ mod tests {
         replace(&at("app"), &at("new"), &at("backup")).unwrap();
         assert_eq!(std::fs::read(at("app/version")).unwrap(), b"new");
         assert_eq!(std::fs::read(at("backup/version")).unwrap(), b"old");
+    }
+
+    #[test]
+    fn request_errors_are_human_readable_without_raw_urls() {
+        let check = "Could not check for updates";
+        assert!(describe_request_error(check, true, false, None, false).contains("timed out"));
+        assert!(describe_request_error(check, false, true, None, false).contains("reach GitHub"));
+        assert!(
+            describe_request_error(check, false, false, Some(404), false)
+                .contains("release manifest")
+        );
+        assert!(
+            describe_request_error(check, false, false, Some(429), false).contains("rate-limited")
+        );
+        assert!(describe_request_error(check, false, false, Some(503), false).contains("HTTP 503"));
+        assert!(
+            describe_request_error(check, false, false, None, true).contains("could not be read")
+        );
     }
 }

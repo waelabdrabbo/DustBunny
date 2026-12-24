@@ -45,11 +45,13 @@ objc2-foundation = { version = "0.3", features = ["NSURL", "NSString", "NSValue"
 [target.'cfg(windows)'.dependencies]
 windows-sys = { version = "0.61", features = [
     "Wdk_Graphics_Direct3D",
+    "Wdk_System_SystemInformation",
     "Win32_Storage_FileSystem",
     "Win32_Security",
     "Win32_Foundation",
     "Win32_System_IO",
     "Win32_System_Ioctl",
+    "Win32_System_LibraryLoader",
     "Win32_System_Performance",
     "Win32_System_Power",
     "Win32_System_SystemServices",

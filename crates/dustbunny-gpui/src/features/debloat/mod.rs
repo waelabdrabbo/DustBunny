@@ -1132,6 +1132,7 @@ impl DebloatPage {
                             .w_full()
                             .flex_row_dir(cx)
                             .items_center()
+                            .justify_end()
                             .gap(px(6.))
                             .px(px(16.))
                             .py(px(10.))

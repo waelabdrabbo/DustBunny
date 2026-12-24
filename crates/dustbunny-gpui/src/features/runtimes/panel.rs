@@ -707,27 +707,33 @@ impl Render for RuntimesPanel {
                     .child(SelectionBar::new())
                     .into_any_element();
             };
-            return EmptyState::new(t(cx, "runtimes.errorTitle"))
-                .illustration(Illustration::Error)
-                .detail(error.message)
-                .large()
-                .action(
-                    Button::new("retry", t(cx, "common.retry"))
-                        .variant(ButtonVariant::Primary)
-                        .on_click(|_, _, cx| {
-                            store(cx).update(cx, |store, cx| store.load_runtimes(cx));
-                        }),
+            return card
+                .justify_center()
+                .child(
+                    EmptyState::new(t(cx, "runtimes.errorTitle"))
+                        .illustration(Illustration::Error)
+                        .detail(error.message)
+                        .large()
+                        .bare()
+                        .action(
+                            Button::new("retry", t(cx, "common.retry"))
+                                .variant(ButtonVariant::Primary)
+                                .on_click(|_, _, cx| {
+                                    store(cx).update(cx, |store, cx| store.load_runtimes(cx));
+                                }),
+                        ),
                 )
                 .into_any_element();
         };
         if groups.is_empty() {
-            return div()
-                .size_full()
+            return card
+                .justify_center()
                 .child(
                     EmptyState::new(t(cx, "runtimes.emptyTitle"))
                         .illustration(Illustration::DevRuntimes)
                         .body(t(cx, "runtimes.emptyBody"))
                         .large()
+                        .bare()
                         .action(
                             Button::new("refresh", t(cx, "runtimes.refresh"))
                                 .loading(self.refreshing)

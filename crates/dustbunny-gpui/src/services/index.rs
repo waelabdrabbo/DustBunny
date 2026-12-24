@@ -373,6 +373,10 @@ fn run(
                     }
                 }
                 Err(err) => {
+                    if super::live::is_ignorable_watch_error(&err) {
+                        tracing::debug!(?err, "ignoring non-fatal index watch walk error");
+                        return;
+                    }
                     if let Ok(mut slot) = callback_error.lock() {
                         *slot = Some(err.to_string());
                     }

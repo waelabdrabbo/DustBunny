@@ -78,6 +78,22 @@ pub(crate) fn is_watch_limit_message(message: &str) -> bool {
         || lower.contains("too many open files")
 }
 
+/// Non-fatal per-path errors that `notify` reports while walking a recursive
+/// watch on Linux (root-only directories, vanished entries, symlink loops).
+pub(crate) fn is_ignorable_watch_error(err: &notify::Error) -> bool {
+    match &err.kind {
+        notify::ErrorKind::PathNotFound => true,
+        notify::ErrorKind::Io(io_err) => matches!(
+            io_err.kind(),
+            std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::NotFound
+        ),
+        notify::ErrorKind::Generic(message) => {
+            !err.paths.is_empty() && message.to_ascii_lowercase().contains("loop")
+        }
+        _ => false,
+    }
+}
+
 #[derive(Clone)]
 pub struct LiveConfig {
     pub roots: Vec<(PathBuf, u64)>,
@@ -416,6 +432,10 @@ fn run(
                     }
                 }
                 Err(err) => {
+                    if is_ignorable_watch_error(&err) {
+                        tracing::debug!(?err, "ignoring non-fatal watch walk error");
+                        return;
+                    }
                     if let Ok(mut slot) = callback_error.lock() {
                         *slot = Some(err.to_string());
                     }
@@ -1827,5 +1847,25 @@ mod tests {
         ));
         assert!(is_watch_limit_message("No space left on device"));
         assert!(!is_watch_limit_message("permission denied"));
+    }
+
+    #[test]
+    fn ignores_non_fatal_per_path_watch_errors() {
+        assert!(is_ignorable_watch_error(&notify::Error::io(
+            std::io::Error::from(std::io::ErrorKind::PermissionDenied)
+        )));
+        assert!(is_ignorable_watch_error(&notify::Error::io(
+            std::io::Error::from(std::io::ErrorKind::NotFound)
+        )));
+        assert!(is_ignorable_watch_error(&notify::Error::path_not_found()));
+        assert!(is_ignorable_watch_error(
+            &notify::Error::generic("symbolic link loop").add_path(PathBuf::from("/etc/loop"))
+        ));
+        assert!(!is_ignorable_watch_error(&notify::Error::new(
+            notify::ErrorKind::MaxFilesWatch
+        )));
+        assert!(!is_ignorable_watch_error(&notify::Error::generic(
+            "watcher backend failed"
+        )));
     }
 }

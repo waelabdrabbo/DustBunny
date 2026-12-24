@@ -371,27 +371,15 @@ fn extract_windows_pe_icon(path: &Path, icon_index: i32, size_px: u32) -> Option
 
 #[cfg(not(any(target_os = "macos", windows)))]
 fn non_macos_icon_data_url(
-    _install_path: &Path,
+    install_path: &Path,
     icon_hint: Option<&str>,
     size_px: u32,
 ) -> Option<String> {
     use base64::Engine as _;
-    use std::path::PathBuf;
 
-    let raw = icon_hint?.trim().trim_matches('"');
-    let raw = raw.split(',').next()?.trim();
-    if raw.is_empty() {
-        return None;
-    }
-
-    let candidate = PathBuf::from(raw);
-    let resolved = if candidate.is_file() {
-        Some(candidate)
-    } else if !raw.contains(['/', '\\']) {
-        find_themed_icon(raw)
-    } else {
-        None
-    }?;
+    let resolved = icon_hint
+        .and_then(resolve_linux_icon_hint)
+        .or_else(|| find_linux_icon_for_exe(install_path))?;
 
     let ext = resolved
         .extension()
@@ -411,20 +399,122 @@ fn non_macos_icon_data_url(
 }
 
 #[cfg(not(any(target_os = "macos", windows)))]
+fn resolve_linux_icon_hint(hint: &str) -> Option<std::path::PathBuf> {
+    let raw = hint.trim().trim_matches('"');
+    let raw = raw.split(',').next()?.trim();
+    if raw.is_empty() {
+        return None;
+    }
+    let candidate = std::path::PathBuf::from(raw);
+    if candidate.is_file() {
+        Some(candidate)
+    } else if !raw.contains(['/', '\\']) {
+        find_themed_icon(raw)
+    } else {
+        None
+    }
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
+fn find_linux_icon_for_exe(exe: &Path) -> Option<std::path::PathBuf> {
+    let stem = exe.file_stem()?.to_str()?.trim();
+    if stem.is_empty() {
+        return None;
+    }
+    if let Some(found) = find_themed_icon(stem) {
+        return Some(found);
+    }
+    let mut dirs = vec![
+        std::path::PathBuf::from("/usr/share/applications"),
+        std::path::PathBuf::from("/usr/local/share/applications"),
+        std::path::PathBuf::from("/var/lib/flatpak/exports/share/applications"),
+    ];
+    if let Some(home) = std::env::var_os("HOME") {
+        let home = std::path::PathBuf::from(home);
+        dirs.push(home.join(".local/share/applications"));
+        dirs.push(home.join(".local/share/flatpak/exports/share/applications"));
+    }
+    let target = stem.to_ascii_lowercase();
+    for dir in dirs {
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if path.extension().and_then(|e| e.to_str()) != Some("desktop") {
+                continue;
+            }
+            let Ok(text) = std::fs::read_to_string(&path) else {
+                continue;
+            };
+            if let Some(icon) = desktop_icon_for_exec(&text, &target)
+                && let Some(resolved) = resolve_linux_icon_hint(&icon)
+            {
+                return Some(resolved);
+            }
+        }
+    }
+    None
+}
+
+#[cfg(any(not(any(target_os = "macos", windows)), test))]
+fn desktop_icon_for_exec(desktop: &str, exe_stem_lower: &str) -> Option<String> {
+    let mut in_entry = false;
+    let mut matched = false;
+    let mut icon = None;
+    for line in desktop.lines() {
+        let trimmed = line.trim();
+        if trimmed.starts_with('[') && trimmed.ends_with(']') {
+            in_entry = trimmed == "[Desktop Entry]";
+            continue;
+        }
+        if !in_entry {
+            continue;
+        }
+        if let Some(exec) = trimmed.strip_prefix("Exec=") {
+            let cmd = exec.split_whitespace().next().unwrap_or("");
+            let cmd = cmd.trim_matches('"');
+            let base = Path::new(cmd)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            if base == exe_stem_lower {
+                matched = true;
+            }
+        } else if let Some(value) = trimmed.strip_prefix("Icon=") {
+            let value = value.trim();
+            if !value.is_empty() {
+                icon = Some(value.to_owned());
+            }
+        }
+    }
+    matched.then_some(icon).flatten()
+}
+
+#[cfg(not(any(target_os = "macos", windows)))]
 fn find_themed_icon(name: &str) -> Option<std::path::PathBuf> {
     let mut bases = vec![
         std::path::PathBuf::from("/usr/share/icons/hicolor"),
         std::path::PathBuf::from("/usr/local/share/icons/hicolor"),
+        std::path::PathBuf::from("/var/lib/flatpak/exports/share/icons/hicolor"),
     ];
     if let Some(home) = std::env::var_os("HOME") {
-        bases.push(std::path::PathBuf::from(home).join(".local/share/icons/hicolor"));
+        let home = std::path::PathBuf::from(home);
+        bases.push(home.join(".local/share/icons/hicolor"));
+        bases.push(home.join(".local/share/flatpak/exports/share/icons/hicolor"));
+    }
+    for theme in ["Adwaita", "Yaru", "breeze", "Papirus", "gnome"] {
+        bases.push(std::path::PathBuf::from("/usr/share/icons").join(theme));
     }
     for base in &bases {
         for size in ["128x128", "64x64", "256x256", "48x48", "scalable"] {
-            for ext in ["png", "svg"] {
-                let candidate = base.join(size).join("apps").join(format!("{name}.{ext}"));
-                if candidate.is_file() {
-                    return Some(candidate);
+            for category in ["apps", "categories"] {
+                for ext in ["png", "svg"] {
+                    let candidate = base.join(size).join(category).join(format!("{name}.{ext}"));
+                    if candidate.is_file() {
+                        return Some(candidate);
+                    }
                 }
             }
         }
@@ -482,5 +572,15 @@ mod tests {
         let data_url = icon_data_url_for_app(exe, None, 64).expect("icon data url");
         assert!(data_url.starts_with("data:image/png;base64,"));
         assert!(data_url.len() > 128);
+    }
+
+    #[test]
+    fn resolves_desktop_icon_by_exec_basename() {
+        let desktop = "[Desktop Entry]\nName=Software\nExec=/usr/bin/gnome-software %U\nIcon=org.gnome.Software\n";
+        assert_eq!(
+            desktop_icon_for_exec(desktop, "gnome-software").as_deref(),
+            Some("org.gnome.Software")
+        );
+        assert_eq!(desktop_icon_for_exec(desktop, "firefox"), None);
     }
 }
