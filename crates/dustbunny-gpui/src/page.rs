@@ -8,6 +8,7 @@ use gpui::{
     Role, ScrollHandle, SharedString, Styled, Window, div, prelude::*, px, relative,
 };
 use gpui_base::{LayoutDirection, LogicalStyledExt as _};
+use gpui_component::scroll::ScrollableElement as _;
 
 use crate::shell::RAIL_COLLAPSED;
 
@@ -241,23 +242,37 @@ impl RenderOnce for Page {
                             }),
                     )),
             )
-            .child(
+            .child(if self.fill {
                 div()
                     .id("page-scroll")
                     .flex_1()
                     .min_h_0()
-                    .map(|this| {
-                        if self.fill {
-                            this.flex().flex_col()
-                        } else {
-                            this.overflow_y_scroll().track_scroll(&self.scroll)
-                        }
-                    })
+                    .flex()
+                    .flex_col()
                     .px(PAGE_PAD)
                     .pt(px(8.))
                     .pb(PAGE_PAD)
-                    .children(self.children),
-            )
+                    .children(self.children)
+                    .into_any_element()
+            } else {
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(
+                        div()
+                            .id("page-scroll")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .px(PAGE_PAD)
+                            .pt(px(8.))
+                            .pb(PAGE_PAD)
+                            .children(self.children),
+                    )
+                    .vertical_scrollbar(&self.scroll)
+                    .into_any_element()
+            })
             .when(scrolled, |this| this.child(head_shadow(cx)))
             .when(!messages.is_empty(), |this| {
                 this.child(

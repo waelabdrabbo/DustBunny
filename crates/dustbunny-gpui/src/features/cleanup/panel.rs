@@ -37,6 +37,7 @@ use gpui::{
 use gpui_base::LogicalStyledExt as _;
 use gpui_component::WindowExt as _;
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
 use std::collections::{BTreeMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -811,7 +812,7 @@ impl CleanupPanel {
                         .gap(px(2.))
                         .flex_auto()
                         .min_h_0()
-                        .overflow_y_scroll()
+                        .overflow_y_scrollbar()
                         .children(rows),
                 )
                 .children(foot),
@@ -1065,8 +1066,6 @@ impl CleanupPanel {
                 .any(|item| Some(item.category) == self.category);
             return self.nothing(any, cx).into_any_element();
         }
-        let category = self.category;
-        let truncated = category.is_some_and(|it| scan.truncated_categories.contains(&it));
         let rows = uniform_list(
             "cleanup-items",
             self.visible.len(),
@@ -1082,18 +1081,14 @@ impl CleanupPanel {
             .flex()
             .flex_col()
             .on_key_down(cx.listener(Self::list_key))
-            .child(rows.track_scroll(&self.scroll).flex_1().min_h_0())
-            .when(truncated, |this| {
-                this.child(
-                    div()
-                        .flex_none()
-                        .p(px(12.))
-                        .text_center()
-                        .text_size(FS_META)
-                        .text_color(tokens(cx).muted)
-                        .child(t(cx, "cleanup.truncated")),
-                )
-            })
+            .child(
+                div()
+                    .relative()
+                    .flex_1()
+                    .min_h_0()
+                    .child(rows.track_scroll(&self.scroll).size_full())
+                    .vertical_scrollbar(&self.scroll),
+            )
             .into_any_element()
     }
 

@@ -24,6 +24,7 @@ use gpui::{
 };
 use gpui_base::LogicalStyledExt as _;
 use gpui_component::WindowExt as _;
+use gpui_component::scroll::ScrollableElement as _;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Work {
@@ -250,12 +251,12 @@ impl ReviewDialog {
             .flex()
             .flex_col()
             .gap(px(16.))
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .children(groups)
             .into_any_element()
     }
 
-    fn rehearsed(&self, cx: &App) -> Option<Stateful<Div>> {
+    fn rehearsed(&self, cx: &App) -> Option<impl IntoElement + use<>> {
         let record = self.rehearsal.as_ref()?;
         let title = t(cx, "debloat.dryRunSummaryTitle");
         Some(
@@ -265,7 +266,7 @@ impl ReviewDialog {
                 .aria_label(title.clone())
                 .flex_none()
                 .max_h(px(200.))
-                .overflow_y_scroll()
+                .overflow_y_scrollbar()
                 .flex()
                 .flex_col()
                 .gap(px(8.))

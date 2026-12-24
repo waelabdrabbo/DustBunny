@@ -40,6 +40,7 @@ use gpui::{
 use gpui_base::LogicalStyledExt as _;
 use gpui_component::WindowExt as _;
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
 use history::HistoryDialog;
 use logic::{Choice, Status, Undo};
 use review::ReviewDialog;
@@ -488,7 +489,7 @@ fn result_changes(record: &HistoryRecord, cx: &App) -> AnyElement {
                 .flex_col()
                 .gap(px(12.))
                 .max_h(px(224.))
-                .overflow_y_scroll()
+                .overflow_y_scrollbar()
                 .children(groups),
         )
         .into_any_element()
@@ -1183,12 +1184,18 @@ impl DebloatPage {
             .children(notes.into_iter().flatten())
             .child(
                 div()
-                    .id("debloat-scroll")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.list)
-                    .child(body),
+                    .child(
+                        div()
+                            .id("debloat-scroll")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.list)
+                            .child(body),
+                    )
+                    .vertical_scrollbar(&self.list),
             )
             .children(card_feedback(&self.feedback, PLAN, cx))
             .children(self.commit_bar(cx))

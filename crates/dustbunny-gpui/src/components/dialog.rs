@@ -13,6 +13,7 @@ use gpui_base::{LayoutDirection, LogicalStyledExt as _};
 use gpui_component::{
     WindowExt as _,
     dialog::{Dialog, DialogEntrance, DialogId},
+    scroll::{Scrollable, ScrollableElement as _},
 };
 use std::{cell::Cell, rc::Rc};
 
@@ -197,14 +198,14 @@ pub fn dialog_close(busy: bool, cx: &App) -> IconButton {
 }
 
 /// The dialog's scrolling middle.
-pub fn dialog_body() -> Stateful<Div> {
+pub fn dialog_body() -> Scrollable<Stateful<Div>> {
     div()
         .id("dialog-body")
         .flex()
         .flex_col()
         .flex_auto()
         .min_h_0()
-        .overflow_y_scroll()
+        .overflow_y_scrollbar()
 }
 
 /// The dialog's closing row of buttons.

@@ -660,7 +660,7 @@ impl RenderOnce for Collapse {
             this.child(MotionReveal::new(
                 self.id,
                 shown.max(f32::MIN_POSITIVE),
-                self.content,
+                div().w_full().child(self.content).into_any_element(),
             ))
         })
     }

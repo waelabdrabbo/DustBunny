@@ -28,6 +28,7 @@ use gpui::{
 };
 use gpui_base::LogicalStyledExt as _;
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
 use std::collections::HashSet;
 use std::path::Path;
 
@@ -516,7 +517,7 @@ impl CleanupHistory {
                 .id("history-scroll")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .overflow_y_scrollbar()
                 .pe(px(12.), cx)
                 .child(list)
                 .when(more, |this| {
@@ -717,7 +718,7 @@ impl CleanupHistory {
                 .id("impact-scroll")
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
+                .overflow_y_scrollbar()
                 .flex()
                 .flex_col()
                 .gap(px(16.))

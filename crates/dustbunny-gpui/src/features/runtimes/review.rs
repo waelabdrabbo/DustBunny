@@ -28,6 +28,7 @@ use gpui::{
 };
 use gpui_base::LogicalStyledExt as _;
 use gpui_component::WindowExt as _;
+use gpui_component::scroll::ScrollableElement as _;
 use std::collections::{HashMap, HashSet};
 
 const DONE: &str = "runtimes.removal";
@@ -488,7 +489,7 @@ impl Render for RuntimeReview {
                         .aria_label(t(cx, "runtimes.stepsLabel"))
                         .flex_1()
                         .min_h_0()
-                        .overflow_y_scroll()
+                        .overflow_y_scrollbar()
                         .flex()
                         .flex_col()
                         .gap(px(4.))

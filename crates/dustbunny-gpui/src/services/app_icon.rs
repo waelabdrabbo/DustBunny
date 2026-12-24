@@ -471,4 +471,16 @@ mod tests {
         assert!(data_url.starts_with("data:image/png;base64,"));
         assert!(data_url.len() > 128);
     }
+
+    #[cfg(windows)]
+    #[test]
+    fn extracts_png_icon_for_windows_executable() {
+        let exe = Path::new(r"C:\Windows\explorer.exe");
+        if !exe.exists() {
+            return;
+        }
+        let data_url = icon_data_url_for_app(exe, None, 64).expect("icon data url");
+        assert!(data_url.starts_with("data:image/png;base64,"));
+        assert!(data_url.len() > 128);
+    }
 }

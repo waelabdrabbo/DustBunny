@@ -25,6 +25,7 @@ use gpui::{
 };
 use gpui_base::{LayoutDirection, LogicalStyledExt as _};
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -565,23 +566,29 @@ pub(super) fn dialog_split(
                 )
                 .child(
                     div()
-                        .id("dialog-scroll")
+                        .relative()
                         .flex_1()
                         .min_h_0()
-                        .overflow_y_scroll()
-                        .track_scroll(scroll)
-                        .bg(tokens(cx).bg)
-                        .map(|this| {
-                            if rtl {
-                                this.rounded_bl(RADIUS_LG)
-                            } else {
-                                this.rounded_br(RADIUS_LG)
-                            }
-                        })
-                        .pt(px(20.))
-                        .px(px(24.))
-                        .pb(px(24.))
-                        .child(content),
+                        .child(
+                            div()
+                                .id("dialog-scroll")
+                                .size_full()
+                                .overflow_y_scroll()
+                                .track_scroll(scroll)
+                                .bg(tokens(cx).bg)
+                                .map(|this| {
+                                    if rtl {
+                                        this.rounded_bl(RADIUS_LG)
+                                    } else {
+                                        this.rounded_br(RADIUS_LG)
+                                    }
+                                })
+                                .pt(px(20.))
+                                .px(px(24.))
+                                .pb(px(24.))
+                                .child(content),
+                        )
+                        .vertical_scrollbar(scroll),
                 ),
         )
 }
@@ -649,7 +656,7 @@ fn folder_list(
         .flex_col()
         .gap(px(6.))
         .max_h(px(200.))
-        .overflow_y_scroll()
+        .overflow_y_scrollbar()
         .children(rows)
         .into_any_element()
 }

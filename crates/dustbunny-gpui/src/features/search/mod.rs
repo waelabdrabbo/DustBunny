@@ -32,6 +32,7 @@ use gpui::{
 use gpui_base::{ElementExt as _, LogicalStyledExt as _};
 use gpui_component::WindowExt as _;
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
 use handoff::{COMMANDS, Command, Handoff};
 use std::path::Path;
 use std::rc::Rc;
@@ -814,17 +815,25 @@ impl SearchView {
                     }))
             })
             .collect();
-        self.list(t(cx, "search.quickActions"))
+        div()
+            .relative()
+            .flex_auto()
+            .min_h_0()
             .max_h(px(320.))
-            .pb(px(8.))
-            .child(meta(cx).child(t(cx, "search.quickActions")))
-            .children(rows)
-            .when(none, |this| {
-                this.child(
-                    EmptyState::new(t(cx, "search.noResults"))
-                        .illustration(Illustration::SearchEmpty),
-                )
-            })
+            .child(
+                self.list(t(cx, "search.quickActions"))
+                    .size_full()
+                    .pb(px(8.))
+                    .child(meta(cx).child(t(cx, "search.quickActions")))
+                    .children(rows)
+                    .when(none, |this| {
+                        this.child(
+                            EmptyState::new(t(cx, "search.noResults"))
+                                .illustration(Illustration::SearchEmpty),
+                        )
+                    }),
+            )
+            .vertical_scrollbar(&self.scroll)
             .into_any_element()
     }
 
@@ -981,22 +990,31 @@ impl SearchView {
         let none = rows.is_empty() && !self.results.is_loading();
         let elsewhere = self.source == SearchSource::Scan && index.state == "ready";
         Some(
-            self.list(t(cx, "common.search"))
+            div()
+                .relative()
+                .flex_auto()
+                .min_h_0()
                 .child(
-                    meta(cx)
-                        .child(format!("{matched} · {} ms", found.took_ms))
-                        .children(truncated),
+                    self.list(t(cx, "common.search"))
+                        .size_full()
+                        .child(
+                            meta(cx)
+                                .child(format!("{matched} · {} ms", found.took_ms))
+                                .children(truncated),
+                        )
+                        .children(rows)
+                        .when(none, |this| {
+                            let mut empty = EmptyState::new(t(cx, "search.noResults"))
+                                .illustration(Illustration::SearchEmpty)
+                                .body(t(cx, "search.noResultsBody"));
+                            if elsewhere {
+                                empty =
+                                    empty.secondary(self.use_index("search.allIndexedInstead", cx));
+                            }
+                            this.child(empty)
+                        }),
                 )
-                .children(rows)
-                .when(none, |this| {
-                    let mut empty = EmptyState::new(t(cx, "search.noResults"))
-                        .illustration(Illustration::SearchEmpty)
-                        .body(t(cx, "search.noResultsBody"));
-                    if elsewhere {
-                        empty = empty.secondary(self.use_index("search.allIndexedInstead", cx));
-                    }
-                    this.child(empty)
-                })
+                .vertical_scrollbar(&self.scroll)
                 .into_any_element(),
         )
     }
@@ -1078,7 +1096,7 @@ impl SearchView {
             .flex_col()
             .flex_auto()
             .min_h_0()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .children(quick)
             .children(recent)
             .child(

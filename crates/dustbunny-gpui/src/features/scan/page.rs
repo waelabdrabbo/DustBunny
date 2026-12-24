@@ -25,7 +25,7 @@ use crate::services::scan::{
     ScanSummary, StartScanRequest, coverage_get, scan_cancel, scan_export, scan_get, scan_set_live,
 };
 use crate::store::{Go, Loaded, call, failed, go, load_then, root_label, store};
-use crate::theme::{FS_META, PAGE_PAD, tokens};
+use crate::theme::{FS_META, tokens};
 use dustbunny_core::cleanup::CleanupScan;
 use dustbunny_core::coverage::CoverageReport;
 use dustbunny_core::export::ExportOptions;
@@ -1031,7 +1031,6 @@ impl Render for ScanPage {
             );
         let actions = self.actions(&summary, busy, cx);
         let body = self.body(&summary, window, cx);
-        let scrolls = !matches!(self.tab, Tab::Results | Tab::Coverage);
         let page = Page::new(self.label(cx), &self.scroll)
             .fill()
             .title_hint(self.roots().join(", "))
@@ -1049,13 +1048,6 @@ impl Render for ScanPage {
                     .id(SharedString::from(format!("scan-panel-{:?}", self.tab)))
                     .flex_1()
                     .min_h_0()
-                    .when(scrolls, |this| {
-                        this.overflow_y_scroll()
-                            .mx(-PAGE_PAD)
-                            .px(PAGE_PAD)
-                            .mb(-PAGE_PAD)
-                            .pb(PAGE_PAD)
-                    })
                     .child(body),
             ),
         )

@@ -28,6 +28,7 @@ use gpui::{
 };
 use gpui_base::LogicalStyledExt as _;
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -762,7 +763,7 @@ impl Render for RuntimesPanel {
                     .id("runtimes-scroll")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .child(body),
             )
             .child(self.footer(&groups, cx))

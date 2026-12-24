@@ -23,6 +23,7 @@ use gpui::{
 };
 use gpui_base::LogicalStyledExt as _;
 use gpui_component::WindowExt as _;
+use gpui_component::scroll::ScrollableElement as _;
 
 /// Runs a row's trend line covers.
 const TREND_RUNS: usize = 12;
@@ -369,15 +370,21 @@ impl HistoryDialog {
             .child(head)
             .child(
                 div()
-                    .id("history-table")
+                    .relative()
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
-                    .track_scroll(&self.scroll)
-                    .flex()
-                    .flex_col()
-                    .gap(px(2.))
-                    .children(rows),
+                    .child(
+                        div()
+                            .id("history-table")
+                            .size_full()
+                            .overflow_y_scroll()
+                            .track_scroll(&self.scroll)
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.))
+                            .children(rows),
+                    )
+                    .vertical_scrollbar(&self.scroll),
             )
     }
 
@@ -429,7 +436,7 @@ impl HistoryDialog {
             .aria_label(t(cx, "history.growthTitle"))
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .flex()
             .flex_col()
             .gap(px(12.))

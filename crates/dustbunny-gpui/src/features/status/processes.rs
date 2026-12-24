@@ -20,6 +20,7 @@ use gpui::{
 };
 use gpui_base::LogicalStyledExt as _;
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
 
 const SHOWN: usize = 8;
 
@@ -157,19 +158,24 @@ impl Processes {
             .flex_col()
             .when(!self.flowing, |this| this.flex_1().min_h_0())
             .child(head)
-            .child(
-                div()
+            .child({
+                let list = div()
                     .id("status-processes")
                     .role(Role::List)
                     .aria_label(t(cx, "status.topApps"))
                     .flex()
                     .flex_col()
                     .gap(px(2.))
-                    .when(!self.flowing, |this| {
-                        this.flex_1().min_h_0().overflow_y_scroll()
-                    })
-                    .children(rows),
-            )
+                    .children(rows);
+                if self.flowing {
+                    list.into_any_element()
+                } else {
+                    list.flex_1()
+                        .min_h_0()
+                        .overflow_y_scrollbar()
+                        .into_any_element()
+                }
+            })
     }
 
     fn row(&self, entry: &ProcessEntry, cx: &mut Context<Self>) -> AnyElement {

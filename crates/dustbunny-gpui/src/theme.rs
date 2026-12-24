@@ -262,6 +262,9 @@ pub fn set_theme(setting: ThemeSetting, cx: &mut App) {
         theme.caret = tokens.text;
         theme.selection = tokens.accent;
         theme.overlay = tokens.scrim;
+        theme.scrollbar = gpui::transparent_black();
+        theme.scrollbar_thumb = tokens.border_strong;
+        theme.scrollbar_thumb_hover = tokens.muted;
     });
     cx.set_global(tokens);
     cx.refresh_windows();

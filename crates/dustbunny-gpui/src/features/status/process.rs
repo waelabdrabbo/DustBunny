@@ -18,6 +18,7 @@ use gpui::{
 };
 use gpui_base::LogicalStyledExt as _;
 use gpui_component::WindowExt as _;
+use gpui_component::scroll::ScrollableElement as _;
 use std::time::Duration;
 
 pub struct ProcessDialog {
@@ -244,7 +245,7 @@ impl Render for ProcessDialog {
                                     .flex_col()
                                     .gap(px(2.))
                                     .min_h_0()
-                                    .overflow_y_scroll()
+                                    .overflow_y_scrollbar()
                                     .children(rows),
                             ),
                     )

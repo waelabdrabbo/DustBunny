@@ -7,7 +7,9 @@ use crate::components::{
 };
 use crate::format::ltr;
 use crate::i18n::{t, t_with};
-use crate::theme::{CONTROL_SM, FS_BODY, FS_META, FS_MICRO, RADIUS_SM, RADIUS_XS, tokens};
+use crate::theme::{
+    CONTROL_SM, FONT_MONO, FS_BODY, FS_META, FS_MICRO, RADIUS_SM, RADIUS_XS, tokens,
+};
 use dustbunny_core::debloat::{Restart, Risk, TweakView};
 use gpui::{
     AnyElement, App, Context, Div, FontWeight, IntoElement, ParentElement as _, Role, SharedString,
@@ -279,6 +281,7 @@ fn details(tweak: &TweakView, blocked: bool, cx: &App) -> Div {
                             .py(px(4.))
                             .rounded(RADIUS_XS)
                             .bg(colors.surface_sunken)
+                            .font_family(FONT_MONO)
                             .text_size(FS_MICRO)
                             .text_color(colors.muted)
                             .child(ltr(target))

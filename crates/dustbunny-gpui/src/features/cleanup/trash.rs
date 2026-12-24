@@ -25,6 +25,7 @@ use gpui::{
 };
 use gpui_base::LogicalStyledExt as _;
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
 use std::collections::HashSet;
 
 const SLOT: &str = "trash-pane";
@@ -761,7 +762,12 @@ impl Render for TrashPane {
                 .flex_1()
                 .child(self.volumes(cx))
                 .child(div().p(px(16.)).child(empty)),
-            None => div().flex_1().min_h_0().child(rows.size_full()),
+            None => div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(rows.size_full())
+                .vertical_scrollbar(&self.rows),
         };
         pane.child(
             toolbar(true, cx)

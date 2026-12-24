@@ -20,6 +20,7 @@ use gpui::{
     SharedString, Subscription, Window, div, prelude::*, px,
 };
 use gpui_base::LogicalStyledExt as _;
+use gpui_component::scroll::ScrollableElement as _;
 
 pub struct HistoryPanel {
     scan: String,
@@ -415,7 +416,7 @@ impl Render for HistoryPanel {
                     .id("history-runs")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .flex()
                     .flex_col()
                     .gap(px(2.))

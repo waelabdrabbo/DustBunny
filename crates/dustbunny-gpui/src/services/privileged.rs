@@ -406,6 +406,7 @@ pub(super) fn scan_elevated(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(unix)]
     use dustbunny_core::ErrorKind;
     use dustbunny_core::scan::{ScanRequest, prepare_scan};
 

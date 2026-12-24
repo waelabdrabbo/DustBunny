@@ -25,6 +25,7 @@ use gpui::{
 };
 use gpui_base::LogicalStyledExt as _;
 use gpui_component::WindowExt as _;
+use gpui_component::scroll::ScrollableElement as _;
 use std::collections::HashSet;
 use std::rc::Rc;
 
@@ -329,7 +330,7 @@ impl Removal {
                         .flex_col()
                         .gap(px(4.))
                         .max_h(px(120.))
-                        .overflow_y_scroll()
+                        .overflow_y_scrollbar()
                         .children(blocked.iter().map(|item| {
                             let shown = ReviewItem {
                                 key: format!("blocked-{}", item.node_id).into(),

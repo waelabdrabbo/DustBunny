@@ -15,7 +15,7 @@ use crate::page::content_width;
 use crate::services::ApiResult;
 use crate::services::volumes::{snapshot_delete, snapshots_list, snapshots_thin};
 use crate::store::{Loaded, call, failed, load, store};
-use crate::theme::{FS_BODY, FS_META, FS_MICRO, FS_SECTION, RADIUS_MD, tokens};
+use crate::theme::{FONT_MONO, FS_BODY, FS_META, FS_MICRO, FS_SECTION, RADIUS_MD, tokens};
 use dustbunny_core::coverage::{
     Confidence, CoverageIssue, CoverageReport, HiddenKind, IssueKind, LocalSnapshotInfo,
     VolumeSpaceDetails,
@@ -27,6 +27,7 @@ use gpui::{
 };
 use gpui_base::LogicalStyledExt as _;
 use gpui_component::WindowExt as _;
+use gpui_component::scroll::ScrollableElement as _;
 use std::collections::HashMap;
 use std::rc::Rc;
 
@@ -431,15 +432,23 @@ impl CoveragePanel {
                         .compact()
                         .count(showing),
                 )
-                .child(
-                    div()
+                .child({
+                    let groups = div()
                         .id("issue-groups")
                         .flex()
                         .flex_col()
                         .gap(px(14.))
-                        .when(!narrow, |this| this.flex_1().min_h_0().overflow_y_scroll())
-                        .children(list),
-                )
+                        .children(list);
+                    if narrow {
+                        groups.into_any_element()
+                    } else {
+                        groups
+                            .flex_1()
+                            .min_h_0()
+                            .overflow_y_scrollbar()
+                            .into_any_element()
+                    }
+                })
                 .when(!advice.is_empty(), |this| {
                     this.child(
                         div()
@@ -554,20 +563,26 @@ impl CoveragePanel {
                 .when(narrow, Styled::flex_none)
                 .child(head)
                 .when(!rows.is_empty(), |this| this.child(bar))
-                .child(
-                    div()
+                .child({
+                    let hidden = div()
                         .id("hidden-scroll")
                         .flex()
                         .flex_col()
                         .text_size(FS_BODY)
-                        .when(!narrow, |this| {
-                            this.flex_auto().min_h_0().overflow_y_scroll()
-                        })
                         .children(legend)
                         .when(self.shows_snapshots(), |this| {
                             this.child(self.snapshot_section(cx))
-                        }),
-                )
+                        });
+                    if narrow {
+                        hidden.into_any_element()
+                    } else {
+                        hidden
+                            .flex_auto()
+                            .min_h_0()
+                            .overflow_y_scrollbar()
+                            .into_any_element()
+                    }
+                })
                 .into_any_element(),
         )
     }
@@ -718,7 +733,7 @@ impl CoveragePanel {
                             .gap(px(4.))
                             .child(
                                 div()
-                                    .font_family("Menlo")
+                                    .font_family(FONT_MONO)
                                     .text_size(FS_META)
                                     .child(ltr(name)),
                             )
@@ -907,7 +922,7 @@ impl Render for CoveragePanel {
             }
         };
         let feedback = inline_feedback(&self.feedback, None, FeedbackPlace::Section, cx);
-        div()
+        let panel = div()
             .id("coverage-panel")
             .size_full()
             .min_h_0()
@@ -936,7 +951,17 @@ impl Render for CoveragePanel {
                         }
                     })
                     .children(columns),
-            )
+            );
+        if narrow {
+            div()
+                .relative()
+                .size_full()
+                .child(panel)
+                .vertical_scrollbar(&self.scroll)
+                .into_any_element()
+        } else {
+            panel.into_any_element()
+        }
     }
 }
 

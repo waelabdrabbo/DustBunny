@@ -36,6 +36,7 @@ use gpui::{
 };
 use gpui_base::LogicalStyledExt as _;
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -1609,13 +1610,18 @@ impl Render for AppsList {
                 .p(px(16.))
                 .child(self.nothing_matches(cx))
         } else {
-            div().flex_1().min_h_0().child(
-                list(
-                    self.rows.clone(),
-                    cx.processor(|this, index, window, cx| this.row(index, window, cx)),
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(
+                    list(
+                        self.rows.clone(),
+                        cx.processor(|this, index, window, cx| this.row(index, window, cx)),
+                    )
+                    .size_full(),
                 )
-                .size_full(),
-            )
+                .vertical_scrollbar(&self.rows)
         };
         card.child(self.head(cx))
             .children(card_feedback(&self.feedback, REFRESH, cx))

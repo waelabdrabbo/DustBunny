@@ -17,6 +17,7 @@ use gpui::{
     uniform_list,
 };
 use gpui_base::{LayoutDirection, LogicalStyledExt as _};
+use gpui_component::scroll::ScrollableElement as _;
 use std::rc::Rc;
 
 const COLUMN: f32 = 248.;
@@ -188,6 +189,7 @@ impl Explorer {
                 .debug_selector(|| "scan-table".into())
                 .role(Role::TreeGrid)
                 .aria_label(t(cx, "chart.tableView"))
+                .relative()
                 .flex_1()
                 .min_h_0()
                 .on_key_down(cx.listener(Self::table_key))
@@ -208,7 +210,8 @@ impl Explorer {
                     )
                     .track_scroll(&self.table_scroll)
                     .size_full(),
-                ),
+                )
+                .vertical_scrollbar(&self.table_scroll),
         )
         .into_any_element()
     }
@@ -512,20 +515,26 @@ impl Explorer {
             })
             .collect();
         div()
-            .id("columns")
-            .debug_selector(|| "scan-columns".into())
-            .role(Role::Group)
-            .aria_label(t(cx, "chart.columnsView"))
+            .relative()
             .size_full()
-            .flex_row_dir(cx)
-            .gap(px(8.))
-            .px(px(12.))
-            .py(px(8.))
-            .overflow_x_scroll()
-            .track_scroll(&self.columns_scroll)
-            .on_key_down(cx.listener(Self::column_key))
-            .on_mouse_down_out(cx.listener(Self::pressed_elsewhere))
-            .children(drawn)
+            .child(
+                div()
+                    .id("columns")
+                    .debug_selector(|| "scan-columns".into())
+                    .role(Role::Group)
+                    .aria_label(t(cx, "chart.columnsView"))
+                    .size_full()
+                    .flex_row_dir(cx)
+                    .gap(px(8.))
+                    .px(px(12.))
+                    .py(px(8.))
+                    .overflow_x_scroll()
+                    .track_scroll(&self.columns_scroll)
+                    .on_key_down(cx.listener(Self::column_key))
+                    .on_mouse_down_out(cx.listener(Self::pressed_elsewhere))
+                    .children(drawn),
+            )
+            .horizontal_scrollbar(&self.columns_scroll)
             .into_any_element()
     }
 

@@ -18,7 +18,7 @@ use crate::services::scan::{
     ScanSummary, StartScanRequest, scan_cancel, scan_get, scan_release, scan_start,
 };
 use crate::store::{Loaded, call, failed, load_then, pick, store};
-use crate::theme::{FS_META, FS_READ, FS_TITLE, MOTION_BASE, tokens};
+use crate::theme::{FONT_MONO, FS_META, FS_READ, FS_TITLE, MOTION_BASE, tokens};
 use dustbunny_core::scan::{ScanProgress, ScanStatus};
 use gpui::{
     AnyElement, App, AppContext as _, Bounds, Context, Div, Entity, FontWeight, Global, Hsla,
@@ -513,7 +513,7 @@ impl CleanupPage {
                             .id("scope-path")
                             .min_w_0()
                             .truncate()
-                            .font_family("Menlo")
+                            .font_family(FONT_MONO)
                             .text_color(colors.text_soft)
                             .child(ltr(compact_path(home, 48)))
                             .hinted(Hint::value(ltr(home)), None),
@@ -581,7 +581,7 @@ impl CleanupPage {
                     .truncate()
                     .text_size(FS_META)
                     .text_color(colors.muted)
-                    .font_family("Menlo")
+                    .font_family(FONT_MONO)
                     .child(path),
             )
             .children(progress.map(|progress| {

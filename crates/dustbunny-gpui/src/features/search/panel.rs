@@ -123,16 +123,20 @@ fn holds_pointer(display: &dyn PlatformDisplay, cx: &App) -> bool {
 
 #[cfg(windows)]
 fn holds_pointer(display: &dyn PlatformDisplay, _: &App) -> bool {
-    use windows_sys::Win32::{Foundation::POINT, UI::WindowsAndMessaging::GetCursorPos};
+    use windows_sys::Win32::{
+        Foundation::POINT,
+        Graphics::Gdi::{MONITOR_DEFAULTTONULL, MonitorFromPoint},
+        UI::WindowsAndMessaging::GetCursorPos,
+    };
 
     let mut at = POINT { x: 0, y: 0 };
     // SAFETY: GetCursorPos writes only the point it is given.
-    let found = unsafe { GetCursorPos(&mut at) } != 0;
-    // shortcut: treats every screen as 100 % scale, convert per monitor once gpui exposes its scale
-    found
-        && display
-            .bounds()
-            .contains(&point(px(at.x as f32), px(at.y as f32)))
+    if unsafe { GetCursorPos(&mut at) } == 0 {
+        return false;
+    }
+    // SAFETY: MonitorFromPoint takes a value POINT and returns an HMONITOR or null.
+    let monitor = unsafe { MonitorFromPoint(at, MONITOR_DEFAULTTONULL) };
+    !monitor.is_null() && monitor as usize as u64 == u64::from(display.id())
 }
 
 /// Linux does not tell an app where the pointer is outside its windows.

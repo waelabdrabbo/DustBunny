@@ -18,6 +18,7 @@ use gpui::{
 };
 use gpui_base::{LayoutDirection, LogicalStyledExt as _};
 use gpui_component::WindowExt as _;
+use gpui_component::scroll::ScrollableElement as _;
 use std::{collections::HashSet, rc::Rc, time::Duration};
 
 pub type Visual = Rc<dyn Fn(&App) -> AnyElement>;
@@ -203,6 +204,44 @@ pub fn review_row(
         }))
 }
 
+#[derive(IntoElement)]
+struct ReviewList {
+    items: Rc<[ReviewItem]>,
+    on_remove: Option<RemoveHandler>,
+    locked: bool,
+}
+
+impl RenderOnce for ReviewList {
+    fn render(self, window: &mut Window, cx: &mut App) -> impl IntoElement {
+        let scroll = window
+            .use_keyed_state("review-list-scroll", cx, |_, _| {
+                gpui::UniformListScrollHandle::new()
+            })
+            .read(cx)
+            .clone();
+        let items = self.items;
+        let on_remove = self.on_remove;
+        let locked = self.locked;
+        div()
+            .relative()
+            .flex_auto()
+            .min_h_0()
+            .rounded(RADIUS_SM)
+            .overflow_hidden()
+            .child(
+                uniform_list("review-list", items.len(), move |range, _, cx| {
+                    range
+                        .map(|index| review_row(&items[index], on_remove.clone(), locked, cx))
+                        .collect()
+                })
+                .track_scroll(&scroll)
+                .with_sizing_behavior(ListSizingBehavior::Infer)
+                .size_full(),
+            )
+            .vertical_scrollbar(&scroll)
+    }
+}
+
 /// The scrolling list of paths a plan will touch. Only the visible rows are
 /// drawn, so a plan of thousands of files stays light.
 pub fn review_list(
@@ -210,15 +249,11 @@ pub fn review_list(
     on_remove: Option<RemoveHandler>,
     locked: bool,
 ) -> impl IntoElement {
-    uniform_list("review-list", items.len(), move |range, _, cx| {
-        range
-            .map(|index| review_row(&items[index], on_remove.clone(), locked, cx))
-            .collect()
-    })
-    .with_sizing_behavior(ListSizingBehavior::Infer)
-    .flex_auto()
-    .min_h_0()
-    .rounded(RADIUS_SM)
+    ReviewList {
+        items,
+        on_remove,
+        locked,
+    }
 }
 
 /// One caution the plan raised.
@@ -662,7 +697,7 @@ impl DeleteReview {
             .flex_col()
             .flex_auto()
             .min_h_0()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .gap(px(4.))
             .children(
                 self.groups

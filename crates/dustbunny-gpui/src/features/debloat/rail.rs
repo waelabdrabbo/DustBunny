@@ -16,6 +16,7 @@ use gpui::{
     SharedString, div, prelude::*, px, relative,
 };
 use gpui_base::LogicalStyledExt as _;
+use gpui_component::scroll::ScrollableElement as _;
 use std::rc::Rc;
 
 /// How much is applied, what the pending changes add, and what they take back.
@@ -343,7 +344,7 @@ impl DebloatPage {
                         .gap(px(2.))
                         .flex_1()
                         .min_h_0()
-                        .overflow_y_scroll()
+                        .overflow_y_scrollbar()
                         .children(rows),
                 )
                 .child(div().flex_none().h(px(12.)))

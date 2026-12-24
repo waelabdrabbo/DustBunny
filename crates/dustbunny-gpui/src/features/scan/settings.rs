@@ -15,6 +15,7 @@ use gpui::{
 use gpui_base::LogicalStyledExt as _;
 use gpui_component::WindowExt as _;
 use gpui_component::input::{InputEvent, InputState};
+use gpui_component::scroll::ScrollableElement as _;
 
 const PRESETS: [&str; 5] = ["node_modules", ".git", "target", ".venv", "*.log"];
 
@@ -331,7 +332,7 @@ impl Render for ScanFields {
                             div()
                                 .id("exclude-list")
                                 .max_h(px(180.))
-                                .overflow_y_scroll()
+                                .overflow_y_scrollbar()
                                 .py(px(4.))
                                 .rounded(RADIUS_SM)
                                 .bg(tokens(cx).surface_sunken)

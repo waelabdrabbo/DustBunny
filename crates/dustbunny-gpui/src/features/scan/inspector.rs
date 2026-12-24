@@ -21,6 +21,7 @@ use gpui::{
     relative,
 };
 use gpui_base::{ElementExt as _, LogicalStyledExt as _};
+use gpui_component::scroll::ScrollableElement as _;
 use std::sync::Arc;
 
 const ROW: f32 = 46.;
@@ -352,12 +353,11 @@ impl Explorer {
         let hover = tokens(cx).row_hover;
         let measured = cx.weak_entity();
         let reserved = usize::from(self.folds_hidden());
-        div()
+        let list = div()
             .id("side-list")
             .debug_selector(|| "side-list".into())
             .role(Role::List)
-            .flex_1()
-            .min_h_0()
+            .size_full()
             .on_prepaint(move |bounds, window, cx| {
                 let fit = fit_rows(f32::from(bounds.size.height) - 8., ROW, ROW_GAP, reserved);
                 let changed = measured
@@ -413,8 +413,18 @@ impl Explorer {
                         .text_color(muted)
                         .child(t(cx, "extensions.truncated")),
                 )
-            })
-            .into_any_element()
+            });
+        if sliced {
+            div().flex_1().min_h_0().child(list).into_any_element()
+        } else {
+            div()
+                .relative()
+                .flex_1()
+                .min_h_0()
+                .child(list)
+                .vertical_scrollbar(&self.list_scroll)
+                .into_any_element()
+        }
     }
 
     fn side_row(&mut self, index: usize, line: &Line, cx: &mut Context<Self>) -> AnyElement {
@@ -654,7 +664,7 @@ impl Explorer {
                     .items_start()
                     .gap(px(12.))
                     .p(px(12.))
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .child(
                         div()
                             .text_size(FS_META)

@@ -23,6 +23,7 @@ use gpui::{
     prelude::*, px,
 };
 use gpui_base::LogicalStyledExt as _;
+use gpui_component::scroll::ScrollableElement as _;
 use std::collections::HashSet;
 
 const SHOWN: usize = 25;
@@ -429,7 +430,7 @@ impl Render for HistoryDialog {
                 .flex()
                 .flex_col()
                 .gap(px(4.))
-                .overflow_y_scroll()
+                .overflow_y_scrollbar()
                 .children(rows.into_iter().map(|row| div().flex_none().child(row)))
                 .into_any_element()
         };

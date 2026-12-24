@@ -3,7 +3,9 @@
 //! Watches the user's Trash folder for newly dropped `.app` bundles and reports
 //! them when orphaned companion artifacts remain in `~/Library`.
 
-use super::{Event, Services};
+#[cfg(target_os = "macos")]
+use super::Event;
+use super::Services;
 use std::collections::HashSet;
 use std::path::Path;
 

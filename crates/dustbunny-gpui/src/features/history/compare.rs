@@ -14,6 +14,7 @@ use gpui::{
     Stateful, Window, div, prelude::*, px, relative,
 };
 use gpui_base::LogicalStyledExt as _;
+use gpui_component::scroll::ScrollableElement as _;
 use std::cmp::Reverse;
 use std::collections::{HashMap, HashSet};
 use std::rc::Rc;
@@ -590,7 +591,7 @@ impl CompareDetail {
             .id("compare-scroll")
             .flex_1()
             .min_h_0()
-            .overflow_y_scroll()
+            .overflow_y_scrollbar()
             .pe(px(4.), cx)
             .text_size(FS_BODY)
             .child(div().mt(px(16.)).child(list))

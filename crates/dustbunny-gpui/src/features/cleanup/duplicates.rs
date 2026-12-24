@@ -37,6 +37,7 @@ use gpui::{
 };
 use gpui_base::LogicalStyledExt as _;
 use gpui_component::WindowExt as _;
+use gpui_component::scroll::ScrollableElement as _;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -1001,10 +1002,12 @@ impl CleanupPanel {
         div()
             .id("duplicate-list")
             .role(Role::List)
+            .relative()
             .flex_1()
             .min_h_0()
             .on_key_down(cx.listener(Self::group_key))
             .child(rows.size_full())
+            .vertical_scrollbar(&self.duplicates.rows)
             .into_any_element()
     }
 

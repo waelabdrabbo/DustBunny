@@ -126,6 +126,7 @@ pub fn mark_quitting() {
     QUITTING.store(true, Ordering::SeqCst);
 }
 
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub(crate) fn is_quitting() -> bool {
     QUITTING.load(Ordering::SeqCst)
 }

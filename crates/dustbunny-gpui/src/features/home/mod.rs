@@ -35,6 +35,7 @@ use gpui::{
     px, relative,
 };
 use gpui_base::LogicalStyledExt as _;
+use gpui_component::scroll::ScrollableElement as _;
 use std::collections::HashMap;
 use volumes::{DiskGroup, Level, Usage, group, type_shares};
 
@@ -1069,46 +1070,52 @@ impl Render for HomePage {
         let colors = tokens(cx).clone();
         page.child(
             div()
-                .id("home-content")
-                .debug_selector(|| "home-content".into())
+                .relative()
                 .flex_1()
                 .min_h_0()
-                .overflow_y_scroll()
-                .track_scroll(&self.scroll)
                 .mx(-PAGE_PAD)
                 .mb(-PAGE_PAD)
-                .px(PAGE_PAD)
-                .pt(px(2.))
-                .pb(PAGE_PAD)
-                .flex()
-                .flex_col()
-                .gap(px(24.))
-                .child(self.access.clone())
-                .child(disks)
-                .child(start)
-                .child(recent)
                 .child(
                     div()
-                        .flex_none()
-                        .mt_auto()
-                        .pt(px(8.))
+                        .id("home-content")
+                        .debug_selector(|| "home-content".into())
+                        .size_full()
+                        .overflow_y_scroll()
+                        .track_scroll(&self.scroll)
+                        .px(PAGE_PAD)
+                        .pt(px(2.))
+                        .pb(PAGE_PAD)
                         .flex()
-                        .justify_center()
+                        .flex_col()
+                        .gap(px(24.))
+                        .child(self.access.clone())
+                        .child(disks)
+                        .child(start)
+                        .child(recent)
                         .child(
                             div()
-                                .flex_row_dir(cx)
-                                .items_center()
-                                .gap(px(8.))
-                                .px(px(16.))
-                                .py(px(8.))
-                                .rounded(RADIUS_MD)
-                                .bg(colors.surface_sunken)
-                                .text_size(FS_META)
-                                .text_color(colors.muted)
-                                .child(icon("hand-grabbing-bold", px(15.), colors.muted))
-                                .child(t(cx, "home.dropHint")),
+                                .flex_none()
+                                .mt_auto()
+                                .pt(px(8.))
+                                .flex()
+                                .justify_center()
+                                .child(
+                                    div()
+                                        .flex_row_dir(cx)
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .px(px(16.))
+                                        .py(px(8.))
+                                        .rounded(RADIUS_MD)
+                                        .bg(colors.surface_sunken)
+                                        .text_size(FS_META)
+                                        .text_color(colors.muted)
+                                        .child(icon("hand-grabbing-bold", px(15.), colors.muted))
+                                        .child(t(cx, "home.dropHint")),
+                                ),
                         ),
-                ),
+                )
+                .vertical_scrollbar(&self.scroll),
         )
     }
 }

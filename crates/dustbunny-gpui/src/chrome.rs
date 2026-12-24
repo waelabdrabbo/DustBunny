@@ -102,6 +102,24 @@ pub fn caption_buttons(_: &Window, _: &App) -> Option<AnyElement> {
 }
 
 #[cfg(not(target_os = "macos"))]
+fn caption_font(cx: &App) -> &'static str {
+    static FONT: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
+    FONT.get_or_init(|| pick_caption_font(&cx.text_system().all_font_names()))
+}
+
+#[cfg(any(not(target_os = "macos"), test))]
+fn pick_caption_font(installed: &[String]) -> &'static str {
+    if installed
+        .iter()
+        .any(|name| name.eq_ignore_ascii_case("Segoe Fluent Icons"))
+    {
+        "Segoe Fluent Icons"
+    } else {
+        "Segoe MDL2 Assets"
+    }
+}
+
+#[cfg(not(target_os = "macos"))]
 pub fn caption_buttons(window: &Window, cx: &App) -> Option<AnyElement> {
     use gpui::{MouseButton, Role, WindowControlArea, prelude::*, svg};
     use gpui_base::LogicalStyledExt as _;
@@ -169,7 +187,7 @@ pub fn caption_buttons(window: &Window, cx: &App) -> Option<AnyElement> {
                 .w(px(46.))
                 .h(TITLEBAR_HEIGHT)
                 .window_control_area(area)
-                .font_family("Segoe Fluent Icons")
+                .font_family(caption_font(cx))
                 .text_size(px(10.))
                 .text_color(if active { colors.text } else { colors.muted })
                 .hover(|style| {
@@ -194,4 +212,17 @@ pub fn caption_buttons(window: &Window, cx: &App) -> Option<AnyElement> {
             .children(buttons)
             .into_any_element(),
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn windows_caption_font_falls_back_to_mdl2_when_fluent_is_missing() {
+        let win11 = vec!["Segoe UI".to_owned(), "Segoe Fluent Icons".to_owned()];
+        assert_eq!(pick_caption_font(&win11), "Segoe Fluent Icons");
+        let win10 = vec!["Segoe UI".to_owned(), "Segoe MDL2 Assets".to_owned()];
+        assert_eq!(pick_caption_font(&win10), "Segoe MDL2 Assets");
+    }
 }

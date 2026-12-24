@@ -195,7 +195,7 @@ impl Chart {
             .selected
             .iter()
             .copied()
-            .chain(input.hovered)
+            .chain(self.hovered.is_none().then_some(input.hovered).flatten())
             .collect();
         let center = Center {
             title: title(&input.focus, cx),

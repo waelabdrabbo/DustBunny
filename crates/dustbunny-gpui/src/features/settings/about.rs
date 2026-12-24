@@ -16,6 +16,7 @@ use gpui::{
     relative,
 };
 use gpui_base::LogicalStyledExt as _;
+use gpui_component::scroll::ScrollableElement as _;
 
 const AUTHOR: &str = "Wael Abdrabbo";
 const PROFILE: &str = "github.com/waelabdrabbo";
@@ -209,7 +210,7 @@ impl SettingsDialog {
                             .id("update-notes")
                             .line_height(relative(1.5))
                             .max_h(px(120.))
-                            .overflow_y_scroll()
+                            .overflow_y_scrollbar()
                     }))
             }
         };

@@ -33,6 +33,7 @@ use gpui::{
 };
 use gpui_base::LogicalStyledExt as _;
 use gpui_component::WindowExt as _;
+use gpui_component::scroll::ScrollableElement as _;
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -1044,7 +1045,7 @@ impl Render for DomainsView {
                     .id("domain-scroll")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .overflow_y_scrollbar()
                     .child(content),
             )
             .child(self.selection_bar(cx))
