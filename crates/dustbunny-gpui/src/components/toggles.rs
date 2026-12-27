@@ -1,4 +1,4 @@
-use super::{JustifyDir as _, PILL, control, ease, icon, turn};
+use super::{HoverUnless as _, JustifyDir as _, PILL, control, ease, icon, turn};
 use crate::theme::{
     FS_BODY, FS_META, FS_MICRO, MOTION_FAST, MOTION_LAYOUT, RADIUS_MD, RADIUS_XS, inset_ring,
     tokens,
@@ -335,8 +335,8 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for SegmentedControl<T> {
                     .text_color(ink)
                     .when(self.wide, |this| this.flex_1())
                     .when(active, |this| this.bg(colors.track_active))
-                    .when(!active && !option.disabled, |this| {
-                        this.hover(|style| style.bg(colors.row_hover).text_color(colors.text))
+                    .hover_unless(active || option.disabled, |style| {
+                        style.bg(colors.row_hover).text_color(colors.text)
                     })
                     .when(option.disabled, |this| this.opacity(0.7))
                     .focus_visible(|style| style.shadow(ring.clone()))
@@ -526,8 +526,8 @@ impl<T: Copy + PartialEq + 'static> RenderOnce for Tabs<T> {
                             colors.control_bg
                         })
                     })
-                    .when(!active && !item.disabled, |this| {
-                        this.hover(|style| style.bg(colors.row_hover).text_color(colors.text_soft))
+                    .hover_unless(active || item.disabled, |style| {
+                        style.bg(colors.row_hover).text_color(colors.text_soft)
                     })
                     .when(item.disabled, |this| this.opacity(0.45))
                     .focus_visible(|style| style.shadow(ring.clone()))
@@ -748,7 +748,79 @@ impl RenderOnce for DisclosureItem {
 
 #[cfg(test)]
 mod tests {
-    use super::next_tab;
+    use super::{Segment, SegmentedControl, TabItem, Tabs, next_tab};
+    use crate::theme::{set_theme, tokens};
+    use dustbunny_core::settings::Theme;
+    use gpui::{
+        App, Context, Hsla, IntoElement, Modifiers, Render, TestAppContext, VisualTestContext,
+        Window, div, prelude::*,
+    };
+
+    struct Choices {
+        tabs: bool,
+        value: usize,
+    }
+
+    impl Render for Choices {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let this = cx.weak_entity();
+            let choose = move |value, _: &mut Window, cx: &mut App| {
+                let _ = this.update(cx, |this, cx| {
+                    this.value = value;
+                    cx.notify();
+                });
+            };
+            // An underline without a colour paints in the colour of its text.
+            div().size_full().underline().child(if self.tabs {
+                let items = [TabItem::new(0, "First"), TabItem::new(1, "Second")];
+                Tabs::new("choice", "Choice", self.value, items, choose).into_any_element()
+            } else {
+                let options = [Segment::new(0, "First"), Segment::new(1, "Second")];
+                SegmentedControl::new("choice", "Choice", self.value, options, choose)
+                    .into_any_element()
+            })
+        }
+    }
+
+    fn label_colors(cx: &mut VisualTestContext) -> Vec<Hsla> {
+        let mut lines = cx.update(|window, _| window.painted_underlines());
+        lines.sort_by(|a, b| a.bounds.origin.x.partial_cmp(&b.bounds.origin.x).unwrap());
+        lines.into_iter().map(|line| line.color).collect()
+    }
+
+    fn a_choice_left_behind_mutes(tabs: bool, cx: &mut TestAppContext) {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::i18n::set_locale(Some("en"), cx);
+            set_theme(Theme::Dark, cx);
+        });
+        let (_, cx) = cx.add_window_view(|_, _| Choices { tabs, value: 0 });
+        cx.run_until_parked();
+        let (text, muted) = cx.update(|_, cx| (tokens(cx).text, tokens(cx).muted));
+        assert_eq!(label_colors(cx), [text, muted]);
+        for (selector, expected) in [
+            ("choice-1", [muted, text]),
+            ("choice-0", [text, muted]),
+            ("choice-1", [muted, text]),
+        ] {
+            let at = cx.debug_bounds(selector).unwrap().center();
+            cx.simulate_mouse_move(at, None, Modifiers::default());
+            cx.run_until_parked();
+            cx.simulate_click(at, Modifiers::default());
+            cx.run_until_parked();
+            assert_eq!(label_colors(cx), expected, "{selector}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_segment_left_behind_mutes_before_the_pointer_moves(cx: &mut TestAppContext) {
+        a_choice_left_behind_mutes(false, cx);
+    }
+
+    #[gpui::test]
+    fn a_tab_left_behind_mutes_before_the_pointer_moves(cx: &mut TestAppContext) {
+        a_choice_left_behind_mutes(true, cx);
+    }
 
     #[test]
     fn arrow_keys_wrap_skip_disabled_tabs_and_mirror() {

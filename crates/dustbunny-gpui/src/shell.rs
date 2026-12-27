@@ -2,7 +2,8 @@ use crate::chrome::{
     LINUX, MACOS, RAIL_TOGGLE_START, TITLEBAR_HEIGHT, caption_buttons, drag_strip,
 };
 use crate::components::{
-    Callout, DropOverlay, Feedback, FeedbackTone, Hint, Hinted as _, Message, TooltipLayer,
+    Callout, DropOverlay, Feedback, FeedbackTone, Hint, Hinted as _, HoverUnless as _, Message,
+    TooltipLayer,
 };
 use crate::features::apps::AppsPage;
 use crate::features::cleanup::page::CleanupPage;
@@ -487,15 +488,13 @@ impl Shell {
             .when(active, |this| {
                 this.bg(colors.row_selected).font_weight(FontWeight::MEDIUM)
             })
-            .when(!active, |this| {
-                this.hover(|style| {
-                    let style = style.bg(colors.row_hover);
-                    if bright {
-                        style
-                    } else {
-                        style.text_color(colors.text_soft)
-                    }
-                })
+            .hover_unless(active, |style| {
+                let style = style.bg(colors.row_hover);
+                if bright {
+                    style
+                } else {
+                    style.text_color(colors.text_soft)
+                }
             })
             .aria_label(name.clone())
             .track_focus(&focus)

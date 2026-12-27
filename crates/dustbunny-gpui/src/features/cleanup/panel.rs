@@ -7,12 +7,12 @@ use super::removal::{Request, Target, review_removal};
 use super::trash::{TrashChanged, TrashPane};
 use crate::components::{
     Button, ButtonVariant, Checkbox, DialogFrame, EmptyState, ExportTarget, Feedback,
-    FeedbackPlace, FeedbackTone, Hint, Hinted as _, IconButton, Illustration, InlineLoading,
-    ListNav, MenuEntry, MenuItem, Message, Modal, RailHead, RowMarkSize, SearchField, Segment,
-    SegmentedControl, Select, SelectOption, SelectionBar, TagTone, context_menu, control,
-    dialog_actions, dialog_body, dialog_content, icon, inline_feedback, open_modal, progress_bar,
-    rail_footer, rail_panel, reveal_label, row_mark, selection_mark, selection_summary,
-    size_figure, skeleton, tag, toolbar,
+    FeedbackPlace, FeedbackTone, Hint, Hinted as _, HoverUnless as _, IconButton, Illustration,
+    InlineLoading, ListNav, MenuEntry, MenuItem, Message, Modal, RailHead, RowMarkSize,
+    SearchField, Segment, SegmentedControl, Select, SelectOption, SelectionBar, TagTone,
+    context_menu, control, dialog_actions, dialog_body, dialog_content, icon, inline_feedback,
+    open_modal, progress_bar, rail_footer, rail_panel, reveal_label, row_mark, selection_mark,
+    selection_summary, size_figure, skeleton, tag, toolbar,
 };
 use crate::features::export;
 use crate::format::{ago_of, bytes, count, day, ltr};
@@ -708,8 +708,8 @@ impl CleanupPanel {
                         .rounded(RADIUS_SM)
                         .text_color(ink)
                         .when(active, |this| this.bg(colors.active))
-                        .when(!active, |this| {
-                            this.hover(|style| style.bg(hover.row_hover).text_color(hover.text))
+                        .hover_unless(active, |style| {
+                            style.bg(hover.row_hover).text_color(hover.text)
                         })
                         .on_click(cx.listener(move |this, _, _, cx| {
                             this.set_category(category, cx);

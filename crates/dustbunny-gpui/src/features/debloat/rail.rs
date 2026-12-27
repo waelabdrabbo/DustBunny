@@ -4,7 +4,8 @@
 use super::logic::{self, Choice, Status, Tally};
 use super::{DebloatPage, RAIL_WIDTH, category_name, os_line, platform_icon, preset_name};
 use crate::components::{
-    PILL, RailHead, control, icon, popover_button, rail_footer, rail_panel, skeleton,
+    HoverUnless as _, PILL, RailHead, control, icon, popover_button, rail_footer, rail_panel,
+    skeleton,
 };
 use crate::features::parts::query;
 use crate::format::count;
@@ -522,8 +523,8 @@ impl DebloatPage {
                 colors.text_soft
             })
             .when(active, |this| this.bg(colors.active))
-            .when(!active && !done, |this| {
-                this.hover(|style| style.bg(colors.row_hover).text_color(colors.text))
+            .hover_unless(active || done, |style| {
+                style.bg(colors.row_hover).text_color(colors.text)
             })
             .on_hover(cx.listener(move |this, over: &bool, _, cx| {
                 this.hover_preset(id.clone(), *over, cx);

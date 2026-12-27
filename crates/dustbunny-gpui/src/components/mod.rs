@@ -32,8 +32,8 @@ pub use tooltip::*;
 
 use crate::theme::tokens;
 use gpui::{
-    App, ClickEvent, ElementId, FocusHandle, Hsla, MouseButton, Pixels, Styled, Svg,
-    Transformation, Window, prelude::*, px, svg,
+    App, ClickEvent, ElementId, FocusHandle, Hsla, MouseButton, Pixels, StyleRefinement, Styled,
+    Svg, Transformation, Window, prelude::*, px, svg,
 };
 use gpui_base::motion::Transition;
 use std::{rc::Rc, time::Duration};
@@ -77,6 +77,21 @@ pub(crate) fn control(
             cx.stop_propagation();
         })
 }
+
+/// The hover look of a choice, left off while `off`. gpui colours a label from
+/// the hover it last tracked, and tracks it only while a hover style is set, so
+/// a picked choice keeps an empty one instead of none.
+pub(crate) trait HoverUnless: InteractiveElement + Sized {
+    fn hover_unless(
+        self,
+        off: bool,
+        look: impl FnOnce(StyleRefinement) -> StyleRefinement,
+    ) -> Self {
+        self.hover(|style| if off { style } else { look(style) })
+    }
+}
+
+impl<E: InteractiveElement> HoverUnless for E {}
 
 /// Packs a `flex_row_dir` row at its start or end edge. gpui's own start and
 /// end ignore the row's direction, so a mirrored row needs them swapped.
