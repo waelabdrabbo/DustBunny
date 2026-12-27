@@ -4,17 +4,21 @@
 //! so one [`LiveSampler`] outlives the calls; a new session or a long pause
 //! discards that baseline instead of averaging over time nobody watched.
 
+mod disk_activity;
+mod home_disk;
 mod network;
 mod problems;
 mod processes;
 mod sensors;
 mod storage;
 
+pub use disk_activity::DiskActivity;
 pub use problems::Problem;
 pub use processes::{ProcessEntry, ProcessList, signal_processes};
 pub use sensors::{BatteryState, BatteryStatus, FanSpeed};
 pub use storage::{DiskSpace, StorageSampler, StorageStatus};
 
+use disk_activity::DiskActivityTracker;
 use network::NetworkTracker;
 use problems::Sustained;
 use processes::ProcessTracker;
@@ -187,6 +191,7 @@ pub struct LiveStatus {
     pub processor: Reading<ProcessorUse>,
     pub memory: Reading<MemoryUse>,
     pub network: Reading<NetworkRate>,
+    pub disk_activity: Option<Reading<DiskActivity>>,
     pub uptime_seconds: Option<u64>,
     pub system_info: SystemInfo,
     pub graphics: Option<Reading<f32>>,
@@ -242,6 +247,7 @@ pub struct LiveSampler {
     support: Support,
     sampled_at: Option<Instant>,
     network: NetworkTracker,
+    disk_activity: DiskActivityTracker,
     processes: ProcessTracker,
     process_list: Reading<ProcessList>,
     processor_problem: Sustained,
@@ -260,6 +266,7 @@ impl Default for LiveSampler {
             support: Support::default(),
             sampled_at: None,
             network: NetworkTracker::default(),
+            disk_activity: DiskActivityTracker::default(),
             processes: ProcessTracker::default(),
             process_list: Reading::Measuring,
             processor_problem: Sustained::default(),
@@ -310,6 +317,7 @@ impl LiveSampler {
         }
         if new_session {
             session.clone_into(&mut self.session);
+            self.disk_activity.find_disk();
         }
         let readings = read_sensors(self, new_session);
 
@@ -319,6 +327,7 @@ impl LiveSampler {
         let processor = self.sample_processor(has_baseline);
         let memory = self.sample_memory();
         let network = self.network.sample(&mut self.networks);
+        let disk_activity = self.disk_activity.sample();
         self.sample_processes();
         self.sampled_at = Some(now);
 
@@ -327,6 +336,7 @@ impl LiveSampler {
             processor,
             memory,
             network,
+            disk_activity,
             uptime_seconds: Some(System::uptime()).filter(|seconds| *seconds > 0),
             system_info: self.system_info.clone(),
             graphics: card(self.support.graphics, readings.graphics),
@@ -345,6 +355,7 @@ impl LiveSampler {
     fn forget_baseline(&mut self) {
         self.sampled_at = None;
         self.network = NetworkTracker::default();
+        self.disk_activity.forget_baseline();
         self.processes = ProcessTracker::default();
         self.process_list = Reading::Measuring;
         self.processor_problem = Sustained::default();

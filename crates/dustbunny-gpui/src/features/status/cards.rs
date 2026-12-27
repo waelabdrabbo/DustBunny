@@ -27,6 +27,10 @@ use gpui_component::{Selectable, popover::Popover};
 const STRIP: Pixels = px(36.);
 const COMPACT_STRIP: Pixels = px(22.);
 const PANEL_GAP: Pixels = px(6.);
+/// The cards that fill two of the page's widest rows.
+const FULL_PAGE: usize = 8;
+/// Keeps the few bytes an idle disk writes from filling the wave.
+const QUIET_DISK: f32 = 1_000_000.;
 
 type Rows = Vec<(SharedString, SharedString)>;
 
@@ -353,7 +357,7 @@ fn grid(cards: Vec<AnyElement>, cx: &App) -> Div {
     } else {
         1
     };
-    card_grid(columns, px(16.), cards, cx).flex_none()
+    card_grid(columns, px(16.), cards, true, cx).flex_none()
 }
 
 /// The health card over pairs of the others; an odd one takes a whole row.
@@ -541,6 +545,9 @@ pub fn cards(from: &Readings, window: &mut Window, cx: &mut App) -> Div {
             .map(|reading| graphics(reading, from, cx)),
     );
     all.extend(fans(from, window, cx));
+    if all.len() < FULL_PAGE {
+        all.extend(disk_activity(from, cx));
+    }
     let all = all.into_iter().map(|card| card.draw(false, cx)).collect();
     grid(all, cx)
 }
@@ -556,6 +563,7 @@ pub fn panel_cards(from: &Readings, window: &mut Window, cx: &mut App) -> Div {
     );
     all.push(memory_card(from, window, cx));
     all.push(disk(from, window, cx));
+    all.extend(disk_activity(from, cx));
     all.push(network(from, cx));
     all.extend(fans(from, window, cx));
     all.extend(from.battery.map(|reading| battery(reading, from, cx)));
@@ -902,6 +910,10 @@ fn disk(from: &Readings, window: &mut Window, cx: &mut App) -> Card {
     if let Some(purgeable) = disk.purgeable_bytes.filter(|bytes| *bytes > 0) {
         details.add("status.detailPurgeable", bytes(purgeable));
     }
+    if let Some(activity) = from.live.disk_activity.as_ref().and_then(ready) {
+        details.add("status.diskRead", rate(activity.read_per_second));
+        details.add("status.diskWrite", rate(activity.written_per_second));
+    }
     card.details = details.0;
     let percent = whole(share);
     card.badge = Some(t_with(
@@ -938,6 +950,60 @@ fn disk(from: &Readings, window: &mut Window, cx: &mut App) -> Card {
     ];
     card.drawing = Some(parts_bar("disk-bar", share, title, &parts, window, cx).into_any_element());
     card
+}
+
+fn disk_activity(from: &Readings, cx: &App) -> Option<Card> {
+    let reading = from.live.disk_activity.as_ref()?;
+    let title = t(cx, "status.diskActivity");
+    let mut card = Card::new(
+        "status-disk-activity",
+        "pulse-duotone",
+        title.clone(),
+        reading.into(),
+    );
+    let Some(activity) = ready(reading) else {
+        return Some(card);
+    };
+    let written_rate = rate(activity.written_per_second);
+    let mut details = Details(Vec::new(), cx);
+    details.add("status.diskRead", rate(activity.read_per_second));
+    details.add("status.diskWrite", written_rate.clone());
+    details.add("status.detailTotalRead", bytes(activity.total_read_bytes));
+    details.add(
+        "status.detailTotalWritten",
+        bytes(activity.total_written_bytes),
+    );
+    card.details = details.0;
+    card.badge = Some(match activity.disk_index {
+        Some(index) => t_with(cx, "home.diskNumber", &[("number", &index.to_string())]),
+        None => t(cx, "status.details"),
+    });
+    card.figure = rate(activity.read_per_second).into();
+    card.caption = Some(t_with(
+        cx,
+        "status.diskActivityCaption",
+        &[("rate", &written_rate)],
+    ));
+    let history = from.history;
+    let (read, written) = (history.disk_read.clone(), history.disk_written.clone());
+    let max = read
+        .iter()
+        .chain(&written)
+        .copied()
+        .fold(QUIET_DISK, f32::max);
+    card.drawing = Some(
+        wave(
+            "disk-activity-wave",
+            title,
+            None,
+            [read, written],
+            max,
+            Tone::Accent,
+            cx,
+        )
+        .into_any_element(),
+    );
+    Some(card)
 }
 
 fn network(from: &Readings, cx: &App) -> Card {

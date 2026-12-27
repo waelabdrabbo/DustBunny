@@ -52,7 +52,7 @@ DustBunny brings these jobs into one app:
 - **Standalone smart cleanup** that scans the home folder (or a chosen folder) for developer and AI tool caches, app caches and logs, uninstalled-app leftovers, system data, temporary and log files, installers, old downloads, duplicates, and large files. Duplicates are confirmed with full-file BLAKE3 hashes and grouped with a keep rule. Browser, mail and messages, and iOS backup cleaners, a Trash browser, and Trash-first folder hygiene rules sit beside it. Review and preflight come first, OS Trash is the default, permanent deletion sits behind a typed confirmation, and every execution lands in a local journal. **Impact receipts** fold that journal into lifetime space freed by category and flag paths that keep refilling, with one-click ignore. History and receipts scope themselves to the scanned folder they were opened from.
 - **Applications** — an installed-app inventory with native icons and footprint sizes, reviewed uninstall and reset plans that find each app's companion files, orphaned leftovers, and Login Items, LaunchAgents, and app extensions.
 - **Dev & AI runtimes** — local AI model stores, container engines, Xcode data, and package-manager caches, grouped by tool with cached sizes measured in the background, plus a project artifact sweeper for `node_modules`, `target/`, `.venv`, and other build output. Tool-owned state is released through the tool's own command.
-- **System status** — processor, memory, disk space, and network activity at a glance, with battery, graphics, temperature, and fans where the computer reports them without administrator rights, one plain sentence naming a current problem, and the top processes. Read-only, and sampled only while the page or the tray overview is on screen.
+- **System status** — processor, memory, disk space, and network activity at a glance, with battery, graphics, disk activity, temperature, and fans where the computer reports them without administrator rights, one plain sentence naming a current problem, and the top processes. Read-only, and sampled only while the page or the tray overview is on screen.
 - **System Optimization** for macOS 13+, Windows 10/11, and systemd-based Linux. The page detects the host version and architecture, loads only that platform's catalog, verifies every tweak against the live system, and refuses protected security, update, and networking services. Essential, Balanced, and Aggressive presets are cumulative and opt-in; high-risk and app-removal changes need explicit consent. Every change captures its original state first, is written to a local history, and can be restored individually or all at once. Startup items are managed on the same page.
 
 ### App
@@ -97,6 +97,12 @@ To see interface edits in the running app, install the Dioxus CLI in the version
 
 ```bash
 dx serve --hot-patch --desktop -p dustbunny-dev --features hot-reload
+```
+
+On Windows, run the script below instead. The released CLI crashes the app on the first edit there, so the first run builds a patched copy into `~/.dustbunny/dx-hot-reload` and leaves an installed `dx` alone. Quit DustBunny first, or set `DUSTBUNNY_DATA_DIR` to another folder: a second copy on the same data hands over to the running one and closes.
+
+```powershell
+.\scripts\hot-reload.ps1
 ```
 
 CLI:

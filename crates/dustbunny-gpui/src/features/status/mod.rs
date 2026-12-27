@@ -68,6 +68,7 @@ fn merge(old: LiveStatus, next: LiveStatus) -> LiveStatus {
         processor: keep(old.processor, next.processor),
         memory: keep(old.memory, next.memory),
         network: keep(old.network, next.network),
+        disk_activity: keep_some(old.disk_activity, next.disk_activity),
         graphics: keep_some(old.graphics, next.graphics),
         temperature: next.temperature.map(|next| TemperatureStatus {
             processor: keep_some(warmth.processor, next.processor),
@@ -89,6 +90,7 @@ fn is_measuring(status: &LiveStatus) -> bool {
     waits(&status.processor)
         || waits(&status.network)
         || waits(&status.processes)
+        || status.disk_activity.as_ref().is_some_and(waits)
         || status.graphics.as_ref().is_some_and(waits)
         || status.fans.as_ref().is_some_and(waits)
         || warmth.is_some_and(|it| {
@@ -102,6 +104,8 @@ pub struct History {
     pub graphics: Vec<f32>,
     pub down: Vec<f32>,
     pub up: Vec<f32>,
+    pub disk_read: Vec<f32>,
+    pub disk_written: Vec<f32>,
     pub battery: Vec<f32>,
 }
 
@@ -242,6 +246,13 @@ impl StatusPage {
         if let Some(network) = ready(&live.network) {
             push(&mut self.history.down, network.received_per_second as f32);
             push(&mut self.history.up, network.sent_per_second as f32);
+        }
+        if let Some(activity) = live.disk_activity.as_ref().and_then(ready) {
+            push(&mut self.history.disk_read, activity.read_per_second as f32);
+            push(
+                &mut self.history.disk_written,
+                activity.written_per_second as f32,
+            );
         }
         self.push_battery();
         let hotter = |peak: Option<f32>, now: Option<f32>| match (peak, now) {

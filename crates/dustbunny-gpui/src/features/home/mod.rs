@@ -203,7 +203,7 @@ impl HomePage {
             .flex()
             .flex_col()
             .child(SectionHeading::new(t(cx, "home.startTitle")).compact())
-            .child(card_grid(columns, px(12.), cards, cx))
+            .child(card_grid(columns, px(12.), cards, false, cx))
             .into_any_element()
     }
 

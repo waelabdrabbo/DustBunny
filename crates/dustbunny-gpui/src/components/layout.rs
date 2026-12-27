@@ -27,26 +27,35 @@ pub fn bouncing_list(state: &ListState, row: Pixels, rows: List) -> impl IntoEle
     ScrollBounce::new("bounce", &state, rows)
 }
 
-/// Equal cards in rows, first card at the edge the text starts from.
-pub fn card_grid(
-    columns: u16,
-    gap: Pixels,
-    cards: impl IntoIterator<Item = AnyElement>,
-    cx: &App,
-) -> Div {
+/// How many columns the last card takes to fill its row.
+fn last_span(cards: usize, columns: usize) -> usize {
+    columns - cards.saturating_sub(1) % columns
+}
+
+/// Equal cards in rows, first card at the edge the text starts from. With
+/// `fill` the last card takes the rest of its row.
+pub fn card_grid(columns: u16, gap: Pixels, cards: Vec<AnyElement>, fill: bool, cx: &App) -> Div {
+    let last = cards.len().saturating_sub(1);
+    let span = if fill {
+        last_span(cards.len(), columns.into())
+    } else {
+        1
+    };
     let rtl = gpui_base::LayoutDirection::global(cx).is_rtl();
     div()
         .grid()
         .grid_cols(columns)
         .gap(gap)
-        .children((0i16..).zip(cards).map(|(index, card)| {
-            let columns = columns as i16;
+        .children(cards.into_iter().enumerate().map(|(index, card)| {
+            let columns = usize::from(columns);
+            let span = if index == last { span } else { 1 };
             div()
                 .min_w_0()
                 .flex()
+                .col_span(span as u16)
                 .when(rtl, |this| {
-                    this.col_start(columns - index % columns)
-                        .row_start(index / columns + 1)
+                    this.col_start((columns - index % columns - (span - 1)) as i16)
+                        .row_start((index / columns + 1) as i16)
                 })
                 .child(card)
         }))
@@ -786,11 +795,18 @@ impl RenderOnce for SplitResizer {
 
 #[cfg(test)]
 mod tests {
-    use super::{bouncing_list, resized};
+    use super::{bouncing_list, last_span, resized};
     use gpui::{
         Context, IntoElement, ListAlignment, ListState, Render, ScrollDelta, ScrollEvent,
         TestAppContext, TouchPhase, Window, div, list, point, prelude::*, px, size,
     };
+
+    #[test]
+    fn the_last_card_fills_its_row() {
+        for (cards, columns, span) in [(8, 4, 1), (7, 4, 2), (6, 4, 3), (7, 2, 2), (7, 1, 1)] {
+            assert_eq!(last_span(cards, columns), span, "{cards} in {columns}");
+        }
+    }
 
     struct Rows(ListState);
 

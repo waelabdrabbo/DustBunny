@@ -6,7 +6,7 @@ use std::collections::HashSet;
 use std::collections::hash_map::DefaultHasher;
 use std::hash::{Hash, Hasher};
 use std::path::{Path, PathBuf};
-use sysinfo::{DiskKind, Disks};
+use sysinfo::{Disk, DiskKind, DiskRefreshKind, Disks};
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct VolumeInfo {
@@ -307,6 +307,19 @@ pub fn containing_volume<'a>(path: &Path, volumes: &'a [VolumeInfo]) -> Option<&
             is_within(&mount_key, &key) || mount_key == key
         })
         .max_by_key(|volume| volume.mount.len())
+}
+
+/// The disk behind the home folder, without its capacity.
+pub(crate) fn home_disk() -> Option<Disk> {
+    let home = path_key(&home_dir()?);
+    let disks = Disks::new_with_refreshed_list_specifics(DiskRefreshKind::nothing());
+    Vec::from(disks)
+        .into_iter()
+        .filter(|disk| {
+            let mount = path_key(disk.mount_point());
+            mount == home || is_within(&mount, &home)
+        })
+        .max_by_key(|disk| disk.mount_point().as_os_str().len())
 }
 
 /// True when `path` is at the volume's mount root (a full-volume scan).
@@ -818,7 +831,7 @@ pub(crate) mod disk_identity {
 }
 
 #[cfg(target_os = "linux")]
-mod disk_identity {
+pub(crate) mod disk_identity {
     use super::{DiskIdentity, VolumeInfo};
     use std::collections::HashMap;
     use std::path::Path;
@@ -882,6 +895,26 @@ mod disk_identity {
             index += 1;
         }
         String::from_utf8_lossy(&out).into_owned()
+    }
+
+    /// The disk that carries `device`, below encryption and logical volumes.
+    /// One spread over several disks stands for itself.
+    pub(crate) fn physical_disk(device: &str) -> Option<String> {
+        let mut disk = parent_block_device(device.strip_prefix("/dev/")?)?;
+        while let Some(below) = only_slave(&disk) {
+            disk = parent_block_device(&below)?;
+        }
+        Some(disk)
+    }
+
+    fn only_slave(disk: &str) -> Option<String> {
+        let slaves = Path::new("/sys/class/block").join(disk).join("slaves");
+        let mut slaves = std::fs::read_dir(slaves).ok()?.flatten();
+        let first = slaves.next()?;
+        slaves
+            .next()
+            .is_none()
+            .then(|| first.file_name().to_string_lossy().into_owned())
     }
 
     fn parent_block_device(device: &str) -> Option<String> {
@@ -962,7 +995,7 @@ mod disk_identity {
 }
 
 #[cfg(windows)]
-mod disk_identity {
+pub(crate) mod disk_identity {
     use super::VolumeInfo;
     use std::ffi::OsStr;
     use std::os::windows::ffi::OsStrExt;
@@ -986,7 +1019,7 @@ mod disk_identity {
         }
     }
 
-    fn disk_number(mount: &str) -> Option<u32> {
+    pub(crate) fn disk_number(mount: &str) -> Option<u32> {
         let mount = if mount.ends_with('\\') {
             mount.to_owned()
         } else {
@@ -1000,6 +1033,9 @@ mod disk_identity {
         if named == 0 {
             return None;
         }
+        // With its last separator the path names the root folder, not the volume.
+        let end = path.iter().position(|unit| *unit == 0)?;
+        path[end.checked_sub(1)?] = 0;
         let handle = unsafe {
             CreateFileW(
                 path.as_ptr(),
