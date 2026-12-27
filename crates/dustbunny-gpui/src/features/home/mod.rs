@@ -1,6 +1,6 @@
 //! The start page: mounted disks, places to scan and what was scanned last.
 
-mod health;
+pub mod health;
 mod volumes;
 
 use crate::charts::lenses::type_color;

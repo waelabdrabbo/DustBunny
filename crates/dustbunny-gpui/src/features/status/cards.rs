@@ -3,6 +3,7 @@
 use super::widgets::{Tone, core_bars, fan_bars, fan_share, parts_bar, pillars, wave};
 use super::{History, Peaks, ready};
 use crate::components::{Button, PILL, card_grid, icon, skeleton};
+use crate::features::home::health;
 use crate::format::{bytes, celsius, count, ltr, memory, percent, rate, uptime};
 use crate::i18n::{t, t_count, t_with};
 use crate::menus::Navigate;
@@ -12,6 +13,7 @@ use crate::theme::{
     FS_BODY, FS_HEADING, FS_META, FS_MICRO, FS_READ, FS_TITLE, RADIUS_MD, RADIUS_SM, tokens,
     ui_font,
 };
+use dustbunny_core::disk_health::{DiskHealth, HealthStatus};
 use dustbunny_core::system_status::{
     BatteryState, BatteryStatus, ConnectionKind, DiskSpace, LiveStatus, MemoryPressure, MemoryUse,
     Problem, ProcessorUse, Reading,
@@ -27,8 +29,6 @@ use gpui_component::{Selectable, popover::Popover};
 const STRIP: Pixels = px(36.);
 const COMPACT_STRIP: Pixels = px(22.);
 const PANEL_GAP: Pixels = px(6.);
-/// The cards that fill two of the page's widest rows.
-const FULL_PAGE: usize = 8;
 /// Keeps the few bytes an idle disk writes from filling the wave.
 const QUIET_DISK: f32 = 1_000_000.;
 
@@ -524,6 +524,8 @@ pub struct Readings<'a> {
     pub live: &'a LiveStatus,
     pub disk: &'a Reading<DiskSpace>,
     pub battery: Option<&'a Reading<BatteryStatus>>,
+    /// The home drive, on a computer without a battery.
+    pub drive: Option<DiskHealth>,
     pub problems: &'a [Problem],
     pub peaks: Peaks,
     pub history: &'a History,
@@ -534,7 +536,7 @@ pub fn cards(from: &Readings, window: &mut Window, cx: &mut App) -> Div {
         health(from, cx),
         processor(from, window, cx),
         memory_card(from, window, cx),
-        disk(from, window, cx),
+        disk_card(disk_activity(from, cx), disk(from, window, cx)),
         network(from, cx),
     ];
     all.extend(from.battery.map(|reading| battery(reading, from, cx)));
@@ -545,11 +547,25 @@ pub fn cards(from: &Readings, window: &mut Window, cx: &mut App) -> Div {
             .map(|reading| graphics(reading, from, cx)),
     );
     all.extend(fans(from, window, cx));
-    if all.len() < FULL_PAGE {
-        all.extend(disk_activity(from, cx));
+    if let Some(drive) = &from.drive {
+        all.push(drive_health(drive, window, cx));
     }
     let all = all.into_iter().map(|card| card.draw(false, cx)).collect();
     grid(all, cx)
+}
+
+/// Disk activity with the free space and details of the disk space card, which
+/// stands in where the computer does not report activity.
+fn disk_card(activity: Option<Card>, space: Card) -> Card {
+    let Some(mut activity) = activity.filter(|card| card.state != State::Unavailable) else {
+        return space;
+    };
+    if space.state == State::Ready {
+        activity.badge = Some(space.figure);
+        activity.details.extend(space.details);
+        activity.aside = space.aside;
+    }
+    activity
 }
 
 /// The same cards for the tray's narrow panel.
@@ -910,10 +926,6 @@ fn disk(from: &Readings, window: &mut Window, cx: &mut App) -> Card {
     if let Some(purgeable) = disk.purgeable_bytes.filter(|bytes| *bytes > 0) {
         details.add("status.detailPurgeable", bytes(purgeable));
     }
-    if let Some(activity) = from.live.disk_activity.as_ref().and_then(ready) {
-        details.add("status.diskRead", rate(activity.read_per_second));
-        details.add("status.diskWrite", rate(activity.written_per_second));
-    }
     card.details = details.0;
     let percent = whole(share);
     card.badge = Some(t_with(
@@ -1004,6 +1016,42 @@ fn disk_activity(from: &Readings, cx: &App) -> Option<Card> {
         .into_any_element(),
     );
     Some(card)
+}
+
+fn drive_health(drive: &DiskHealth, window: &mut Window, cx: &mut App) -> Card {
+    let title = t(cx, "status.driveHealth");
+    let mut card = Card::new(
+        "status-drive-health",
+        "hard-drive-duotone",
+        title.clone(),
+        State::Ready,
+    );
+    let sound = drive.status == HealthStatus::Verified;
+    card.details = health::stats(drive, cx)
+        .into_iter()
+        .map(|stat| (stat.label, stat.value))
+        .collect();
+    card.badge = Some(drive.temperature_c.map_or_else(
+        || t(cx, "status.details"),
+        |degrees| celsius(degrees.into()).into(),
+    ));
+    card.figure = health::status_label(drive.status, cx);
+    let hint = if sound {
+        "home.healthVerifiedHint"
+    } else {
+        "home.healthBackupHint"
+    };
+    let wear = drive.wear_used_pct;
+    card.caption = joined([
+        Some(t(cx, hint)),
+        wear.map(|wear| t_with(cx, "home.healthWear", &[("percent", &wear.to_string())])),
+    ]);
+    card.drawing = wear.map(|wear| {
+        let wear = f32::from(wear) / 100.;
+        let parts = [(wear, Tone::warns(!sound))];
+        parts_bar("drive-wear", wear, title, &parts, window, cx).into_any_element()
+    });
+    card
 }
 
 fn network(from: &Readings, cx: &App) -> Card {
@@ -1322,6 +1370,25 @@ mod tests {
             available_bytes: 5,
         }];
         assert_eq!(score(None, None, Some(&full), None, Some(95.), &low), 70);
+    }
+
+    #[test]
+    fn disk_space_joins_disk_activity_or_stands_in_for_it() {
+        let card = |id, state| Card::new(id, "", SharedString::default(), state);
+        let shown = |activity: Option<State>| {
+            let mut space = card("space", State::Ready);
+            space.figure = "80 GB free".into();
+            space.details = vec![("Volume".into(), "Disk".into())];
+            disk_card(activity.map(|state| card("activity", state)), space)
+        };
+
+        let joined = shown(Some(State::Ready));
+        assert_eq!(joined.id, "activity");
+        assert_eq!(joined.badge, Some("80 GB free".into()));
+        assert_eq!(joined.details.len(), 1);
+
+        assert_eq!(shown(None).id, "space");
+        assert_eq!(shown(Some(State::Unavailable)).id, "space");
     }
 
     #[test]

@@ -1949,6 +1949,7 @@
     "network": "Network activity",
     "networkCaption": "Download · Upload {{rate}}",
     "diskActivity": "Disk activity",
+    "driveHealth": "Drive health",
     "diskActivityCaption": "Read · Write {{rate}}",
     "battery": "Battery",
     "batteryState": {
