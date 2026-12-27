@@ -3,6 +3,7 @@ use crate::features::connections::RemoteScanDialog;
 use crate::features::help;
 use crate::features::search::{self, Start, panel};
 use crate::features::settings::{self, Section};
+use crate::features::status::{panel as overview, recent};
 use crate::i18n::t;
 use crate::menus::{self, *};
 use crate::router::Route;
@@ -17,6 +18,7 @@ use crate::store::{Go, Store, store};
 use crate::{assets, chrome, i18n, theme};
 use dustbunny_core::settings::Settings;
 use dustbunny_core::store::DataPaths;
+use dustbunny_core::system_status::ProcessEntry;
 use gpui::{AnyWindowHandle, App, AppContext as _, Entity, Global, Window, WindowOptions};
 use gpui_component::Root;
 use std::path::{Path, PathBuf};
@@ -80,6 +82,7 @@ pub fn start(paths: DataPaths, launch: Launch, cx: &mut App) {
             store.prefetch(cx);
             store.check_update_daily(cx);
         });
+        recent::warm(cx);
     }
     if launch.panel {
         panel::show(cx);
@@ -219,6 +222,7 @@ fn heard(event: &Event, cx: &mut App) {
     match event {
         Event::Tray(content) => tray::apply(&crate::store::services(cx), content.as_ref()),
         Event::TrayAction(action) => chosen_in_tray(*action, cx),
+        Event::TrayClick { pressed } => overview::clicked(*pressed, cx),
         Event::ToggleQuickSearch => panel::toggle(cx),
         Event::Launched { args, cwd } => launched(args, cwd.clone(), cx),
         _ => {}
@@ -227,6 +231,7 @@ fn heard(event: &Event, cx: &mut App) {
 
 fn chosen_in_tray(action: TrayAction, cx: &mut App) {
     match action {
+        TrayAction::Overview => overview::show(cx),
         TrayAction::Open => show_main(cx),
         TrayAction::ScanHome => {
             show_main(cx);
@@ -238,10 +243,7 @@ fn chosen_in_tray(action: TrayAction, cx: &mut App) {
                 });
             });
         }
-        TrayAction::Cleanup => {
-            show_main(cx);
-            on_main(cx, |window, cx| navigate(Route::Cleanup, window, cx));
-        }
+        TrayAction::Cleanup => open_page(Route::Cleanup, cx),
         TrayAction::Search => panel::show(cx),
         TrayAction::Trash => cx
             .background_spawn(async {
@@ -252,6 +254,22 @@ fn chosen_in_tray(action: TrayAction, cx: &mut App) {
             .detach(),
         TrayAction::Quit => quit(cx),
     }
+}
+
+/// Brings the main window forward on a page.
+pub fn open_page(route: Route, cx: &mut App) {
+    show_main(cx);
+    on_main(cx, move |window, cx| navigate(route, window, cx));
+}
+
+/// Shows an app's processes in the main window, over the System status page.
+pub fn open_process(entry: ProcessEntry, cx: &mut App) {
+    show_main(cx);
+    on_main(cx, move |window, cx| {
+        navigate(Route::Status, window, cx);
+        let shell = cx.global::<Main>().shell.clone();
+        shell.update(cx, |shell, cx| shell.show_process(entry, window, cx));
+    });
 }
 
 /// Goes to a page. Settings and Help belong to the page they opened on.
@@ -417,6 +435,46 @@ pub(crate) mod tests {
 
         click("nav.status", &mut cx);
         assert_eq!(UiState::load(&paths.root).last_route, Route::Status);
+        std::fs::remove_dir_all(&paths.root).unwrap();
+    }
+
+    #[gpui::test]
+    fn the_tray_icon_toggles_an_overview_that_leads_to_the_page(cx: &mut TestAppContext) {
+        let paths = launch("overview", Settings::default(), cx);
+        cx.executor().allow_parking();
+        let press = |pressed, cx: &mut TestAppContext| {
+            cx.update(|cx| overview::clicked(pressed, cx));
+            cx.run_until_parked();
+            cx.windows().len()
+        };
+        assert_eq!(press(true, cx), 1);
+        assert_eq!(press(false, cx), 2);
+        assert_eq!(press(true, cx), 1);
+        assert_eq!(press(false, cx), 1);
+
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        assert_eq!(press(false, cx), 2);
+        let main = cx.windows()[0];
+        let panel = cx.windows()[1];
+        let mut panel = VisualTestContext::from_window(panel, cx);
+        wait(&mut panel, |cx| cx.debug_bounds("overview-open").is_some());
+        click("overview-open", &mut panel);
+        assert_eq!(cx.windows(), [main]);
+        assert_eq!(UiState::load(&paths.root).last_route, Route::Status);
+
+        std::thread::sleep(std::time::Duration::from_millis(350));
+        for _ in 0..2 {
+            assert_eq!(press(false, cx), 2);
+            let mut panel = VisualTestContext::from_window(cx.windows()[1], cx);
+            wait(&mut panel, |cx| cx.debug_bounds("overview-app-0").is_some());
+            // The test window does not follow its own resizes.
+            panel.simulate_resize(size(px(360.), px(1000.)));
+            click("overview-app-0", &mut panel);
+            assert_eq!(cx.windows(), [main]);
+            let mut main = VisualTestContext::from_window(main, cx);
+            wait(&mut main, |cx| cx.debug_bounds("dialog-frame").is_some());
+            std::thread::sleep(std::time::Duration::from_millis(350));
+        }
         std::fs::remove_dir_all(&paths.root).unwrap();
     }
 

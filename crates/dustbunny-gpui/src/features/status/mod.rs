@@ -2,8 +2,10 @@
 //! screen; nothing measures in the background.
 
 mod cards;
+pub mod panel;
 mod process;
 mod processes;
+pub mod recent;
 mod widgets;
 
 use crate::components::{
@@ -12,18 +14,19 @@ use crate::components::{
 use crate::format::uptime;
 use crate::i18n::{t, t_count, t_with};
 use crate::page::Page;
-use crate::services::system_status;
+use crate::services::system_status::{self, Viewer};
 use crate::store::services;
 use crate::theme::{FS_MICRO, tokens};
 use cards::{Readings, cards, graphics_heat, problem_text, processor_heat, waiting};
 use dustbunny_core::system_status::{
-    LiveStatus, Problem, Reading, StorageStatus, TemperatureStatus,
+    LiveStatus, Problem, ProcessEntry, Reading, StorageStatus, TemperatureStatus,
 };
 use gpui::{
     AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, ScrollHandle,
     Subscription, Task, Window, div, prelude::*, px,
 };
 use gpui_base::LogicalStyledExt as _;
+use process::ProcessDialog;
 use processes::Processes;
 use std::time::Duration;
 
@@ -94,7 +97,7 @@ fn is_measuring(status: &LiveStatus) -> bool {
 }
 
 /// The readings the waves draw, oldest first.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct History {
     pub graphics: Vec<f32>,
     pub down: Vec<f32>,
@@ -117,6 +120,7 @@ pub struct Peaks {
 }
 
 pub struct StatusPage {
+    viewer: Viewer,
     session: String,
     live: Option<LiveStatus>,
     storage: Option<StorageStatus>,
@@ -131,10 +135,11 @@ pub struct StatusPage {
 }
 
 impl StatusPage {
-    pub fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
+    pub fn new(viewer: Viewer, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let feedback = cx.new(|_| Feedback::default());
         let page = cx.weak_entity();
         let mut this = Self {
+            viewer,
             session: uuid::Uuid::new_v4().to_string(),
             live: None,
             storage: None,
@@ -146,30 +151,46 @@ impl StatusPage {
             scroll: ScrollHandle::new(),
             _subscriptions: [
                 cx.observe(&feedback, |_, _, cx| cx.notify()),
-                cx.on_release(|this: &mut Self, cx| this.release(cx)),
+                cx.on_release(|this: &mut Self, cx| {
+                    this.release(cx);
+                    if !this.paused
+                        && let Some(live) = this.live.take()
+                    {
+                        let history = std::mem::take(&mut this.history);
+                        recent::remember(live, this.storage.take(), history, cx);
+                    }
+                }),
             ],
             feedback,
         };
+        if let Some(recent) = recent::recent(cx) {
+            this.storage = recent.storage;
+            this.history = recent.history;
+            this.take(recent.live, cx);
+            this.peaks = Peaks::default();
+        }
         this.sample(window, cx);
         this
     }
 
     fn release(&mut self, cx: &mut gpui::App) {
         self.sampling = None;
-        let (services, session) = (services(cx), self.session.clone());
-        cx.background_spawn(async move { system_status::release(&services, &session) })
+        let (services, viewer, session) = (services(cx), self.viewer, self.session.clone());
+        cx.background_spawn(async move { system_status::release(&services, viewer, &session) })
             .detach();
     }
 
     /// Starts reading at once, then goes on until the page pauses or closes.
     fn sample(&mut self, window: &mut Window, cx: &mut Context<Self>) {
-        let (app, session) = (services(cx), self.session.clone());
+        let (app, viewer, session) = (services(cx), self.viewer, self.session.clone());
         let live = cx.spawn_in(window, async move |this, cx| {
-            let mut wait = LIVE;
+            let mut wait = SECOND_SAMPLE;
             while let Ok(on_screen) = cx.update(|window, _| window.is_visible()) {
                 let (app, session) = (app.clone(), session.clone());
                 let next = cx
-                    .background_spawn(async move { system_status::live(&app, &session, on_screen) })
+                    .background_spawn(async move {
+                        system_status::live(&app, viewer, &session, on_screen)
+                    })
                     .await;
                 if let Some(next) = next {
                     wait = if is_measuring(&next) {
@@ -270,6 +291,35 @@ impl StatusPage {
         cx.notify();
     }
 
+    pub fn show_process(
+        &mut self,
+        entry: ProcessEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let (list, feedback) = (self.processes.clone(), self.feedback.clone());
+        ProcessDialog::open(entry, list, feedback, window, cx);
+    }
+
+    fn problems(&self) -> Vec<Problem> {
+        let storage = self.storage.iter().flat_map(|storage| &storage.problems);
+        let live = self.live.iter().flat_map(|live| &live.problems);
+        storage.chain(live).cloned().collect()
+    }
+
+    /// `None` before the first sample.
+    fn readings<'a>(&'a self, problems: &'a [Problem]) -> Option<Readings<'a>> {
+        let storage = self.storage.as_ref();
+        Some(Readings {
+            live: self.live.as_ref()?,
+            disk: storage.map_or(&Reading::Measuring, |storage| &storage.disk),
+            battery: storage.and_then(|storage| storage.battery.as_ref()),
+            problems,
+            peaks: self.peaks,
+            history: &self.history,
+        })
+    }
+
     fn live_chip(&self, cx: &mut Context<Self>) -> impl IntoElement + use<> {
         let colors = tokens(cx).clone();
         let (label, hint, mark) = if self.paused {
@@ -304,6 +354,9 @@ impl StatusPage {
 
 impl Render for StatusPage {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.viewer == Viewer::Panel {
+            return self.panel(window, cx);
+        }
         // A short window scrolls the whole page; otherwise the app list does.
         let short = window.viewport_size().height <= px(680.);
         self.processes
@@ -319,22 +372,18 @@ impl Render for StatusPage {
         if !short {
             page = page.fill();
         }
-        let Some(live) = &self.live else {
+        let problems = self.problems();
+        let Some(readings) = self.readings(&problems) else {
             let waiting = waiting(cx);
-            return page.child(content.child(waiting).child(self.processes.clone()));
+            return page
+                .child(content.child(waiting).child(self.processes.clone()))
+                .into_any_element();
         };
-        let up = live.uptime_seconds.filter(|up| *up > 0);
+        let up = readings.live.uptime_seconds.filter(|up| *up > 0);
         if let Some(up) = up {
             let duration = uptime(up, cx);
             page = page.meta(t_with(cx, "status.uptime", &[("duration", &duration)]));
         }
-        let storage = self.storage.as_ref();
-        let problems: Vec<Problem> = storage
-            .map_or(&[][..], |storage| &storage.problems)
-            .iter()
-            .chain(&live.problems)
-            .cloned()
-            .collect();
         let spoken = problems.split_first().map(|(first, others)| {
             let mut spoken = problem_text(first, true, cx).to_string();
             if !others.is_empty() {
@@ -348,21 +397,15 @@ impl Render for StatusPage {
             }
             sr_status(spoken)
         });
-        let readings = Readings {
-            live,
-            disk: storage.map_or(&Reading::Measuring, |storage| &storage.disk),
-            battery: storage.and_then(|storage| storage.battery.as_ref()),
-            problems: &problems,
-            peaks: self.peaks,
-            history: &self.history,
-        };
         let cards = cards(&readings, window, cx);
-        page.action(self.live_chip(cx)).child(
-            content
-                .children(spoken)
-                .child(cards)
-                .child(self.processes.clone()),
-        )
+        page.action(self.live_chip(cx))
+            .child(
+                content
+                    .children(spoken)
+                    .child(cards)
+                    .child(self.processes.clone()),
+            )
+            .into_any_element()
     }
 }
 

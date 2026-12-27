@@ -81,15 +81,18 @@ pub fn hide(cx: &mut App) -> bool {
     true
 }
 
+/// The screen under the pointer, or the primary one.
+pub fn pointer_display(cx: &App) -> Option<Rc<dyn PlatformDisplay>> {
+    cx.displays()
+        .into_iter()
+        .find(|display| holds_pointer(display.as_ref(), cx))
+        .or_else(|| cx.primary_display())
+}
+
 /// The screen under the pointer, the panel's corner in the upper part of it,
 /// and the tallest it may grow there.
 fn placement(cx: &App) -> (Option<Rc<dyn PlatformDisplay>>, Point<Pixels>, Pixels) {
-    let display = cx
-        .displays()
-        .into_iter()
-        .find(|display| holds_pointer(display.as_ref(), cx))
-        .or_else(|| cx.primary_display());
-    let Some(display) = display else {
+    let Some(display) = pointer_display(cx) else {
         return (None, point(px(0.), px(0.)), MAX_HEIGHT);
     };
     let (origin, max) = place(display.visible_bounds());

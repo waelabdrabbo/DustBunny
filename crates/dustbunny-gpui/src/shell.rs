@@ -18,7 +18,7 @@ use crate::menus::{
 };
 use crate::page::PageFrame;
 use crate::router::Route;
-use crate::services::Event;
+use crate::services::{Event, system_status::Viewer};
 use crate::state::{Geometry, UiState};
 use crate::store::{Go, scan_failure_key, settings, store};
 use crate::theme::{
@@ -27,6 +27,7 @@ use crate::theme::{
 };
 use dustbunny_core::scan::ScanStatus;
 use dustbunny_core::settings::Theme as ThemeSetting;
+use dustbunny_core::system_status::ProcessEntry;
 use gpui::{
     Action, AnyElement, AnyView, App, Context, Div, Entity, ExternalPaths, FocusHandle, FontWeight,
     IntoElement, MouseButton, ParentElement, Pixels, Render, Role, ScrollHandle, SharedString,
@@ -205,6 +206,21 @@ impl Shell {
 
     pub fn navigate(&mut self, route: Route, cx: &mut Context<Self>) {
         self.open(Place::Page(route), cx);
+    }
+
+    /// Opens an app's dialog on the System status page, which must be the one
+    /// navigated to.
+    pub fn show_process(
+        &mut self,
+        entry: ProcessEntry,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        self.page(window, cx);
+        let screen = self.screen.clone().map(AnyView::downcast::<StatusPage>);
+        if let Some(Ok(page)) = screen {
+            page.update(cx, |page, cx| page.show_process(entry, window, cx));
+        }
     }
 
     fn open(&mut self, place: Place, cx: &mut Context<Self>) {
@@ -652,7 +668,9 @@ impl Shell {
                 Place::Page(Route::Apps) => cx.new(|cx| AppsPage::new(window, cx)).into(),
                 Place::Page(Route::Runtimes) => cx.new(|cx| RuntimesPage::new(window, cx)).into(),
                 Place::Page(Route::Debloat) => cx.new(|cx| DebloatPage::new(window, cx)).into(),
-                Place::Page(Route::Status) => cx.new(|cx| StatusPage::new(window, cx)).into(),
+                Place::Page(Route::Status) => cx
+                    .new(|cx| StatusPage::new(Viewer::Page, window, cx))
+                    .into(),
                 Place::Scan { id, tab } => {
                     let (id, tab) = (id.clone(), tab.clone());
                     cx.new(|cx| ScanPage::new(id, tab.as_deref(), window, cx))

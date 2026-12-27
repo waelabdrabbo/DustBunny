@@ -10,8 +10,6 @@ use gpui::{
 };
 use gpui_base::{LogicalStyledExt as _, motion::transition};
 
-const HEIGHT: f32 = 36.;
-
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Tone {
     Accent,
@@ -51,7 +49,7 @@ fn strip(id: &'static str, label: SharedString, level: Option<f32>, cx: &App) ->
         .items_center()
         .w_full()
         .min_w_0()
-        .h(px(HEIGHT))
+        .h_full()
         .when_some(level, |this, level| {
             this.role(Role::Meter)
                 .aria_label(label)
@@ -191,18 +189,18 @@ pub fn parts_bar(
 }
 
 /// Points along the strip for a run of readings; one reading draws level.
-fn curve(values: &[f32], max: f32, width: f32) -> Vec<(f32, f32)> {
+fn curve(values: &[f32], max: f32, (width, height): (f32, f32)) -> Vec<(f32, f32)> {
     const PAD: f32 = 3.;
     let flat = [values.first().copied().unwrap_or_default(); 2];
     let values = if values.len() < 2 { &flat } else { values };
     let step = width / (values.len() - 1) as f32;
-    let height = |value: f32| {
+    let y = |value: f32| {
         let share = if max > 0. { unit(value / max) } else { 0. };
-        HEIGHT - PAD - share * (HEIGHT - PAD * 2.)
+        height - PAD - share * (height - PAD * 2.)
     };
     let points = values.iter().enumerate();
     points
-        .map(|(index, value)| (index as f32 * step, height(*value)))
+        .map(|(index, value)| (index as f32 * step, y(*value)))
         .collect()
 }
 
@@ -232,20 +230,20 @@ pub fn wave(
     let drawing = canvas(
         |_, _, _| (),
         move |bounds: Bounds<Pixels>, (), window, _| {
-            let width = f32::from(bounds.size.width);
-            let points = curve(&series, max, width);
-            let mut area = PathBuilder::fill();
-            trace(&mut area, &points, bounds.origin);
-            area.line_to(bounds.bottom_right());
-            area.line_to(bounds.bottom_left());
-            area.close();
-            if let Ok(area) = area.build() {
+            let area = (f32::from(bounds.size.width), f32::from(bounds.size.height));
+            let points = curve(&series, max, area);
+            let mut fill = PathBuilder::fill();
+            trace(&mut fill, &points, bounds.origin);
+            fill.line_to(bounds.bottom_right());
+            fill.line_to(bounds.bottom_left());
+            fill.close();
+            if let Ok(fill) = fill.build() {
                 let shade = linear_gradient(
                     180.,
                     linear_color_stop(ink.alpha(0.26), 0.),
                     linear_color_stop(ink.alpha(0.02), 1.),
                 );
-                window.paint_path(area, shade);
+                window.paint_path(fill, shade);
             }
             let mut line = PathBuilder::stroke(px(1.75));
             trace(&mut line, &points, bounds.origin);
@@ -254,7 +252,7 @@ pub fn wave(
             }
             if !second.is_empty() {
                 let mut line = PathBuilder::stroke(px(1.25)).dash_array(&[px(3.), px(3.)]);
-                trace(&mut line, &curve(&second, max, width), bounds.origin);
+                trace(&mut line, &curve(&second, max, area), bounds.origin);
                 if let Ok(line) = line.build() {
                     window.paint_path(line, second_ink);
                 }
@@ -318,8 +316,15 @@ pub fn fan_bars(
                 })
         })
         .collect();
-    strip("fan-bars", label, level, cx)
-        .child(div().w_full().flex().flex_col().gap(px(6.)).children(rows))
+    strip("fan-bars", label, level, cx).child(
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .justify_around()
+            .line_height(relative(1.))
+            .children(rows),
+    )
 }
 
 /// How close a fan runs to its limit, when the limit is known.
@@ -334,11 +339,11 @@ mod tests {
 
     #[test]
     fn a_wave_stays_inside_its_strip() {
-        let points = curve(&[0., 5., 20.], 10., 100.);
-        assert_eq!(points[0], (0., HEIGHT - 3.));
+        let points = curve(&[0., 5., 20.], 10., (100., 36.));
+        assert_eq!(points[0], (0., 33.));
         assert_eq!(points[2], (100., 3.));
-        assert_eq!(curve(&[1.], 1., 50.).len(), 2);
-        assert_eq!(curve(&[1.], 0., 50.)[0].1, HEIGHT - 3.);
+        assert_eq!(curve(&[1.], 1., (50., 36.)).len(), 2);
+        assert_eq!(curve(&[1.], 0., (50., 36.))[0].1, 33.);
     }
 
     #[test]

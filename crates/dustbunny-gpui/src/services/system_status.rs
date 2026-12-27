@@ -8,13 +8,32 @@ use super::{ApiResult, app_icon};
 use dustbunny_core::system_status::{LiveSampler, LiveStatus, StorageSampler, StorageStatus};
 use std::collections::HashMap;
 use std::path::Path;
-use std::sync::{Mutex, PoisonError, TryLockError};
+use std::sync::{LazyLock, Mutex, PoisonError, TryLockError};
 
 #[derive(Default)]
 pub struct SystemStatusState {
     live: Mutex<LiveSampler>,
+    /// The tray panel's own, so that it and the page can both be open: a sampler
+    /// starts its rates over whenever the session changes.
+    panel: LazyLock<Mutex<LiveSampler>>,
     storage: Mutex<StorageSampler>,
     icons: Mutex<HashMap<String, Option<String>>>,
+}
+
+/// Who asks for a live sample.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Viewer {
+    Page,
+    Panel,
+}
+
+impl SystemStatusState {
+    fn sampler(&self, viewer: Viewer) -> &Mutex<LiveSampler> {
+        match viewer {
+            Viewer::Page => &self.live,
+            Viewer::Panel => &self.panel,
+        }
+    }
 }
 
 const ICON_PIXELS: u32 = 48;
@@ -29,8 +48,13 @@ fn with_sampler<S, T>(sampler: &Mutex<S>, sample: impl FnOnce(&mut S) -> T) -> O
     }
 }
 
-pub fn live(state: &AppState, session: &str, on_screen: bool) -> Option<LiveStatus> {
-    with_sampler(&state.system_status.live, |sampler| {
+pub fn live(
+    state: &AppState,
+    viewer: Viewer,
+    session: &str,
+    on_screen: bool,
+) -> Option<LiveStatus> {
+    with_sampler(state.system_status.sampler(viewer), |sampler| {
         if on_screen {
             Some(sampler.sample(session))
         } else {
@@ -42,10 +66,10 @@ pub fn live(state: &AppState, session: &str, on_screen: bool) -> Option<LiveStat
 
 /// The page closed or went out of sight, so its sensors close too. Unlike a
 /// sample this waits for one in progress, which would otherwise keep them open.
-pub fn release(state: &AppState, session: &str) {
+pub fn release(state: &AppState, viewer: Viewer, session: &str) {
     state
         .system_status
-        .live
+        .sampler(viewer)
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
         .release(session);

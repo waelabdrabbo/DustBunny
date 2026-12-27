@@ -111,6 +111,10 @@ pub enum Event {
     /// What the tray should show, or that it should go.
     Tray(Option<MenuContent>),
     TrayAction(TrayAction),
+    /// The tray icon was pressed, or let go.
+    TrayClick {
+        pressed: bool,
+    },
     ToggleQuickSearch,
     UpdateProgress(UpdateProgress),
     /// The app was launched again, with this command line.

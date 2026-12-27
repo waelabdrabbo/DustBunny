@@ -8,18 +8,25 @@ use crate::i18n::{t, t_count, t_with};
 use crate::menus::Navigate;
 use crate::page::content_width;
 use crate::router::Route;
-use crate::theme::{FS_BODY, FS_META, FS_READ, FS_TITLE, RADIUS_MD, RADIUS_SM, tokens, ui_font};
+use crate::theme::{
+    FS_BODY, FS_HEADING, FS_META, FS_MICRO, FS_READ, FS_TITLE, RADIUS_MD, RADIUS_SM, tokens,
+    ui_font,
+};
 use dustbunny_core::system_status::{
     BatteryState, BatteryStatus, ConnectionKind, DiskSpace, LiveStatus, MemoryPressure, MemoryUse,
     Problem, ProcessorUse, Reading,
 };
 use gpui::{
     Anchor, AnyElement, App, Div, ElementId, FontWeight, InteractiveElement, Interactivity,
-    IntoElement, ParentElement as _, Role, SharedString, StyleRefinement, Styled, Window, div,
-    prelude::*, px, relative,
+    IntoElement, ParentElement as _, Pixels, Role, SharedString, StyleRefinement, Styled, Window,
+    div, prelude::*, px, relative,
 };
 use gpui_base::LogicalStyledExt as _;
 use gpui_component::{Selectable, popover::Popover};
+
+const STRIP: Pixels = px(36.);
+const COMPACT_STRIP: Pixels = px(22.);
+const PANEL_GAP: Pixels = px(6.);
 
 type Rows = Vec<(SharedString, SharedString)>;
 
@@ -113,20 +120,32 @@ impl Card {
         }
     }
 
-    fn draw(self, _window: &mut Window, cx: &mut App) -> AnyElement {
+    fn draw(self, compact: bool, cx: &App) -> AnyElement {
         let colors = tokens(cx).clone();
         let measuring = self.state == State::Measuring;
         let ready = self.state == State::Ready;
+        let (badge_height, badge_pad, badge_text) = if compact {
+            (px(18.), px(5.), FS_MICRO)
+        } else {
+            (px(22.), px(8.), FS_META)
+        };
+        let caption = self.caption.filter(|_| ready);
+        // Beside a drawing the panel leaves the caption to the badge's details.
+        let (beside, below) = if compact {
+            (caption.filter(|_| self.drawing.is_none()), None)
+        } else {
+            (None, caption)
+        };
         let badge = self.badge.filter(|_| ready).map(|text| {
             let pill = |this: Div| {
                 this.flex()
                     .flex_none()
                     .items_center()
-                    .h(px(22.))
-                    .px(px(8.))
+                    .h(badge_height)
+                    .px(badge_pad)
                     .rounded(PILL)
                     .bg(colors.control_bg)
-                    .text_size(FS_META)
+                    .text_size(badge_text)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(colors.text_soft)
             };
@@ -140,11 +159,11 @@ impl Card {
                     .flex()
                     .flex_none()
                     .items_center()
-                    .h(px(22.))
-                    .px(px(8.))
+                    .h(badge_height)
+                    .px(badge_pad)
                     .rounded(PILL)
                     .bg(colors.control_bg)
-                    .text_size(FS_META)
+                    .text_size(badge_text)
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(colors.text_soft)
                     .cursor_pointer()
@@ -194,53 +213,61 @@ impl Card {
             .line_height(relative(1.2))
             .map(|this| match self.state {
                 State::Ready => this
-                    .text_size(FS_TITLE)
+                    .text_size(if compact { FS_HEADING } else { FS_TITLE })
                     .font_weight(FontWeight::SEMIBOLD)
                     .child(self.figure)
                     .children(self.figure_note.map(|note| {
                         div()
-                            .text_size(FS_BODY)
+                            .text_size(if compact { FS_META } else { FS_BODY })
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(colors.muted)
                             .relative()
-                            .top(px(-2.6))
+                            .top(px(if compact { -1. } else { -2.6 }))
                             .child(note)
                     })),
-                State::Measuring => this.child(skeleton(px(96.).into(), 24., cx)),
+                State::Measuring => this.child(skeleton(
+                    px(96.).into(),
+                    if compact { 18. } else { 24. },
+                    cx,
+                )),
                 State::Unavailable => this
-                    .text_size(FS_READ)
+                    .text_size(if compact { FS_META } else { FS_READ })
                     .font_weight(FontWeight::MEDIUM)
                     .text_color(colors.muted)
                     .child(t(cx, "status.unavailable")),
             });
-        frame(cx)
+        frame(compact, cx)
             .id(self.id)
             .role(Role::Region)
             .aria_label(self.title.clone())
             .child(
                 div()
                     .flex_row_dir(cx)
-                    .flex_wrap()
+                    .when(!compact, |this| this.flex_wrap())
                     .items_center()
                     .justify_between()
-                    .gap_x(px(8.))
+                    .gap_x(px(if compact { 4. } else { 8. }))
                     .gap_y(px(6.))
                     .min_w_0()
                     .child(
                         div()
                             .flex_row_dir(cx)
                             .items_center()
-                            .gap(px(8.))
+                            .gap(px(if compact { 4. } else { 8. }))
                             .min_w_0()
-                            .text_size(FS_BODY)
+                            .text_size(if compact { FS_MICRO } else { FS_BODY })
                             .font_weight(FontWeight::MEDIUM)
                             .text_color(colors.text_soft)
-                            .child(icon(self.icon, px(16.), colors.text_soft))
-                            .child(self.title),
+                            .child(icon(
+                                self.icon,
+                                px(if compact { 14. } else { 16. }),
+                                colors.text_soft,
+                            ))
+                            .child(div().min_w_0().truncate().child(self.title)),
                     )
                     .children(badge)
                     .when(measuring, |this| {
-                        this.child(skeleton(px(56.).into(), 22., cx))
+                        this.child(skeleton(px(56.).into(), badge_height.into(), cx))
                     }),
             )
             .child(
@@ -251,49 +278,69 @@ impl Card {
                     .justify_between()
                     .gap_x(px(4.))
                     .gap_y(px(6.))
-                    .min_h(px(30.))
+                    .min_h(px(if compact { 22. } else { 30. }))
                     .child(figure)
+                    .children(beside.map(|text| {
+                        div()
+                            .min_w_0()
+                            .text_size(FS_MICRO)
+                            .text_color(colors.muted)
+                            .child(text)
+                    }))
                     .children(self.aside.filter(|_| ready)),
             )
-            .children(self.drawing.filter(|_| ready))
-            .children(self.caption.filter(|_| ready).map(|text| {
+            .children(self.drawing.filter(|_| ready).map(|drawing| {
+                div()
+                    .w_full()
+                    .h(if compact { COMPACT_STRIP } else { STRIP })
+                    .child(drawing)
+            }))
+            .children(below.map(|text| {
                 div()
                     .mt_auto()
+                    .min_w_0()
                     .text_size(FS_META)
                     .text_color(colors.muted)
                     .child(text)
             }))
             .when(measuring, |this| {
-                this.child(waiting_strip(cx)).child(
-                    skeleton(relative(0.68).into(), 10., cx)
-                        .mt_auto()
-                        .mb(px(4.)),
-                )
+                this.child(waiting_strip(compact, cx))
+                    .when(!compact, |this| {
+                        this.child(
+                            skeleton(relative(0.68).into(), 10., cx)
+                                .mt_auto()
+                                .mb(px(4.)),
+                        )
+                    })
             })
             .into_any_element()
     }
 }
 
-fn frame(cx: &App) -> Div {
+fn frame(compact: bool, cx: &App) -> Div {
     let colors = tokens(cx);
     div()
         .w_full()
         .min_w_0()
-        .min_h(px(168.))
         .flex()
         .flex_col()
-        .gap(px(10.))
-        .p(px(16.))
+        .map(|this| {
+            if compact {
+                this.gap(px(4.)).p(px(8.))
+            } else {
+                this.min_h(px(168.)).gap(px(10.)).p(px(16.))
+            }
+        })
         .rounded(RADIUS_MD)
         .bg(colors.surface)
         .shadow(colors.shadow_card.clone())
 }
 
-fn waiting_strip(cx: &App) -> Div {
+fn waiting_strip(compact: bool, cx: &App) -> Div {
     div()
         .flex()
         .items_center()
-        .h(px(36.))
+        .h(if compact { COMPACT_STRIP } else { STRIP })
         .child(skeleton(relative(1.).into(), 10., cx))
 }
 
@@ -309,6 +356,29 @@ fn grid(cards: Vec<AnyElement>, cx: &App) -> Div {
     card_grid(columns, px(16.), cards, cx).flex_none()
 }
 
+/// The health card over pairs of the others; an odd one takes a whole row.
+fn stack(cards: Vec<Card>, cx: &App) -> Div {
+    let mut cards = cards.into_iter();
+    let mut rows: Vec<Vec<Card>> = cards.next().map(|first| vec![first]).into_iter().collect();
+    while let Some(first) = cards.next() {
+        rows.push([Some(first), cards.next()].into_iter().flatten().collect());
+    }
+    div()
+        .flex_none()
+        .flex()
+        .flex_col()
+        .gap(PANEL_GAP)
+        .children(rows.into_iter().map(|mut row| {
+            if let [alone] = row.as_mut_slice() {
+                alone.drawing = None;
+            }
+            div().flex_row_dir(cx).gap(PANEL_GAP).children(
+                row.into_iter()
+                    .map(|card| div().flex_1().min_w_0().flex().child(card.draw(true, cx))),
+            )
+        }))
+}
+
 /// The grid before the first reading, laid out as it will be.
 pub fn waiting(cx: &App) -> Div {
     const WIDTHS: [(f32, f32); 8] = [
@@ -322,7 +392,7 @@ pub fn waiting(cx: &App) -> Div {
         (0.3, 0.54),
     ];
     let cards = WIDTHS.map(|(title, caption)| {
-        frame(cx)
+        frame(false, cx)
             .child(
                 div()
                     .flex_row_dir(cx)
@@ -337,7 +407,7 @@ pub fn waiting(cx: &App) -> Div {
                 24.,
                 cx,
             )))
-            .child(waiting_strip(cx))
+            .child(waiting_strip(false, cx))
             .child(
                 skeleton(relative(caption).into(), 10., cx)
                     .mt_auto()
@@ -471,8 +541,40 @@ pub fn cards(from: &Readings, window: &mut Window, cx: &mut App) -> Div {
             .map(|reading| graphics(reading, from, cx)),
     );
     all.extend(fans(from, window, cx));
-    let all = all.into_iter().map(|card| card.draw(window, cx)).collect();
+    let all = all.into_iter().map(|card| card.draw(false, cx)).collect();
     grid(all, cx)
+}
+
+/// The same cards for the tray's narrow panel.
+pub fn panel_cards(from: &Readings, window: &mut Window, cx: &mut App) -> Div {
+    let mut all = vec![health(from, cx), processor(from, window, cx)];
+    all.extend(
+        from.live
+            .graphics
+            .as_ref()
+            .map(|reading| graphics(reading, from, cx)),
+    );
+    all.push(memory_card(from, window, cx));
+    all.push(disk(from, window, cx));
+    all.push(network(from, cx));
+    all.extend(fans(from, window, cx));
+    all.extend(from.battery.map(|reading| battery(reading, from, cx)));
+    stack(all, cx)
+}
+
+/// The panel before its first reading.
+pub fn panel_waiting(cx: &App) -> Div {
+    let card = |id, icon, key| Card::new(id, icon, t(cx, key), State::Measuring);
+    stack(
+        vec![
+            card("status-health", "heartbeat-duotone", "status.health"),
+            card("status-processor", "cpu-duotone", "status.processor"),
+            card("status-memory", "memory-duotone", "status.memory"),
+            card("status-disk", "hard-drive-duotone", "status.disk"),
+            card("status-network", "wifi-high-duotone", "status.network"),
+        ],
+        cx,
+    )
 }
 
 /// How well the machine is doing, from 100 down.

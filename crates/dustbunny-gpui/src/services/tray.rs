@@ -11,11 +11,12 @@ use dustbunny_core::volumes::VolumeInfo;
 use std::cell::RefCell;
 use std::sync::atomic::{AtomicBool, Ordering};
 use tray_icon::menu::{Menu, MenuEvent, MenuItem, PredefinedMenuItem};
-use tray_icon::{Icon, TrayIcon, TrayIconBuilder};
+use tray_icon::{Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent};
 
 /// What the tray menu asks of the app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TrayAction {
+    Overview,
     Open,
     ScanHome,
     Cleanup,
@@ -25,7 +26,8 @@ pub enum TrayAction {
 }
 
 impl TrayAction {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
+        Self::Overview,
         Self::Open,
         Self::ScanHome,
         Self::Cleanup,
@@ -36,6 +38,7 @@ impl TrayAction {
 
     fn id(self) -> &'static str {
         match self {
+            Self::Overview => "tray-overview",
             Self::Open => "tray-open",
             Self::ScanHome => "tray-scan-home",
             Self::Cleanup => "tray-open-cleanup",
@@ -47,6 +50,7 @@ impl TrayAction {
 
     fn label(self, labels: &Labels) -> &'static str {
         match self {
+            Self::Overview => labels.overview,
             Self::Open => labels.open,
             Self::ScanHome => labels.scan_home,
             Self::Cleanup => labels.cleanup,
@@ -128,6 +132,19 @@ pub fn apply(app: &Services, content: Option<&MenuContent>) {
 }
 
 fn build_tray(app: &Services, menu: Menu) -> Result<TrayIcon, String> {
+    let clicks = app.clone();
+    TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+        if let TrayIconEvent::Click {
+            button: MouseButton::Left,
+            button_state,
+            ..
+        } = event
+        {
+            clicks.emit(Event::TrayClick {
+                pressed: button_state == MouseButtonState::Down,
+            });
+        }
+    }));
     let app = app.clone();
     MenuEvent::set_event_handler(Some(move |event: MenuEvent| {
         let chosen = TrayAction::ALL
@@ -144,6 +161,7 @@ fn build_tray(app: &Services, menu: Menu) -> Result<TrayIcon, String> {
     let icon = Icon::from_rgba(image.into_raw(), width, height).map_err(|err| err.to_string())?;
     TrayIconBuilder::new()
         .with_menu(Box::new(menu))
+        .with_menu_on_left_click(false)
         .with_tooltip("DustBunny")
         .with_icon(icon)
         .with_icon_as_template(true)
@@ -181,6 +199,7 @@ enum Locale {
 }
 
 struct Labels {
+    overview: &'static str,
     open: &'static str,
     scan_home: &'static str,
     cleanup: &'static str,
@@ -204,6 +223,7 @@ impl Labels {
 }
 
 const EN: Labels = Labels {
+    overview: "System Overview",
     open: "Open DustBunny",
     scan_home: "Scan Home Folder",
     cleanup: "Smart Cleanup",
@@ -217,6 +237,7 @@ const EN: Labels = Labels {
 };
 
 const AR: Labels = Labels {
+    overview: "نظرة عامة على النظام",
     open: "فتح DustBunny",
     scan_home: "فحص مجلد المنزل",
     cleanup: "تنظيف ذكي",

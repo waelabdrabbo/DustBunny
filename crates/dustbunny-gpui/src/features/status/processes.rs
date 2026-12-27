@@ -22,7 +22,7 @@ use gpui_base::LogicalStyledExt as _;
 use gpui_component::input::{InputEvent, InputState};
 use gpui_component::scroll::ScrollableElement as _;
 
-const SHOWN: usize = 8;
+pub const SHOWN: usize = 8;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Rank {
