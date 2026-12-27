@@ -93,6 +93,12 @@ Prerequisites: Rust stable (edition 2024) and your platform's native build tools
 cargo run -p dustbunny-gpui       # desktop app
 ```
 
+To see interface edits in the running app, install the Dioxus CLI in the version `gpui` pins (`dioxus-cli` 0.7.10) and serve the launcher package:
+
+```bash
+dx serve --hot-patch --desktop -p dustbunny-dev --features hot-reload
+```
+
 CLI:
 
 ```bash

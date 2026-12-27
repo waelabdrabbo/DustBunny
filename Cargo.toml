@@ -2,6 +2,7 @@
 members = [
   "crates/dustbunny-core",
   "crates/dustbunny-cli",
+  "crates/dustbunny-dev",
   "crates/dustbunny-gpui",
   "crates/xtask",
 ]

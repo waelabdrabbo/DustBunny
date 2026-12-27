@@ -21,6 +21,7 @@
 
 - Rust: `cargo fmt --all`, `cargo clippy --workspace --all-targets -- -D warnings`, `cargo test --workspace`.
 - Desktop: `cargo run -p dustbunny-gpui`; `DUSTBUNNY_GALLERY=1` opens the component gallery.
+- Hot reload: `dx serve --hot-patch --desktop -p dustbunny-dev --features hot-reload`, with `dx` at the version `gpui` pins (0.7.10). `crates/dustbunny-dev` exists because `dx` only patches a library that lives in another package than its binary.
 - Text: `cargo test -p dustbunny-gpui i18n`.
 - Installer: `cargo xtask bundle --bundles app` (see `docs/releasing.md`).
 - CLI: `cargo run -p dustbunny-cli --bin dustbunny-cli -- <args>`.

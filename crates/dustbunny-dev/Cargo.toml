@@ -1,0 +1,16 @@
+[package]
+name = "dustbunny-dev"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+rust-version.workspace = true
+publish = false
+description = "Runs the desktop app under `dx serve` for hot reloading"
+
+[features]
+hot-reload = ["gpui/hot-reload"]
+
+[dependencies]
+dustbunny-gpui = { path = "../dustbunny-gpui" }
+gpui = "=0.3.0"
