@@ -322,12 +322,7 @@ impl Store {
         self.load_history(cx);
         self.load_running(cx);
         self.load_access(cx);
-        load(
-            self,
-            |store| &mut store.shared.health,
-            cx,
-            |app| volumes::disks_health(app),
-        );
+        self.load_health(cx);
         self.load_debloat(cx);
         self.load_apps(cx);
         self.load_runtimes(cx);
@@ -336,6 +331,16 @@ impl Store {
     /// Items are being removed, so quitting now would stop partway through.
     pub fn is_removing(&self) -> bool {
         self.removing > 0
+    }
+
+    /// Asks the drives again only once the last answer is five minutes old.
+    pub fn load_health(&mut self, cx: &mut Context<Self>) {
+        load(
+            self,
+            |store| &mut store.shared.health,
+            cx,
+            |app| volumes::disks_health(app),
+        );
     }
 
     pub fn load_volumes(&mut self, cx: &mut Context<Self>) {

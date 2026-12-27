@@ -15,14 +15,16 @@ use crate::format::uptime;
 use crate::i18n::{t, t_count, t_with};
 use crate::page::Page;
 use crate::services::system_status::{self, Viewer};
-use crate::store::services;
+use crate::store::{services, store};
 use crate::theme::{FS_MICRO, tokens};
 use cards::{Readings, cards, graphics_heat, problem_text, processor_heat, waiting};
+use dustbunny_core::disk_health::{DiskHealth, HealthStatus};
 use dustbunny_core::system_status::{
     LiveStatus, Problem, ProcessEntry, Reading, StorageStatus, TemperatureStatus,
 };
+use dustbunny_core::volumes::VolumeInfo;
 use gpui::{
-    AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, ScrollHandle,
+    App, AppContext as _, Context, Entity, IntoElement, ParentElement as _, Render, ScrollHandle,
     Subscription, Task, Window, div, prelude::*, px,
 };
 use gpui_base::LogicalStyledExt as _;
@@ -80,6 +82,23 @@ fn merge(old: LiveStatus, next: LiveStatus) -> LiveStatus {
         system_info: next.system_info,
         problems: next.problems,
     }
+}
+
+/// What the home drive says about itself, on a computer without a battery: a
+/// laptop's page is full.
+fn home_drive<'a>(
+    storage: &StorageStatus,
+    volumes: &[VolumeInfo],
+    drives: &'a [DiskHealth],
+) -> Option<&'a DiskHealth> {
+    if storage.battery.is_some() {
+        return None;
+    }
+    let home = &ready(&storage.disk)?.volume_id;
+    let disk = &volumes.iter().find(|volume| volume.id == *home)?.disk_id;
+    drives
+        .iter()
+        .find(|drive| drive.disk_id == *disk && drive.status != HealthStatus::Unavailable)
 }
 
 fn is_measuring(status: &LiveStatus) -> bool {
@@ -281,6 +300,10 @@ impl StatusPage {
         if first {
             self.push_battery();
         }
+        let battery = self.storage.as_ref().and_then(|it| it.battery.as_ref());
+        if battery.is_none() && self.viewer == Viewer::Page {
+            store(cx).update(cx, |store, cx| store.load_health(cx));
+        }
         cx.notify();
     }
 
@@ -319,12 +342,18 @@ impl StatusPage {
     }
 
     /// `None` before the first sample.
-    fn readings<'a>(&'a self, problems: &'a [Problem]) -> Option<Readings<'a>> {
+    fn readings<'a>(&'a self, problems: &'a [Problem], cx: &App) -> Option<Readings<'a>> {
         let storage = self.storage.as_ref();
+        let shared = &store(cx).read(cx).shared;
+        let drive = storage
+            .zip(shared.volumes.data.as_ref())
+            .zip(shared.health.data.as_ref())
+            .and_then(|((storage, volumes), drives)| home_drive(storage, volumes, drives));
         Some(Readings {
             live: self.live.as_ref()?,
             disk: storage.map_or(&Reading::Measuring, |storage| &storage.disk),
             battery: storage.and_then(|storage| storage.battery.as_ref()),
+            drive: drive.cloned(),
             problems,
             peaks: self.peaks,
             history: &self.history,
@@ -384,7 +413,7 @@ impl Render for StatusPage {
             page = page.fill();
         }
         let problems = self.problems();
-        let Some(readings) = self.readings(&problems) else {
+        let Some(readings) = self.readings(&problems, cx) else {
             let waiting = waiting(cx);
             return page
                 .child(content.child(waiting).child(self.processes.clone()))
@@ -423,6 +452,7 @@ impl Render for StatusPage {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use dustbunny_core::system_status::DiskSpace;
 
     #[test]
     fn a_figure_stays_while_its_rate_starts_over() {
@@ -436,6 +466,49 @@ mod tests {
             Reading::Unavailable
         );
         assert_eq!(keep_some(Some(old), None), None);
+    }
+
+    #[test]
+    fn only_a_computer_without_a_battery_shows_its_home_drive() {
+        let volume = |id: &str, disk: &str| -> VolumeInfo {
+            serde_json::from_value(serde_json::json!({
+                "id": id, "name": id, "mount": "/", "file_system": "apfs",
+                "total_bytes": 2, "available_bytes": 1, "used_bytes": 1,
+                "removable": false, "network": false, "read_only": false,
+                "kind": "ssd", "is_home": false, "disk_id": disk,
+            }))
+            .unwrap()
+        };
+        let drive = |id: &str, status| DiskHealth {
+            status,
+            ..DiskHealth::unavailable(id, "", String::new())
+        };
+        let volumes = [volume("usb", "disk4"), volume("home", "disk0")];
+        let sound = [
+            drive("disk4", HealthStatus::Failing),
+            drive("disk0", HealthStatus::Verified),
+        ];
+        let mut storage = StorageStatus {
+            disk: Reading::Ready {
+                value: DiskSpace {
+                    volume_id: "home".into(),
+                    name: "home".into(),
+                    mount: "/".into(),
+                    file_system: "apfs".into(),
+                    kind: "ssd".into(),
+                    available_bytes: 1,
+                    total_bytes: 2,
+                    purgeable_bytes: None,
+                },
+            },
+            battery: None,
+            problems: Vec::new(),
+        };
+        assert_eq!(home_drive(&storage, &volumes, &sound), Some(&sound[1]));
+        let silent = [drive("disk0", HealthStatus::Unavailable)];
+        assert_eq!(home_drive(&storage, &volumes, &silent), None);
+        storage.battery = Some(Reading::Unavailable);
+        assert_eq!(home_drive(&storage, &volumes, &sound), None);
     }
 
     #[test]

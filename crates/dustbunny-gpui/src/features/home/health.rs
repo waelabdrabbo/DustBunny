@@ -15,7 +15,7 @@ use gpui::{
 use gpui_base::LogicalStyledExt as _;
 use gpui_component::WindowExt as _;
 
-fn status_label(status: HealthStatus, cx: &App) -> SharedString {
+pub fn status_label(status: HealthStatus, cx: &App) -> SharedString {
     t(
         cx,
         match status {
@@ -90,56 +90,54 @@ pub fn chip(
     )
 }
 
+/// The figures the disk gave, leaving out what it did not.
+pub fn stats(health: &DiskHealth, cx: &App) -> Vec<Stat> {
+    let stat = |label: &str, value: SharedString| Stat {
+        label: t(cx, label),
+        value,
+        ..Stat::default()
+    };
+    [
+        temperature(health, cx).map(|value| stat("home.healthTempLabel", value)),
+        health.wear_used_pct.map(|wear| {
+            let value = t_with(
+                cx,
+                "home.healthWearValue",
+                &[("percent", &wear.to_string())],
+            );
+            stat("home.healthWearLabel", value)
+        }),
+        health.available_spare_pct.map(|spare| {
+            stat(
+                "home.healthSpareLabel",
+                percent(f64::from(spare) / 100., 0).into(),
+            )
+        }),
+        health
+            .data_written_bytes
+            .filter(|written| *written > 0)
+            .map(|written| stat("home.healthWrittenLabel", bytes(written).into())),
+        health.power_on_hours.map(|hours| {
+            let value = t_with(cx, "home.healthHoursValue", &[("hours", &count(hours))]);
+            stat("home.healthHoursLabel", value)
+        }),
+        (!health.disk_id.is_empty())
+            .then(|| stat("home.healthDeviceLabel", ltr(&health.disk_id).into())),
+        (!health.checked_at.is_empty()).then(|| {
+            stat(
+                "home.healthCheckedLabel",
+                ago_of(&health.checked_at, cx).into(),
+            )
+        }),
+    ]
+    .into_iter()
+    .flatten()
+    .collect()
+}
+
 struct HealthReport {
     health: DiskHealth,
     disk: SharedString,
-}
-
-impl HealthReport {
-    fn stats(&self, cx: &App) -> Vec<Stat> {
-        let health = &self.health;
-        let stat = |label: &str, value: SharedString| Stat {
-            label: t(cx, label),
-            value,
-            ..Stat::default()
-        };
-        [
-            temperature(health, cx).map(|value| stat("home.healthTempLabel", value)),
-            health.wear_used_pct.map(|wear| {
-                let value = t_with(
-                    cx,
-                    "home.healthWearValue",
-                    &[("percent", &wear.to_string())],
-                );
-                stat("home.healthWearLabel", value)
-            }),
-            health.available_spare_pct.map(|spare| {
-                stat(
-                    "home.healthSpareLabel",
-                    percent(f64::from(spare) / 100., 0).into(),
-                )
-            }),
-            health
-                .data_written_bytes
-                .filter(|written| *written > 0)
-                .map(|written| stat("home.healthWrittenLabel", bytes(written).into())),
-            health.power_on_hours.map(|hours| {
-                let value = t_with(cx, "home.healthHoursValue", &[("hours", &count(hours))]);
-                stat("home.healthHoursLabel", value)
-            }),
-            (!health.disk_id.is_empty())
-                .then(|| stat("home.healthDeviceLabel", ltr(&health.disk_id).into())),
-            (!health.checked_at.is_empty()).then(|| {
-                stat(
-                    "home.healthCheckedLabel",
-                    ago_of(&health.checked_at, cx).into(),
-                )
-            }),
-        ]
-        .into_iter()
-        .flatten()
-        .collect()
-    }
 }
 
 impl Modal for HealthReport {
@@ -182,7 +180,7 @@ impl Render for HealthReport {
                             .title(Some(status_label(status, cx)))
                             .body(Some(t(cx, body))),
                     )
-                    .child(stat_list(self.stats(cx), StatLayout::Rows, cx)),
+                    .child(stat_list(stats(&self.health, cx), StatLayout::Rows, cx)),
             )
             .child(
                 dialog_actions(cx).child(

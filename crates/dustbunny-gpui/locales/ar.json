@@ -2193,6 +2193,7 @@
     "network": "نشاط الشبكة",
     "networkCaption": "التنزيل · الرفع {{rate}}",
     "diskActivity": "نشاط القرص",
+    "driveHealth": "صحة محرك الأقراص",
     "diskActivityCaption": "القراءة · الكتابة {{rate}}",
     "battery": "البطارية",
     "batteryState": {

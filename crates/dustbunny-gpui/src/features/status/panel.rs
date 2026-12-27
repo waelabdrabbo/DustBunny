@@ -260,7 +260,7 @@ impl StatusPage {
     /// The page's cards and top processes, sized for the panel.
     pub(super) fn panel(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let problems = self.problems();
-        let cards = match self.readings(&problems) {
+        let cards = match self.readings(&problems, cx) {
             Some(readings) => panel_cards(&readings, window, cx),
             None => panel_waiting(cx),
         };
