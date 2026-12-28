@@ -91,7 +91,7 @@ pub fn celsius(degrees: f32) -> String {
 
 /// The two largest units of a running time, e.g. "5 days, 7 hours".
 pub fn uptime(seconds: u64, cx: &App) -> String {
-    running(seconds, *cx.global::<Locale>())
+    crate::i18n::line(running(seconds, *cx.global::<Locale>()))
 }
 
 fn running(seconds: u64, locale: Locale) -> String {
@@ -165,7 +165,7 @@ fn written(epoch: i64, en: &str, ar: &str, cx: &App) -> String {
             let pattern = ar
                 .replace("{month}", MONTHS_AR[time.month0() as usize])
                 .replace("{half}", half);
-            time.format(&pattern).to_string()
+            crate::i18n::line(time.format(&pattern).to_string())
         }
     }
 }

@@ -66,7 +66,7 @@ type Texts = BTreeMap<String, String>;
 
 /// The catalog without the direction marks added on load.
 fn texts(table: &Table) -> Texts {
-    let text = |value: &str| value.trim_start_matches('\u{200f}').to_owned();
+    let text = |value: &str| value.replace(['\u{200f}', '\u{202a}', '\u{202b}', '\u{202c}'], "");
     table
         .iter()
         .map(|(key, value)| (key.clone(), text(value)))

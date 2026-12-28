@@ -5,7 +5,7 @@ use super::{History, Peaks, ready};
 use crate::components::{Button, PILL, card_grid, icon, skeleton};
 use crate::features::home::health;
 use crate::format::{bytes, celsius, count, ltr, memory, percent, rate, uptime};
-use crate::i18n::{t, t_count, t_with};
+use crate::i18n::{line, t, t_count, t_with};
 use crate::menus::Navigate;
 use crate::page::content_width;
 use crate::router::Route;
@@ -1360,7 +1360,7 @@ fn fans(from: &Readings, window: &mut Window, cx: &mut App) -> Option<Card> {
         .map(|(fan, name)| {
             let shown = speed(fan.rpm, cx);
             let shown = match fan.max_rpm.filter(|max| *max > 0) {
-                Some(max) => format!("{shown} / {}", count(max.into())).into(),
+                Some(max) => line(format!("{shown} / {}", count(max.into()))).into(),
                 None => shown,
             };
             (name.clone(), shown)

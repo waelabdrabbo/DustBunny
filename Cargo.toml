@@ -55,3 +55,5 @@ opt-level = 1
 # shortcut: a copy of 0.3.0 that differs only in the sign of a glyph's y offset in `layout_line`, drop it once a release places combining marks above their letters on macOS
 [patch.crates-io]
 gpui_platform_apple = { path = "vendor/gpui_platform_apple" }
+# shortcut: a copy of 0.3.0 that differs only in how `text_system/line_layout.rs` wraps right-to-left text, drop it once a release fills wrapped rows in reading order
+gpui = { path = "vendor/gpui" }
