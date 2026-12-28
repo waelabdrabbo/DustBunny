@@ -103,17 +103,21 @@ fn rtl_first(text: String) -> String {
 }
 
 /// DirectWrite skips isolates and starts every line left to right, so on
-/// Windows Arabic text asks for its order with embeddings. The mark after each
-/// figure keeps two figures in a row from reading as one.
+/// Windows Arabic text asks for its order with embeddings. The marks around
+/// each figure keep it from joining a figure or a name beside it.
 fn embedded(text: String) -> String {
-    let plain = |letter| is_arabic(letter) || letter == ' ';
-    if !cfg!(windows) || !text.contains(is_arabic) || text.chars().all(plain) {
+    if !cfg!(windows) || !text.contains(is_arabic) {
         return text;
     }
     let text = text
-        .replace('\u{2066}', "\u{202a}")
+        .replace('\u{2066}', "\u{200f}\u{202a}")
         .replace('\u{2069}', "\u{202c}\u{200f}");
     format!("\u{202b}{text}\u{202c}")
+}
+
+/// The text without the marks that order it, to compare what a person typed.
+pub fn unmarked(text: &str) -> &str {
+    text.trim_start_matches(['\u{200f}', '\u{202a}', '\u{202b}', '\u{2066}'])
 }
 
 /// A line in the direction of its language, however it starts.
@@ -259,15 +263,12 @@ mod tests {
         assert!(!EN["home.freeOf"].contains('\u{200f}'));
     }
 
-    /// A line as it is drawn from left to right, each Arabic word as "ع".
+    /// Glyphs as they are drawn from left to right, each Arabic word as "ع".
     #[cfg(windows)]
-    fn drawn(fonts: &dyn gpui::PlatformTextSystem, text: &str) -> String {
-        let font_id = fonts.font_id(&gpui::font("Segoe UI")).unwrap();
-        let len = text.len();
-        let line = fonts.layout_line(text, gpui::px(16.), &[gpui::FontRun { len, font_id }]);
+    fn drawn<'a>(text: &str, glyphs: impl Iterator<Item = &'a gpui::ShapedGlyph>) -> String {
         let mut seen = std::collections::HashSet::new();
         let mut out = String::new();
-        for glyph in line.runs.iter().flat_map(|run| run.glyphs.iter()) {
+        for glyph in glyphs {
             if !seen.insert(glyph.index) {
                 continue;
             }
@@ -284,13 +285,88 @@ mod tests {
         out
     }
 
+    /// Fails if the patched `gpui` is no longer in use.
+    #[cfg(windows)]
+    #[test]
+    fn wrapped_arabic_fills_its_rows_in_reading_order() {
+        use gpui::{TextRun, TextSystem, WindowTextSystem, px};
+
+        let fonts = gpui_platform::current_platform(false).text_system();
+        let fonts = WindowTextSystem::new(std::sync::Arc::new(TextSystem::new(fonts)));
+        let rows = |text: &str, width: f32| {
+            let run = TextRun {
+                len: text.len(),
+                font: gpui::font("Segoe UI"),
+                color: gpui::black(),
+                background_color: None,
+                underline: None,
+                strikethrough: None,
+            };
+            let text = SharedString::from(text.to_owned());
+            let lines = fonts
+                .shape_text(text, px(16.), &[run], Some(px(width)), None)
+                .unwrap();
+            let [line] = lines.as_slice() else {
+                panic!("one paragraph");
+            };
+            let mut rows = vec![Vec::new()];
+            let mut starts = Vec::new();
+            for (run_ix, run) in line.runs().iter().enumerate() {
+                for (glyph_ix, glyph) in run.glyphs.iter().enumerate() {
+                    if line
+                        .wrap_boundaries()
+                        .contains(&gpui::WrapBoundary { run_ix, glyph_ix })
+                    {
+                        rows.push(Vec::new());
+                        starts.push(glyph.position.x);
+                    }
+                    rows.last_mut().unwrap().push(glyph.clone());
+                }
+            }
+            starts.insert(0, px(0.));
+            starts.push(line.unwrapped_layout.width);
+            for row in starts.windows(2) {
+                assert!(row[1] - row[0] <= px(width), "{starts:?} in {width}");
+            }
+            rows
+        };
+
+        let sentence = "افحص مجلدًا لترى ما يشغل المساحة ثم احذف ما لا تحتاج إليه";
+        let mixed = "يعرض DustBunny ما يشغل \u{2066}12.3 GB\u{2069} على القرص ثم يحذف ما لا تحتاج";
+        for text in [sentence.to_owned(), line(mixed.to_owned())] {
+            let rows = rows(&text, 140.);
+            assert!(rows.len() > 2, "{text}");
+            let words = |row: &Vec<gpui::ShapedGlyph>| {
+                let ink = row.iter().map(|glyph| glyph.index);
+                let ink = ink.filter(|ix| text[*ix..].starts_with(char::is_alphanumeric));
+                (ink.clone().min().unwrap(), ink.max().unwrap())
+            };
+            for pair in rows.windows(2) {
+                assert!(words(&pair[0]).1 < words(&pair[1]).0, "{text}");
+            }
+        }
+
+        let cores = format!("{} أنوية", crate::format::count(8));
+        let text = joined(&["AMD Ryzen 7 9800X3D 8-Core Processor", &cores]);
+        let rows: Vec<_> = rows(&text, 230.)
+            .iter()
+            .map(|row| drawn(&text, row.iter()).trim().to_owned())
+            .collect();
+        assert_eq!(rows, ["AMD Ryzen 7 9800X3D 8-Core", "ع 8 · Processor"]);
+    }
+
     #[cfg(windows)]
     #[gpui::test]
     fn arabic_lines_are_drawn_from_right_to_left(cx: &mut TestAppContext) {
         use crate::format::{bytes, ltr, memory, rate, uptime};
 
         let fonts = gpui_platform::current_platform(false).text_system();
-        let drawn = |text: &str| drawn(&*fonts, text);
+        let font_id = fonts.font_id(&gpui::font("Segoe UI")).unwrap();
+        let drawn = |text: &str| {
+            let len = text.len();
+            let line = fonts.layout_line(text, gpui::px(16.), &[gpui::FontRun { len, font_id }]);
+            drawn(text, line.runs.iter().flat_map(|run| run.glyphs.iter()))
+        };
         cx.update(|cx| {
             set_locale(Some("ar"), cx);
             let (used, total) = (memory(12_595 << 20), memory(32_358 << 20));
@@ -323,6 +399,11 @@ mod tests {
             ] {
                 assert_eq!(drawn(&text), order, "{text:?}");
             }
+            let mut cut = t(cx, "nav.scan").trim_end_matches('\u{202c}').to_owned();
+            assert!(unmarked(&cut).starts_with(is_arabic));
+            cut.push('…');
+            assert_eq!(drawn(&cut), "…ع");
+
             set_locale(Some("en"), cx);
             let memory_used = t_with(cx, "status.memoryUsed", &amounts);
             assert_eq!(memory_used, format!("{used} of {total} used"));

@@ -95,9 +95,10 @@ impl ListNav {
         prefix.push_str(&typed.to_lowercase());
         // One letter steps on from this row; more keep a row that still fits.
         let start = current + usize::from(prefix.chars().count() == 1);
-        let found = (0..total)
-            .map(|step| (start + step) % total)
-            .find(|index| name(*index).to_lowercase().starts_with(&prefix));
+        let found = (0..total).map(|step| (start + step) % total).find(|index| {
+            let name = name(*index).to_lowercase();
+            crate::i18n::unmarked(&name).starts_with(&prefix)
+        });
         self.typed = Some((prefix, now));
         found
     }

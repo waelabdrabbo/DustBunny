@@ -370,6 +370,118 @@ impl LineLayout {
         (left, right)
     }
 
+    /// Wraps a line that holds right-to-left text, whose glyphs are not in the order it is
+    /// read. Rows are filled in reading order and the glyphs are regrouped by row, each row
+    /// keeping its visual order. Returns `None` when the glyphs already follow the text.
+    fn wrap_in_reading_order(
+        &self,
+        text: &str,
+        wrap_width: Pixels,
+        max_lines: Option<usize>,
+    ) -> Option<(LineLayout, SmallVec<[WrapBoundary; 1]>)> {
+        let glyphs = || {
+            self.runs
+                .iter()
+                .flat_map(|run| run.glyphs.iter().map(move |glyph| (run.font_id, glyph)))
+        };
+        if self.width <= wrap_width || glyphs().map(|(_, glyph)| glyph.index).is_sorted() {
+            return None;
+        }
+
+        let ends = glyphs()
+            .skip(1)
+            .map(|(_, glyph)| glyph.position.x)
+            .chain([self.width]);
+        let mut advances: Vec<Pixels> = glyphs()
+            .zip(ends)
+            .map(|((_, glyph), end)| end - glyph.position.x)
+            .collect();
+        let mut clusters: Vec<(usize, Pixels)> = glyphs()
+            .zip(&advances)
+            .map(|((_, glyph), advance)| (glyph.index, *advance))
+            .collect();
+        clusters.sort_by_key(|(index, _)| *index);
+        clusters.dedup_by(|(index, advance), (kept_index, kept_advance)| {
+            let same = index == kept_index;
+            if same {
+                *kept_advance += *advance;
+            }
+            same
+        });
+
+        let breaks: FxHashSet<usize> = LineWrapper::break_indices(text).collect();
+        let is_space = |index: usize| text[index..].starts_with(' ');
+        let mut row_starts = vec![0];
+        // The last place the row can break, and the widths of the row up to there and up to here.
+        let mut candidate = None;
+        let mut row_width = px(0.);
+        for &(index, advance) in &clusters {
+            if max_lines.is_some_and(|max| row_starts.len() >= max.max(1)) {
+                break;
+            }
+            if breaks.contains(&index) && row_width > px(0.) {
+                candidate = Some((index, row_width));
+            }
+            if !is_space(index) && row_width > px(0.) && row_width + advance > wrap_width {
+                let (start, width) = candidate.take().unwrap_or((index, row_width));
+                row_starts.push(start);
+                row_width -= width;
+            }
+            row_width += advance;
+        }
+
+        let row_of = |index: usize| row_starts.partition_point(|start| *start <= index) - 1;
+        // Spaces at a break take no room, wherever the row's direction places them.
+        for row_end in &row_starts[1..] {
+            let ink = text[..*row_end].trim_end_matches(' ').len();
+            for ((_, glyph), advance) in glyphs().zip(&mut advances) {
+                if (ink..*row_end).contains(&glyph.index) {
+                    *advance = px(0.);
+                }
+            }
+        }
+
+        let mut runs: Vec<ShapedRun> = Vec::new();
+        let mut wrap_boundaries = SmallVec::new();
+        let mut x = px(0.);
+        for row in 0..row_starts.len() {
+            let mut starts_row = row > 0;
+            for ((font_id, glyph), advance) in glyphs().zip(&advances) {
+                if row_of(glyph.index) != row {
+                    continue;
+                }
+                if runs.last().is_none_or(|run| run.font_id != font_id) {
+                    runs.push(ShapedRun {
+                        font_id,
+                        glyphs: ShapedGlyphs::default(),
+                    });
+                }
+                let run_ix = runs.len() - 1;
+                let glyphs = &mut runs[run_ix].glyphs;
+                if std::mem::take(&mut starts_row) {
+                    wrap_boundaries.push(WrapBoundary {
+                        run_ix,
+                        glyph_ix: glyphs.len(),
+                    });
+                }
+                let mut glyph = glyph.clone();
+                glyph.position.x = x;
+                glyphs.push(glyph);
+                x += *advance;
+            }
+        }
+
+        let layout = LineLayout {
+            font_size: self.font_size,
+            width: x,
+            ascent: self.ascent,
+            descent: self.descent,
+            runs,
+            len: self.len,
+        };
+        Some((layout, wrap_boundaries))
+    }
+
     fn compute_wrap_boundaries(
         &self,
         text: &str,
@@ -836,15 +948,21 @@ impl LineLayoutCache {
             drop(state);
             let text = SharedString::from(text);
             let unwrapped_layout = self.layout_line::<&SharedString>(&text, font_size, runs, None);
-            let wrap_boundaries = if let Some(wrap_width) = wrap_width {
-                unwrapped_layout.compute_wrap_boundaries(
-                    text.as_ref(),
-                    wrap_width,
-                    max_lines,
-                    &mut self.wrap_scratch.borrow_mut(),
-                )
-            } else {
-                SmallVec::new()
+            let reordered = wrap_width.and_then(|wrap_width| {
+                unwrapped_layout.wrap_in_reading_order(text.as_ref(), wrap_width, max_lines)
+            });
+            let (unwrapped_layout, wrap_boundaries) = match (reordered, wrap_width) {
+                (Some((layout, wrap_boundaries)), _) => (Arc::new(layout), wrap_boundaries),
+                (None, Some(wrap_width)) => {
+                    let wrap_boundaries = unwrapped_layout.compute_wrap_boundaries(
+                        text.as_ref(),
+                        wrap_width,
+                        max_lines,
+                        &mut self.wrap_scratch.borrow_mut(),
+                    );
+                    (unwrapped_layout, wrap_boundaries)
+                }
+                (None, None) => (unwrapped_layout, SmallVec::new()),
             };
             let layout = Arc::new(WrappedLineLayout {
                 unwrapped_layout,
