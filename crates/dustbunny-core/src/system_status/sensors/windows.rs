@@ -1,6 +1,7 @@
+use super::hardware_monitor::{HardwareMonitor, with_monitor_fans};
 use super::{
-    BatteryState, BatteryStatus, Probe, SensorReadings, found_fans, plausible_celsius,
-    plausible_fan,
+    BatteryState, BatteryStatus, Probe, SensorReadings, found_fans, on_graphics_card,
+    plausible_celsius, plausible_fan,
 };
 use std::collections::HashMap;
 use std::ffi::c_void;
@@ -305,12 +306,15 @@ impl Drop for Nvml {
 }
 
 /// Processor temperature has no source here: Windows only exposes it to kernel
-/// drivers, and its thermal zones are not the processor.
+/// drivers, and its thermal zones are not the processor. The fans on the main
+/// board are out of reach for the same reason, so LibreHardwareMonitor reports
+/// them while it runs.
 #[derive(Default)]
 pub struct PlatformSensors {
     engines: Option<EngineCounter>,
     nvml: Option<Nvml>,
     nvml_tried: bool,
+    monitor: HardwareMonitor,
 }
 
 impl PlatformSensors {
@@ -353,6 +357,10 @@ impl PlatformSensors {
         } else {
             d3d_fans
         };
+        let fans = with_monitor_fans(
+            fans.into_iter().map(on_graphics_card).collect(),
+            self.monitor.fans(),
+        );
         SensorReadings {
             graphics: self
                 .engines

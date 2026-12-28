@@ -15,7 +15,7 @@ use crate::format::uptime;
 use crate::i18n::{t, t_count, t_with};
 use crate::page::Page;
 use crate::services::system_status::{self, Viewer};
-use crate::store::{services, store};
+use crate::store::{Loaded, services, store};
 use crate::theme::{FS_MICRO, tokens};
 use cards::{Readings, cards, graphics_heat, problem_text, processor_heat, waiting};
 use dustbunny_core::disk_health::{DiskHealth, HealthStatus};
@@ -86,19 +86,27 @@ fn merge(old: LiveStatus, next: LiveStatus) -> LiveStatus {
 
 /// What the home drive says about itself, on a computer without a battery: a
 /// laptop's page is full.
-fn home_drive<'a>(
+fn home_drive(
     storage: &StorageStatus,
-    volumes: &[VolumeInfo],
-    drives: &'a [DiskHealth],
-) -> Option<&'a DiskHealth> {
-    if storage.battery.is_some() {
+    volumes: &Loaded<Vec<VolumeInfo>>,
+    drives: &Loaded<Vec<DiskHealth>>,
+) -> Option<Reading<DiskHealth>> {
+    if storage.battery.is_some() || matches!(storage.disk, Reading::Unavailable) {
         return None;
     }
+    if matches!(storage.disk, Reading::Measuring) || volumes.is_waiting() || drives.is_waiting() {
+        return Some(Reading::Measuring);
+    }
     let home = &ready(&storage.disk)?.volume_id;
+    let volumes = volumes.data.as_ref()?;
     let disk = &volumes.iter().find(|volume| volume.id == *home)?.disk_id;
+    let drives = drives.data.as_ref()?;
     drives
         .iter()
         .find(|drive| drive.disk_id == *disk && drive.status != HealthStatus::Unavailable)
+        .map(|drive| Reading::Ready {
+            value: drive.clone(),
+        })
 }
 
 fn is_measuring(status: &LiveStatus) -> bool {
@@ -344,16 +352,16 @@ impl StatusPage {
     /// `None` before the first sample.
     fn readings<'a>(&'a self, problems: &'a [Problem], cx: &App) -> Option<Readings<'a>> {
         let storage = self.storage.as_ref();
-        let shared = &store(cx).read(cx).shared;
+        let store = store(cx).read(cx);
+        let shared = &store.shared;
         let drive = storage
-            .zip(shared.volumes.data.as_ref())
-            .zip(shared.health.data.as_ref())
-            .and_then(|((storage, volumes), drives)| home_drive(storage, volumes, drives));
+            .filter(|_| store.settings.disk_health_enabled)
+            .and_then(|storage| home_drive(storage, &shared.volumes, &shared.health));
         Some(Readings {
             live: self.live.as_ref()?,
             disk: storage.map_or(&Reading::Measuring, |storage| &storage.disk),
             battery: storage.and_then(|storage| storage.battery.as_ref()),
-            drive: drive.cloned(),
+            drive,
             problems,
             peaks: self.peaks,
             history: &self.history,
@@ -483,11 +491,17 @@ mod tests {
             status,
             ..DiskHealth::unavailable(id, "", String::new())
         };
-        let volumes = [volume("usb", "disk4"), volume("home", "disk0")];
-        let sound = [
+        fn loaded<T>(data: T) -> Loaded<T> {
+            let mut loaded = Loaded::default();
+            loaded.put(data);
+            loaded
+        }
+        let volumes = loaded(vec![volume("usb", "disk4"), volume("home", "disk0")]);
+        let verified = drive("disk0", HealthStatus::Verified);
+        let sound = loaded(vec![
             drive("disk4", HealthStatus::Failing),
-            drive("disk0", HealthStatus::Verified),
-        ];
+            verified.clone(),
+        ]);
         let mut storage = StorageStatus {
             disk: Reading::Ready {
                 value: DiskSpace {
@@ -504,11 +518,16 @@ mod tests {
             battery: None,
             problems: Vec::new(),
         };
-        assert_eq!(home_drive(&storage, &volumes, &sound), Some(&sound[1]));
-        let silent = [drive("disk0", HealthStatus::Unavailable)];
+        let shown = Some(Reading::Ready { value: verified });
+        assert_eq!(home_drive(&storage, &volumes, &sound), shown);
+        let waits = Some(Reading::Measuring);
+        assert_eq!(home_drive(&storage, &volumes, &Loaded::default()), waits);
+        assert_eq!(home_drive(&storage, &Loaded::default(), &sound), waits);
+        let silent = loaded(vec![drive("disk0", HealthStatus::Unavailable)]);
         assert_eq!(home_drive(&storage, &volumes, &silent), None);
         storage.battery = Some(Reading::Unavailable);
         assert_eq!(home_drive(&storage, &volumes, &sound), None);
+        assert_eq!(home_drive(&storage, &volumes, &Loaded::default()), None);
     }
 
     #[test]

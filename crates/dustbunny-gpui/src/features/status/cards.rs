@@ -15,8 +15,8 @@ use crate::theme::{
 };
 use dustbunny_core::disk_health::{DiskHealth, HealthStatus};
 use dustbunny_core::system_status::{
-    BatteryState, BatteryStatus, ConnectionKind, DiskSpace, LiveStatus, MemoryPressure, MemoryUse,
-    Problem, ProcessorUse, Reading,
+    BatteryState, BatteryStatus, ConnectionKind, DiskSpace, FanSpeed, LiveStatus, MemoryPressure,
+    MemoryUse, Problem, ProcessorUse, Reading,
 };
 use gpui::{
     Anchor, AnyElement, App, Div, ElementId, FontWeight, InteractiveElement, Interactivity,
@@ -525,7 +525,7 @@ pub struct Readings<'a> {
     pub disk: &'a Reading<DiskSpace>,
     pub battery: Option<&'a Reading<BatteryStatus>>,
     /// The home drive, on a computer without a battery.
-    pub drive: Option<DiskHealth>,
+    pub drive: Option<Reading<DiskHealth>>,
     pub problems: &'a [Problem],
     pub peaks: Peaks,
     pub history: &'a History,
@@ -1018,14 +1018,17 @@ fn disk_activity(from: &Readings, cx: &App) -> Option<Card> {
     Some(card)
 }
 
-fn drive_health(drive: &DiskHealth, window: &mut Window, cx: &mut App) -> Card {
+fn drive_health(reading: &Reading<DiskHealth>, window: &mut Window, cx: &mut App) -> Card {
     let title = t(cx, "status.driveHealth");
     let mut card = Card::new(
         "status-drive-health",
         "hard-drive-duotone",
         title.clone(),
-        State::Ready,
+        reading.into(),
     );
+    let Some(drive) = ready(reading) else {
+        return card;
+    };
     let sound = drive.status == HealthStatus::Verified;
     card.details = health::stats(drive, cx)
         .into_iter()
@@ -1035,21 +1038,31 @@ fn drive_health(drive: &DiskHealth, window: &mut Window, cx: &mut App) -> Card {
         || t(cx, "status.details"),
         |degrees| celsius(degrees.into()).into(),
     ));
-    card.figure = health::status_label(drive.status, cx);
-    let hint = if sound {
-        "home.healthVerifiedHint"
-    } else {
-        "home.healthBackupHint"
+    let status = health::status_label(drive.status, cx);
+    let left = drive.wear_used_pct.map(|wear| 100u8.saturating_sub(wear));
+    let life = left.map(|left| {
+        t_with(
+            cx,
+            "status.driveLifeLeft",
+            &[("percent", &left.to_string())],
+        )
+    });
+    let written = drive
+        .data_written_bytes
+        .filter(|written| *written > 0)
+        .map(|written| t_with(cx, "status.driveWritten", &[("size", &bytes(written))]));
+    (card.figure, card.caption) = match (sound, life) {
+        (true, Some(life)) => (life, joined([Some(status), written])),
+        (true, None) => (
+            status,
+            joined([Some(t(cx, "home.healthVerifiedHint")), written]),
+        ),
+        (false, life) => (status, joined([Some(t(cx, "home.healthBackupHint")), life])),
     };
-    let wear = drive.wear_used_pct;
-    card.caption = joined([
-        Some(t(cx, hint)),
-        wear.map(|wear| t_with(cx, "home.healthWear", &[("percent", &wear.to_string())])),
-    ]);
-    card.drawing = wear.map(|wear| {
-        let wear = f32::from(wear) / 100.;
-        let parts = [(wear, Tone::warns(!sound))];
-        parts_bar("drive-wear", wear, title, &parts, window, cx).into_any_element()
+    card.drawing = left.map(|left| {
+        let left = f32::from(left) / 100.;
+        let parts = [(left, Tone::warns(!sound))];
+        parts_bar("drive-life", left, title, &parts, window, cx).into_any_element()
     });
     card
 }
@@ -1299,9 +1312,39 @@ fn graphics(reading: &Reading<f32>, from: &Readings, cx: &App) -> Card {
     card
 }
 
+/// A name for each fan, numbered apart from those of the graphics card where
+/// its source gives none.
+fn fan_names(fans: &[FanSpeed], cx: &App) -> Vec<SharedString> {
+    let mut seen = [0u64; 2];
+    fans.iter()
+        .map(|fan| {
+            let seen = &mut seen[usize::from(fan.on_graphics_card)];
+            *seen += 1;
+            let key = if fan.on_graphics_card {
+                "status.detailGraphicsFanIndex"
+            } else {
+                "status.detailFanIndex"
+            };
+            fan.name.as_ref().map_or_else(
+                || t_with(cx, key, &[("index", &count(*seen))]),
+                |name| ltr(name).into(),
+            )
+        })
+        .collect()
+}
+
 fn fans(from: &Readings, window: &mut Window, cx: &mut App) -> Option<Card> {
     let reading = from.live.fans.as_ref()?;
-    let title = t(cx, "status.fans");
+    let only_graphics = ready(reading)
+        .is_some_and(|fans| !fans.is_empty() && fans.iter().all(|fan| fan.on_graphics_card));
+    let title = t(
+        cx,
+        if only_graphics {
+            "status.graphicsFans"
+        } else {
+            "status.fans"
+        },
+    );
     let mut card = Card::new("status-fans", "fan-duotone", title.clone(), reading.into());
     let Some(fans) = ready(reading) else {
         return Some(card);
@@ -1310,38 +1353,36 @@ fn fans(from: &Readings, window: &mut Window, cx: &mut App) -> Option<Card> {
         let speed = count(rpm.into());
         t_with(cx, "status.rpm", &[("speed", &speed)])
     };
+    let names = fan_names(fans, cx);
     card.details = fans
         .iter()
-        .enumerate()
-        .map(|(index, fan)| {
-            let name = count(index as u64 + 1);
+        .zip(&names)
+        .map(|(fan, name)| {
             let shown = speed(fan.rpm, cx);
             let shown = match fan.max_rpm.filter(|max| *max > 0) {
                 Some(max) => format!("{shown} / {}", count(max.into())).into(),
                 None => shown,
             };
-            (
-                t_with(cx, "status.detailFanIndex", &[("index", &name)]),
-                shown,
-            )
+            (name.clone(), shown)
         })
         .collect();
     let total = fans.len() as u64;
     let formatted = count(total);
     let counted = |key: &str, cx: &App| t_count(cx, key, total, &[("formatted", &formatted)]);
-    let fastest = fans.iter().max_by_key(|fan| fan.rpm);
-    let top = fastest.map_or(0, |fan| fan.rpm);
+    let fastest = fans.iter().zip(&names).max_by_key(|(fan, _)| fan.rpm);
+    let top = fastest.map_or(0, |(fan, _)| fan.rpm);
+    let heat = graphics_heat(from.live).filter(|_| only_graphics);
     card.badge = Some(counted("status.fanCountBadge", cx));
     card.figure = speed(top, cx);
-    card.caption = Some(counted(
-        if top == 0 {
-            "status.fansStopped"
-        } else {
-            "status.fansFastest"
-        },
-        cx,
-    ));
-    let level = fastest.and_then(fan_share);
+    card.caption = Some(match (top, heat, fastest) {
+        (0, Some(heat), _) => t_with(cx, "status.fansResting", &[("temperature", &celsius(heat))]),
+        (0, None, _) => counted("status.fansStopped", cx),
+        (_, _, Some((fan, name))) if fan.name.is_some() && total > 1 => {
+            t_with(cx, "status.fansFastestNamed", &[("name", name)])
+        }
+        _ => counted("status.fansFastest", cx),
+    });
+    let level = fastest.and_then(|(fan, _)| fan_share(fan));
     card.drawing = Some(fan_bars(fans, level, title, window, cx).into_any_element());
     Some(card)
 }

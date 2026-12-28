@@ -19,6 +19,9 @@ use windows as platform;
 mod linux;
 #[cfg(target_os = "linux")]
 use linux as platform;
+#[cfg(any(windows, test))]
+#[cfg_attr(not(windows), allow(dead_code))]
+mod hardware_monitor;
 #[cfg(any(target_os = "linux", all(test, unix)))]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 mod nvml;
@@ -73,8 +76,11 @@ pub struct BatteryStatus {
     pub time_remaining_minutes: Option<u32>,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct FanSpeed {
+    /// What the source calls the fan, such as "CPU Fan".
+    pub name: Option<String>,
+    pub on_graphics_card: bool,
     /// Zero is a real reading: the fan is stopped.
     pub rpm: u32,
     pub max_rpm: Option<u32>,
@@ -145,9 +151,19 @@ fn plausible_celsius(value: f32) -> Option<f32> {
 #[cfg_attr(not(any(unix, windows)), allow(dead_code))]
 fn plausible_fan(rpm: u32, max_rpm: Option<u32>) -> Option<FanSpeed> {
     (rpm <= MAX_PLAUSIBLE_RPM).then_some(FanSpeed {
+        name: None,
+        on_graphics_card: false,
         rpm,
         max_rpm: max_rpm.filter(|max| *max > 0 && *max <= MAX_PLAUSIBLE_RPM),
     })
+}
+
+#[cfg_attr(not(any(target_os = "linux", windows)), allow(dead_code))]
+fn on_graphics_card(fan: FanSpeed) -> FanSpeed {
+    FanSpeed {
+        on_graphics_card: true,
+        ..fan
+    }
 }
 
 #[cfg_attr(not(any(unix, windows)), allow(dead_code))]

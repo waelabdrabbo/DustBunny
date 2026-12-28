@@ -98,26 +98,21 @@ pub fn pillars(
         }))
 }
 
-/// A bar per processor core.
-pub fn core_bars(
-    cores: &[f32],
-    usage: f32,
-    label: SharedString,
-    busy: bool,
+/// An upright bar per level.
+fn columns(
+    id: &'static str,
+    levels: &[(f32, Tone)],
     window: &mut Window,
     cx: &mut App,
-) -> Stateful<Div> {
+) -> Vec<Div> {
     let colors = tokens(cx).clone();
-    let whole = [usage];
-    let cores = if cores.is_empty() { &whole } else { cores };
-    let bars: Vec<_> = cores
+    levels
         .iter()
         .enumerate()
-        .map(|(index, usage)| {
-            let level = unit(*usage);
+        .map(|(index, (level, tone))| {
             let height = transition(
-                gpui::ElementId::from(("core", index)),
-                level.max(0.06),
+                gpui::ElementId::from((id, index)),
+                unit(*level).max(0.06),
                 ease(MOTION_BASE),
                 window,
                 cx,
@@ -137,10 +132,28 @@ pub fn core_bars(
                         .w_full()
                         .h(relative(height))
                         .rounded(px(3.))
-                        .bg(Tone::warns(busy || level >= 0.9).color(&colors)),
+                        .bg(tone.color(&colors)),
                 )
         })
+        .collect()
+}
+
+/// A bar per processor core.
+pub fn core_bars(
+    cores: &[f32],
+    usage: f32,
+    label: SharedString,
+    busy: bool,
+    window: &mut Window,
+    cx: &mut App,
+) -> Stateful<Div> {
+    let whole = [usage];
+    let cores = if cores.is_empty() { &whole } else { cores };
+    let levels: Vec<_> = cores
+        .iter()
+        .map(|usage| (*usage, Tone::warns(busy || unit(*usage) >= 0.9)))
         .collect();
+    let bars = columns("core", &levels, window, cx);
     strip("core-bars", label, Some(usage), cx)
         .gap(px(3.))
         .children(bars)
@@ -262,7 +275,8 @@ pub fn wave(
     strip(id, label, level, cx).child(drawing.size_full())
 }
 
-/// A bar for each of the first two fans, with its own speed when there are two.
+/// A bar for each fan: lying, with its own speed, for up to two, and upright
+/// for more.
 pub fn fan_bars(
     fans: &[FanSpeed],
     level: Option<f32>,
@@ -271,12 +285,21 @@ pub fn fan_bars(
     cx: &mut App,
 ) -> Stateful<Div> {
     let colors = tokens(cx).clone();
-    let shown = &fans[..fans.len().min(2)];
-    let rows: Vec<_> = shown
+    let shares = fan_levels(fans);
+    if fans.len() > 2 {
+        let levels: Vec<_> = shares
+            .into_iter()
+            .map(|share| (share, Tone::Accent))
+            .collect();
+        return strip("fan-bars", label, level, cx)
+            .gap(px(3.))
+            .children(columns("fan", &levels, window, cx));
+    }
+    let rows: Vec<_> = fans
         .iter()
+        .zip(shares)
         .enumerate()
-        .map(|(index, fan)| {
-            let share = fan_share(fan).unwrap_or_default();
+        .map(|(index, (fan, share))| {
             let width = transition(
                 gpui::ElementId::from(("fan", index)),
                 share,
@@ -305,7 +328,7 @@ pub fn fan_bars(
                                 .bg(colors.accent),
                         ),
                 )
-                .when(shown.len() > 1, |this| {
+                .when(fans.len() > 1, |this| {
                     this.child(
                         div()
                             .flex_none()
@@ -325,6 +348,18 @@ pub fn fan_bars(
             .line_height(relative(1.))
             .children(rows),
     )
+}
+
+/// Each fan against its own limit, or all of them against the fastest one when
+/// a limit is missing.
+fn fan_levels(fans: &[FanSpeed]) -> Vec<f32> {
+    if let Some(shares) = fans.iter().map(fan_share).collect() {
+        return shares;
+    }
+    let top = fans.iter().map(|fan| fan.rpm).max().unwrap_or(0).max(1);
+    fans.iter()
+        .map(|fan| unit(fan.rpm as f32 / top as f32))
+        .collect()
 }
 
 /// How close a fan runs to its limit, when the limit is known.
@@ -348,8 +383,19 @@ mod tests {
 
     #[test]
     fn a_stopped_fan_still_has_a_level() {
-        let fan = |rpm, max_rpm| FanSpeed { rpm, max_rpm };
+        let fan = |rpm, max_rpm| FanSpeed {
+            name: None,
+            on_graphics_card: false,
+            rpm,
+            max_rpm,
+        };
         assert_eq!(fan_share(&fan(0, Some(6000))), Some(0.));
         assert_eq!(fan_share(&fan(900, None)), None);
+
+        let limited = [fan(500, Some(1000)), fan(500, Some(2000))];
+        assert_eq!(fan_levels(&limited), [0.5, 0.25]);
+        let mixed = [fan(1000, None), fan(500, Some(2000)), fan(0, None)];
+        assert_eq!(fan_levels(&mixed), [1., 0.5, 0.]);
+        assert_eq!(fan_levels(&[fan(0, None)]), [0.]);
     }
 }

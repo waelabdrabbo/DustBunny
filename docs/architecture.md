@@ -64,6 +64,10 @@ The global search shortcut summons a floating panel rather than the main window.
 
 Each reading is `measuring`, `ready`, or `unavailable`. Core cards always show; a hardware card is absent, and hidden, when its sensor was missing at the start of the visit, and a later failure reads `unavailable` in place. Low disk space uses the alert threshold in `low_disk.rs`; a busy processor or low memory must last 30 s before it is reported.
 
+Windows keeps the fans on the main board behind a kernel driver and administrator rights, so `sensors/hardware_monitor.rs` asks LibreHardwareMonitor instead: a `GET` of `/data.json` at `127.0.0.1:8085`, that app's default address, with each sample. It answers only while the app runs with its web server on and without a password. No answer is asked for again after 10 s. Connectors that never saw a fan turn are left out, and graphics card fans still come from the card's own driver.
+
+On Windows `disk_health.rs` reads an NVMe drive's own health log through `IOCTL_STORAGE_QUERY_PROPERTY`, on a handle opened for no access, which a standard user may do. `Get-PhysicalDisk` still gives its verdict, and the worse of the two counts. Its reliability counters need administrator rights, so other drives only report that verdict.
+
 | Reading               | macOS                                         | Windows                             | Linux                     |
 | --------------------- | --------------------------------------------- | ----------------------------------- | ------------------------- |
 | Battery               | IOKit power sources                           | `GetSystemPowerStatus`              | `/sys/class/power_supply` |
@@ -71,7 +75,7 @@ Each reading is `measuring`, `ready`, or `unavailable`. Core cards always show; 
 | Graphics use          | `IOAccelerator` statistics (undocumented)     | PDH `GPU Engine` counters           | `gpu_busy_percent`, NVML  |
 | Processor temperature | HID sensors through `sysinfo` (undocumented)  | None without a kernel driver        | `hwmon`                   |
 | Graphics temperature  | HID sensors where the chip names them         | `D3DKMT_ADAPTER_PERFDATA`           | `hwmon`, NVML             |
-| Fans                  | `AppleSMC`, read commands only (undocumented) | `D3DKMT_ADAPTER_PERFDATA` (GPU fan) | `hwmon`                   |
+| Fans                  | `AppleSMC`, read commands only (undocumented) | NVML or `D3DKMT_ADAPTER_PERFDATA` (GPU), LibreHardwareMonitor (the rest) | `hwmon`                   |
 
 ## Dev & AI runtimes
 

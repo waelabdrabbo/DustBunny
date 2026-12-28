@@ -1,6 +1,6 @@
 use super::nvml::Nvml;
 use super::sysfs::{Card, CardReadings, IdleCards, Sysfs};
-use super::{BatteryStatus, SensorReadings, found_fans, plausible_celsius};
+use super::{BatteryStatus, SensorReadings, found_fans, on_graphics_card, plausible_celsius};
 use std::time::Instant;
 
 pub struct PlatformSensors {
@@ -70,7 +70,7 @@ impl PlatformSensors {
         for card in readings {
             usage = highest(usage, card.usage);
             temperature = highest(temperature, card.temperature);
-            fans.extend(card.fans);
+            fans.extend(card.fans.into_iter().map(on_graphics_card));
         }
         SensorReadings {
             graphics: usage.into(),

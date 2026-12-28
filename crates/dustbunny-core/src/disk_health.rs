@@ -613,6 +613,135 @@ fn probe_single_disk(disk_id: &str, checked_at: &str) -> DiskHealth {
 }
 
 #[cfg(target_os = "windows")]
+mod windows_nvme {
+    use super::{DiskHealth, parse_nvme_smart_log};
+    use std::fs::OpenOptions;
+    use std::os::windows::fs::OpenOptionsExt as _;
+    use std::os::windows::io::AsRawHandle as _;
+    use windows_sys::Win32::Storage::FileSystem::{FILE_SHARE_READ, FILE_SHARE_WRITE};
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    use windows_sys::Win32::System::Ioctl::{
+        IOCTL_STORAGE_QUERY_PROPERTY, NVMeDataTypeLogPage, ProtocolTypeNvme,
+        STORAGE_PROTOCOL_DATA_DESCRIPTOR, STORAGE_PROTOCOL_SPECIFIC_DATA,
+        StorageDeviceProtocolSpecificProperty,
+    };
+
+    const HEALTH_LOG: u32 = 0x02;
+    const LOG_BYTES: usize = 512;
+    /// Asking for no access is what lets a standard user open the disk.
+    const NO_ACCESS: u32 = 0;
+    /// Where `ProtocolSpecificData` starts, after two `u32` fields in both the
+    /// query and the descriptor that answers it.
+    const DATA_AT: usize = 8;
+    const LOG_AT: usize = DATA_AT + size_of::<STORAGE_PROTOCOL_SPECIFIC_DATA>();
+    const WORDS: usize = (LOG_AT + LOG_BYTES) / size_of::<u32>();
+
+    pub(super) fn try_read_nvme_smart(
+        number: &str,
+        disk_id: &str,
+        checked_at: &str,
+    ) -> Option<DiskHealth> {
+        let log = health_log(number)?;
+        parse_nvme_smart_log(&log, disk_id, "nvme", checked_at)
+    }
+
+    fn health_log(number: &str) -> Option<[u8; LOG_BYTES]> {
+        const { assert!(size_of::<STORAGE_PROTOCOL_DATA_DESCRIPTOR>() == LOG_AT) };
+        let disk = OpenOptions::new()
+            .access_mode(NO_ACCESS)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE)
+            .open(format!(r"\\.\PhysicalDrive{number}"))
+            .ok()?;
+        let mut buffer = [0u32; WORDS];
+        buffer[0] = StorageDeviceProtocolSpecificProperty as u32;
+        buffer[2] = ProtocolTypeNvme as u32;
+        buffer[3] = NVMeDataTypeLogPage as u32;
+        buffer[4] = HEALTH_LOG;
+        buffer[6] = size_of::<STORAGE_PROTOCOL_SPECIFIC_DATA>() as u32;
+        buffer[7] = LOG_BYTES as u32;
+        let size = size_of_val(&buffer) as u32;
+        let mut returned = 0;
+        // SAFETY: the disk is open, and the buffer is both the query and the
+        // room for its answer, `size` bytes long.
+        let answered = unsafe {
+            DeviceIoControl(
+                disk.as_raw_handle(),
+                IOCTL_STORAGE_QUERY_PROPERTY,
+                buffer.as_ptr().cast(),
+                size,
+                buffer.as_mut_ptr().cast(),
+                size,
+                &raw mut returned,
+                std::ptr::null_mut(),
+            )
+        };
+        if answered == 0 {
+            return None;
+        }
+        let bytes: Vec<u8> = buffer
+            .iter()
+            .flat_map(|word| word.to_ne_bytes())
+            .take(returned as usize)
+            .collect();
+        log_in(&bytes)
+    }
+
+    fn log_in(answer: &[u8]) -> Option<[u8; LOG_BYTES]> {
+        let word = |index: usize| {
+            let at = index * size_of::<u32>();
+            let bytes = answer.get(at..at + size_of::<u32>())?;
+            Some(u32::from_ne_bytes(bytes.try_into().ok()?) as usize)
+        };
+        let (offset, length) = (word(6)?, word(7)?);
+        if length < LOG_BYTES {
+            return None;
+        }
+        let start = DATA_AT.checked_add(offset)?;
+        answer
+            .get(start..start.checked_add(LOG_BYTES)?)?
+            .try_into()
+            .ok()
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn the_log_is_found_only_when_all_of_it_came_back() {
+            let mut answer = vec![0u8; LOG_AT + LOG_BYTES];
+            answer[24..28].copy_from_slice(&40u32.to_ne_bytes());
+            answer[28..32].copy_from_slice(&512u32.to_ne_bytes());
+            answer[LOG_AT + 3] = 100;
+            assert_eq!(log_in(&answer).unwrap()[3], 100);
+            assert_eq!(log_in(&answer[..LOG_AT + 100]), None);
+            answer[28..32].copy_from_slice(&0u32.to_ne_bytes());
+            assert_eq!(log_in(&answer), None);
+        }
+    }
+}
+
+/// Adds the drive's own figures to what Windows says about it, keeping the
+/// worse of the two verdicts.
+#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+fn with_nvme_log(windows: DiskHealth, log: Option<DiskHealth>) -> DiskHealth {
+    let Some(mut log) = log else {
+        return windows;
+    };
+    match windows.status {
+        HealthStatus::Failing => {
+            log.status = HealthStatus::Failing;
+            log.critical_warning = true;
+        }
+        HealthStatus::Warning if log.status == HealthStatus::Verified => {
+            log.status = HealthStatus::Warning;
+        }
+        _ => {}
+    }
+    log
+}
+
+#[cfg(target_os = "windows")]
 fn probe_single_disk(disk_id: &str, checked_at: &str) -> DiskHealth {
     let digits: String = disk_id
         .chars()
@@ -625,6 +754,14 @@ fn probe_single_disk(disk_id: &str, checked_at: &str) -> DiskHealth {
     if digits.is_empty() {
         return DiskHealth::unavailable(disk_id, "win_storage", checked_at.to_owned());
     }
+    with_nvme_log(
+        windows_verdict(&digits, disk_id, checked_at),
+        windows_nvme::try_read_nvme_smart(&digits, disk_id, checked_at),
+    )
+}
+
+#[cfg(target_os = "windows")]
+fn windows_verdict(digits: &str, disk_id: &str, checked_at: &str) -> DiskHealth {
     let script = format!(
         "$d = Get-PhysicalDisk | Where-Object {{ $_.DeviceId -eq '{digits}' }} | Select-Object -First 1; \
          if (-not $d) {{ exit 1 }}; \
@@ -814,6 +951,26 @@ mod tests {
         let f = parse_smartctl_json(failing, "disk0", "2026-11-29T00:00:00Z").unwrap();
         assert_eq!(f.status, HealthStatus::Failing);
         assert!(f.critical_warning);
+    }
+
+    #[test]
+    fn a_drive_log_never_hides_what_windows_warns_about() {
+        let entry = |status| DiskHealth {
+            status,
+            ..DiskHealth::unavailable("disk0", "", String::new())
+        };
+        let log = DiskHealth {
+            wear_used_pct: Some(3),
+            ..entry(HealthStatus::Verified)
+        };
+        let joined = |status| with_nvme_log(entry(status), Some(log.clone()));
+        assert_eq!(joined(HealthStatus::Verified), log);
+        assert_eq!(joined(HealthStatus::Unavailable), log);
+        assert_eq!(joined(HealthStatus::Warning).status, HealthStatus::Warning);
+        assert_eq!(joined(HealthStatus::Failing).status, HealthStatus::Failing);
+        assert_eq!(joined(HealthStatus::Failing).wear_used_pct, Some(3));
+        let silent = entry(HealthStatus::Warning);
+        assert_eq!(with_nvme_log(silent.clone(), None), silent);
     }
 
     #[test]
