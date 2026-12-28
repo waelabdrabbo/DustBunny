@@ -77,7 +77,7 @@ fn table(json: &str) -> serde_json::Result<Table> {
                 }
             }
             serde_json::Value::String(text) => {
-                out.insert(prefix.to_owned(), rtl_first(text).into());
+                out.insert(prefix.to_owned(), line(text).into());
             }
             _ => {}
         }
@@ -102,10 +102,29 @@ fn rtl_first(text: String) -> String {
     }
 }
 
+/// DirectWrite skips isolates and starts every line left to right, so on
+/// Windows Arabic text asks for its order with embeddings. The mark after each
+/// figure keeps two figures in a row from reading as one.
+fn embedded(text: String) -> String {
+    let plain = |letter| is_arabic(letter) || letter == ' ';
+    if !cfg!(windows) || !text.contains(is_arabic) || text.chars().all(plain) {
+        return text;
+    }
+    let text = text
+        .replace('\u{2066}', "\u{202a}")
+        .replace('\u{2069}', "\u{202c}\u{200f}");
+    format!("\u{202b}{text}\u{202c}")
+}
+
+/// A line in the direction of its language, however it starts.
+pub fn line(text: String) -> String {
+    embedded(rtl_first(text))
+}
+
 /// Facts on one line, reading in the interface's direction.
 pub fn joined<T: AsRef<str>>(parts: &[T]) -> SharedString {
     let parts: Vec<&str> = parts.iter().map(AsRef::as_ref).collect();
-    rtl_first(parts.join(" · ")).into()
+    line(parts.join(" · ")).into()
 }
 
 pub fn set_locale(saved: Option<&str>, cx: &mut App) {
@@ -132,7 +151,7 @@ pub fn t_or(cx: &App, key: &str, default: &str) -> SharedString {
 }
 
 pub fn t_with(cx: &App, key: &str, args: &[(&str, &str)]) -> SharedString {
-    interpolate(&t(cx, key), args).into()
+    fill(&t(cx, key), args)
 }
 
 pub fn t_count(cx: &App, key: &str, count: u64, args: &[(&str, &str)]) -> SharedString {
@@ -149,7 +168,16 @@ pub fn t_count(cx: &App, key: &str, count: u64, args: &[(&str, &str)]) -> Shared
     let count = count.to_string();
     let mut args = args.to_vec();
     args.push(("count", &count));
-    interpolate(&template, &args).into()
+    fill(&template, &args)
+}
+
+fn fill(template: &str, args: &[(&str, &str)]) -> SharedString {
+    let text = interpolate(template, args);
+    if template.contains(is_arabic) {
+        embedded(text).into()
+    } else {
+        text.into()
+    }
 }
 
 fn interpolate(template: &str, args: &[(&str, &str)]) -> String {
@@ -222,12 +250,83 @@ mod tests {
     #[test]
     fn arabic_lines_run_right_to_left_whatever_they_start_with() {
         assert_eq!(
-            joined(&["Apple M1", "16 نواة"]),
+            rtl_first("Apple M1 · 16 نواة".to_owned()),
             "\u{200f}Apple M1 · 16 نواة"
         );
-        assert_eq!(joined(&["نواة", "Apple M1"]), "نواة · Apple M1");
+        assert_eq!(rtl_first("نواة · Apple M1".to_owned()), "نواة · Apple M1");
         assert_eq!(joined(&["Apple M1", "16 cores"]), "Apple M1 · 16 cores");
-        assert!(AR["home.freeOf"].starts_with('\u{200f}'));
-        assert!(!EN["home.freeOf"].starts_with('\u{200f}'));
+        assert!(AR["home.freeOf"].contains('\u{200f}'));
+        assert!(!EN["home.freeOf"].contains('\u{200f}'));
+    }
+
+    /// A line as it is drawn from left to right, each Arabic word as "ع".
+    #[cfg(windows)]
+    fn drawn(fonts: &dyn gpui::PlatformTextSystem, text: &str) -> String {
+        let font_id = fonts.font_id(&gpui::font("Segoe UI")).unwrap();
+        let len = text.len();
+        let line = fonts.layout_line(text, gpui::px(16.), &[gpui::FontRun { len, font_id }]);
+        let mut seen = std::collections::HashSet::new();
+        let mut out = String::new();
+        for glyph in line.runs.iter().flat_map(|run| run.glyphs.iter()) {
+            if !seen.insert(glyph.index) {
+                continue;
+            }
+            match text[glyph.index..].chars().next() {
+                Some(letter) if is_arabic(letter) => {
+                    if !out.ends_with('ع') {
+                        out.push('ع');
+                    }
+                }
+                None | Some('\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}') => {}
+                Some(letter) => out.push(letter),
+            }
+        }
+        out
+    }
+
+    #[cfg(windows)]
+    #[gpui::test]
+    fn arabic_lines_are_drawn_from_right_to_left(cx: &mut TestAppContext) {
+        use crate::format::{bytes, ltr, memory, rate, uptime};
+
+        let fonts = gpui_platform::current_platform(false).text_system();
+        let drawn = |text: &str| drawn(&*fonts, text);
+        cx.update(|cx| {
+            set_locale(Some("ar"), cx);
+            let (used, total) = (memory(12_595 << 20), memory(32_358 << 20));
+            let amounts = [("used", used.as_str()), ("total", &total)];
+            let memory_used = t_with(cx, "status.memoryUsed", &amounts);
+            let swap = t_with(cx, "status.memorySwap", &[("swap", &memory(2 << 30))]);
+            let written = rate(5_000.);
+            let written = [("rate", written.as_str())];
+            let wear = t_with(cx, "home.healthWear", &[("percent", "3")]);
+            let health = joined(&[t(cx, "home.healthVerifiedHint"), wear]);
+            for (text, order) in [
+                (memory_used.clone(), "31.6 GB ع ع 12.3 GB"),
+                (joined(&[memory_used, swap]), "ع 2 GB · 31.6 GB ع ع 12.3 GB"),
+                (
+                    t_with(cx, "status.networkCaption", &written),
+                    "5 KB/s ع · ع",
+                ),
+                (
+                    t_with(cx, "status.diskActivityCaption", &written),
+                    "5 KB/s ع · ع",
+                ),
+                (joined(&["الأسرع: CPU Fan"]), "CPU Fan :ع"),
+                (joined(&["Apple M1", "نواة"]), "ع · Apple M1"),
+                (
+                    joined(&["نواة".to_owned(), bytes(1), bytes(2), ltr(r"C:\")]),
+                    r"C:\ · 2 B · 1 B · ع",
+                ),
+                (uptime(5 * 86_400 + 7 * 3_600, cx).into(), "ع 7ع ع 5"),
+                (health, "3% ع SSD ع · ع ع ع ع ع"),
+            ] {
+                assert_eq!(drawn(&text), order, "{text:?}");
+            }
+            set_locale(Some("en"), cx);
+            let memory_used = t_with(cx, "status.memoryUsed", &amounts);
+            assert_eq!(memory_used, format!("{used} of {total} used"));
+            assert_eq!(drawn(&memory_used), "12.3 GB of 31.6 GB used");
+        });
     }
 }
