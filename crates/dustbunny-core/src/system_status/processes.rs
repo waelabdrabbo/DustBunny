@@ -41,8 +41,19 @@ pub struct ProcessEntry {
     pub power_impact: f64,
     pub disk_read_bytes_per_sec: f64,
     pub disk_write_bytes_per_sec: f64,
+    /// Share of the busiest graphics engine, from 0 to 1; `None` where the
+    /// system does not tell.
+    pub graphics_usage: Option<f64>,
+    /// Received and sent together; `None` where the system does not tell.
+    pub network_bytes_per_sec: Option<f64>,
     pub process_count: usize,
     pub children: Vec<ProcessChild>,
+}
+
+impl ProcessEntry {
+    pub fn disk_bytes_per_sec(&self) -> f64 {
+        self.disk_read_bytes_per_sec + self.disk_write_bytes_per_sec
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize)]
@@ -50,9 +61,22 @@ pub struct ProcessList {
     pub entries: Vec<ProcessEntry>,
     pub by_memory: Vec<ProcessEntry>,
     pub by_power: Vec<ProcessEntry>,
-    pub total_apps: usize,
+    pub by_disk: Vec<ProcessEntry>,
+    /// Empty where the system tells no app's graphics use.
+    pub by_graphics: Vec<ProcessEntry>,
+    /// Empty where the system tells no app's network use.
+    pub by_network: Vec<ProcessEntry>,
     /// The system refused to report on some processes.
     pub partial: bool,
+}
+
+/// What a process has used since it started.
+#[derive(Clone, Copy, Debug, Default)]
+struct Totals {
+    cpu_ms: u64,
+    disk_read_bytes: u64,
+    disk_written_bytes: u64,
+    network_bytes: Option<u64>,
 }
 
 #[derive(Clone, Debug)]
@@ -63,20 +87,24 @@ pub(super) struct Observed {
     raw_name: String,
     app_path: Option<String>,
     exe_path: Option<String>,
-    cpu_ms: u64,
     memory_bytes: u64,
-    disk_read_bytes: u64,
-    disk_written_bytes: u64,
+    graphics: Option<f32>,
+    totals: Totals,
+}
+
+/// A process the graphics counters leave out does not use graphics.
+fn graphics_share(graphics: Option<&HashMap<u32, f32>>, pid: u32) -> Option<f32> {
+    graphics.map(|shares| shares.get(&pid).copied().unwrap_or_default())
 }
 
 impl Observed {
     fn is_blank(&self) -> bool {
-        self.cpu_ms == 0 && self.memory_bytes == 0
+        self.totals.cpu_ms == 0 && self.memory_bytes == 0
     }
 }
 
 #[cfg(not(windows))]
-pub(super) fn observe(system: &System) -> Vec<Observed> {
+pub(super) fn observe(system: &System, graphics: Option<&HashMap<u32, f32>>) -> Vec<Observed> {
     system
         .processes()
         .values()
@@ -93,10 +121,14 @@ pub(super) fn observe(system: &System) -> Vec<Observed> {
                 app_path: bundle_path(exe)
                     .or_else(|| exe.map(|p| p.to_string_lossy().into_owned())),
                 exe_path: exe.map(|p| p.to_string_lossy().into_owned()),
-                cpu_ms: process.accumulated_cpu_time(),
                 memory_bytes: process.memory(),
-                disk_read_bytes: disk.read_bytes,
-                disk_written_bytes: disk.written_bytes,
+                graphics: graphics_share(graphics, process.pid().as_u32()),
+                totals: Totals {
+                    cpu_ms: process.accumulated_cpu_time(),
+                    disk_read_bytes: disk.total_read_bytes,
+                    disk_written_bytes: disk.total_written_bytes,
+                    network_bytes: None,
+                },
             }
         })
         .collect()
@@ -104,9 +136,9 @@ pub(super) fn observe(system: &System) -> Vec<Observed> {
 
 /// Reads every Windows process via `NtQuerySystemInformation(SystemProcessInformation)`
 /// so protected/elevated processes (Hyper-V, Defender, hardened VM helpers, System)
-/// report real CPU time and Private Working Set memory without administrator rights.
+/// report real CPU time, disk transfers and Private Working Set memory without administrator rights.
 #[cfg(windows)]
-pub(super) fn observe(system: &System) -> Vec<Observed> {
+pub(super) fn observe(system: &System, graphics: Option<&HashMap<u32, f32>>) -> Vec<Observed> {
     use windows_sys::Wdk::System::SystemInformation::{
         NtQuerySystemInformation, SystemProcessInformation,
     };
@@ -135,6 +167,18 @@ pub(super) fn observe(system: &System) -> Vec<Observed> {
         page_fault_count: u32,
         peak_working_set_size: usize,
         working_set_size: usize,
+        quota_peak_paged_pool_usage: usize,
+        quota_paged_pool_usage: usize,
+        quota_peak_non_paged_pool_usage: usize,
+        quota_non_paged_pool_usage: usize,
+        pagefile_usage: usize,
+        peak_pagefile_usage: usize,
+        private_page_count: usize,
+        read_operation_count: i64,
+        write_operation_count: i64,
+        other_operation_count: i64,
+        read_transfer_count: i64,
+        write_transfer_count: i64,
     }
 
     let mut size: u32 = 512 * 1024;
@@ -185,7 +229,6 @@ pub(super) fn observe(system: &System) -> Vec<Observed> {
             };
             let proc_info = system.process(Pid::from_u32(pid));
             let exe = proc_info.and_then(|p| p.exe());
-            let disk = proc_info.map(|p| p.disk_usage());
             let cpu_100ns = info.user_time.max(0) as u64 + info.kernel_time.max(0) as u64;
             let private_ws = info.working_set_private_size.max(0) as u64;
             let memory_bytes = if private_ws > 0 {
@@ -200,10 +243,14 @@ pub(super) fn observe(system: &System) -> Vec<Observed> {
                 raw_name,
                 app_path: exe.map(|p| p.to_string_lossy().into_owned()),
                 exe_path: exe.map(|p| p.to_string_lossy().into_owned()),
-                cpu_ms: cpu_100ns / 10_000,
                 memory_bytes,
-                disk_read_bytes: disk.map_or(0, |d| d.read_bytes),
-                disk_written_bytes: disk.map_or(0, |d| d.written_bytes),
+                graphics: graphics_share(graphics, pid),
+                totals: Totals {
+                    cpu_ms: cpu_100ns / 10_000,
+                    disk_read_bytes: info.read_transfer_count.max(0) as u64,
+                    disk_written_bytes: info.write_transfer_count.max(0) as u64,
+                    network_bytes: network_bytes(pid),
+                },
             });
         }
         if info.next_entry_offset == 0 {
@@ -217,12 +264,50 @@ pub(super) fn observe(system: &System) -> Vec<Observed> {
     out
 }
 
-struct Baseline {
-    at: Instant,
-    cpu_ms: HashMap<(u32, u64), u64>,
+/// The bytes a process has received and sent, loopback left out, from the
+/// counters Windows keeps to estimate its energy use. A standard user may read
+/// them, but not for a service or another account's process.
+#[cfg(windows)]
+fn network_bytes(pid: u32) -> Option<u64> {
+    use windows_sys::Wdk::System::Threading::{NtQueryInformationProcess, PROCESSINFOCLASS};
+    use windows_sys::Win32::Foundation::{CloseHandle, ERROR_INVALID_PARAMETER, GetLastError};
+    use windows_sys::Win32::System::Threading::{OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION};
+
+    const PROCESS_ENERGY_VALUES: PROCESSINFOCLASS = 76;
+    const NETWORK_TX_RX_BYTES: usize = 11;
+
+    // SAFETY: the call takes no pointers, and a null handle is handled below.
+    let handle = unsafe { OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid) };
+    if handle.is_null() {
+        // The process ended after it was listed.
+        // SAFETY: reads the calling thread's last error.
+        let ended = unsafe { GetLastError() } == ERROR_INVALID_PARAMETER;
+        return ended.then_some(0);
+    }
+    let mut values = [0u64; 128];
+    let mut length = 0u32;
+    // SAFETY: `values` is writable for the size passed, and `handle` is open.
+    let status = unsafe {
+        let status = NtQueryInformationProcess(
+            handle,
+            PROCESS_ENERGY_VALUES,
+            values.as_mut_ptr().cast(),
+            size_of_val(&values) as u32,
+            &raw mut length,
+        );
+        CloseHandle(handle);
+        status
+    };
+    (status >= 0 && length as usize >= (NETWORK_TX_RX_BYTES + 1) * size_of::<u64>())
+        .then_some(values[NETWORK_TX_RX_BYTES])
 }
 
-/// Turns total processor time into shares between two observations. The
+struct Baseline {
+    at: Instant,
+    totals: HashMap<(u32, u64), Totals>,
+}
+
+/// Turns running totals into shares and rates between two observations. The
 /// library's own percentage keeps an old value for a macOS process that has
 /// since gone idle.
 #[derive(Default)]
@@ -252,11 +337,11 @@ impl ProcessTracker {
             self.baseline = None;
             return Reading::Unavailable;
         }
-        let cpu_ms = observed
+        let totals = observed
             .iter()
-            .map(|process| ((process.pid, process.started), process.cpu_ms))
+            .map(|process| ((process.pid, process.started), process.totals))
             .collect();
-        let Some(previous) = self.baseline.replace(Baseline { at: now, cpu_ms }) else {
+        let Some(previous) = self.baseline.replace(Baseline { at: now, totals }) else {
             return Reading::Measuring;
         };
         let elapsed_secs = now.duration_since(previous.at).as_secs_f64();
@@ -266,14 +351,14 @@ impl ProcessTracker {
             return Reading::Measuring;
         }
         Reading::Ready {
-            value: rank(observed, &previous.cpu_ms, capacity_ms, elapsed_secs, cores),
+            value: rank(observed, &previous.totals, capacity_ms, elapsed_secs, cores),
         }
     }
 }
 
 fn rank(
     observed: Vec<Observed>,
-    previous: &HashMap<(u32, u64), u64>,
+    previous: &HashMap<(u32, u64), Totals>,
     capacity_ms: f64,
     elapsed_secs: f64,
     cores: usize,
@@ -282,12 +367,17 @@ fn rank(
     let mut apps: HashMap<String, ProcessEntry> = HashMap::new();
     for process in observed {
         // A process first seen now has no interval of its own yet.
-        let used_ms = previous
+        let now = process.totals;
+        let before = previous
             .get(&(process.pid, process.started))
-            .map_or(0, |before| process.cpu_ms.saturating_sub(*before));
+            .copied()
+            .unwrap_or(now);
+        let used_ms = now.cpu_ms.saturating_sub(before.cpu_ms);
         let proc_usage = (used_ms as f64 / capacity_ms).clamp(0.0, 1.0);
-        let read_bps = process.disk_read_bytes as f64 / elapsed_secs;
-        let write_bps = process.disk_written_bytes as f64 / elapsed_secs;
+        let per_second = |now: u64, before: u64| now.saturating_sub(before) as f64 / elapsed_secs;
+        let network_bps = now
+            .network_bytes
+            .map(|bytes| per_second(bytes, before.network_bytes.unwrap_or(bytes)));
         let entry = apps
             .entry(process.name.clone())
             .or_insert_with(|| ProcessEntry {
@@ -300,6 +390,8 @@ fn rank(
                 power_impact: 0.0,
                 disk_read_bytes_per_sec: 0.0,
                 disk_write_bytes_per_sec: 0.0,
+                graphics_usage: Some(0.0),
+                network_bytes_per_sec: Some(0.0),
                 process_count: 0,
                 children: Vec::new(),
             });
@@ -311,8 +403,18 @@ fn rank(
         }
         entry.usage += proc_usage;
         entry.memory_bytes = entry.memory_bytes.saturating_add(process.memory_bytes);
-        entry.disk_read_bytes_per_sec += read_bps;
-        entry.disk_write_bytes_per_sec += write_bps;
+        entry.disk_read_bytes_per_sec += per_second(now.disk_read_bytes, before.disk_read_bytes);
+        entry.disk_write_bytes_per_sec +=
+            per_second(now.disk_written_bytes, before.disk_written_bytes);
+        entry.graphics_usage = entry
+            .graphics_usage
+            .zip(process.graphics)
+            .map(|(sum, share)| (sum + f64::from(share)).min(1.0));
+        // One process the system hides would make the app's sum too low.
+        entry.network_bytes_per_sec = entry
+            .network_bytes_per_sec
+            .zip(network_bps)
+            .map(|(sum, rate)| sum + rate);
         entry.process_count += 1;
         entry.children.push(ProcessChild {
             pid: process.pid,
@@ -323,12 +425,9 @@ fn rank(
         });
     }
     let mut entries: Vec<ProcessEntry> = apps.into_values().collect();
-    let total_apps = entries.len();
     for entry in &mut entries {
         entry.usage = entry.usage.clamp(0.0, 1.0);
-        let io_impact = ((entry.disk_read_bytes_per_sec + entry.disk_write_bytes_per_sec)
-            / (10.0 * 1024.0 * 1024.0))
-            .min(25.0);
+        let io_impact = (entry.disk_bytes_per_sec() / (10.0 * 1024.0 * 1024.0)).min(25.0);
         entry.power_impact = entry.usage * cores as f64 * 100.0 + io_impact;
         entry.children.sort_by(|a, b| {
             b.usage
@@ -347,6 +446,9 @@ fn rank(
 
     let mut by_memory = entries.clone();
     let mut by_power = entries.clone();
+    let by_disk = busiest(&entries, ProcessEntry::disk_bytes_per_sec);
+    let by_graphics = busiest_known(&entries, |entry| entry.graphics_usage);
+    let by_network = busiest_known(&entries, |entry| entry.network_bytes_per_sec);
 
     entries.sort_by(|a, b| {
         b.usage
@@ -376,9 +478,35 @@ fn rank(
         entries,
         by_memory,
         by_power,
-        total_apps,
+        by_disk,
+        by_graphics,
+        by_network,
         partial,
     }
+}
+
+/// The entries with the highest rates first.
+fn busiest(entries: &[ProcessEntry], rate: impl Fn(&ProcessEntry) -> f64) -> Vec<ProcessEntry> {
+    let mut ranked = entries.to_vec();
+    ranked.sort_by(|a, b| {
+        rate(b)
+            .total_cmp(&rate(a))
+            .then_with(|| b.usage.total_cmp(&a.usage))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    ranked.truncate(MAX_ENTRIES);
+    ranked
+}
+
+/// The same for a rate not every entry has, or nothing when none has it.
+fn busiest_known(
+    entries: &[ProcessEntry],
+    rate: impl Fn(&ProcessEntry) -> Option<f64>,
+) -> Vec<ProcessEntry> {
+    if entries.iter().all(|entry| rate(entry).is_none()) {
+        return Vec::new();
+    }
+    busiest(entries, |entry| rate(entry).unwrap_or(-1.0))
 }
 
 /// The outermost `.app` bundle path on macOS, if the executable lives inside one.
@@ -485,11 +613,106 @@ mod tests {
             raw_name: name.to_owned(),
             app_path: None,
             exe_path: None,
-            cpu_ms,
             memory_bytes,
-            disk_read_bytes: 0,
-            disk_written_bytes: 0,
+            graphics: None,
+            totals: used(cpu_ms),
         }
+    }
+
+    fn used(cpu_ms: u64) -> Totals {
+        Totals {
+            cpu_ms,
+            ..Totals::default()
+        }
+    }
+
+    #[test]
+    fn disk_and_network_rates_cover_the_time_between_observations() {
+        let start = Instant::now();
+        let moved = |pid, name, disk, network| {
+            let mut process = process(pid, name, 0, 1);
+            process.totals.disk_read_bytes = disk;
+            process.totals.disk_written_bytes = disk;
+            process.totals.network_bytes = network;
+            process
+        };
+        let mut tracker = ProcessTracker::default();
+        let first = vec![
+            moved(1, "browser", 500, Some(1_000)),
+            moved(2, "browser", 0, Some(0)),
+            moved(3, "service", 0, Some(0)),
+            moved(4, "service", 0, None),
+        ];
+        assert_eq!(tracker.update(start, first, 1), Reading::Measuring);
+        let next = vec![
+            moved(1, "browser", 600, Some(5_000)),
+            moved(2, "browser", 0, Some(2_000)),
+            moved(3, "service", 4_000, Some(9_000)),
+            moved(4, "service", 0, None),
+            moved(5, "new", 70_000, Some(70_000)),
+        ];
+        let Reading::Ready { value } = tracker.update(start + Duration::from_secs(2), next, 1)
+        else {
+            panic!("a second observation gives a reading");
+        };
+        let shown = |entries: &[ProcessEntry]| -> Vec<_> {
+            entries
+                .iter()
+                .map(|it| {
+                    (
+                        it.name.clone(),
+                        it.disk_bytes_per_sec(),
+                        it.network_bytes_per_sec,
+                    )
+                })
+                .collect()
+        };
+        let browser = ("browser".to_owned(), 100.0, Some(3_000.0));
+        let service = ("service".to_owned(), 4_000.0, None);
+        let new = ("new".to_owned(), 0.0, Some(0.0));
+        assert_eq!(
+            shown(&value.by_disk),
+            [service.clone(), browser.clone(), new.clone()]
+        );
+        assert_eq!(shown(&value.by_network), [browser, new, service]);
+    }
+
+    #[test]
+    fn graphics_use_adds_up_over_an_app() {
+        let shares = HashMap::from([(1, 0.25), (2, 0.5), (3, 0.5)]);
+        let drawn = |pid, name| {
+            let mut process = process(pid, name, 0, 1);
+            process.graphics = graphics_share(Some(&shares), pid);
+            process
+        };
+        let observed = vec![
+            drawn(1, "editor"),
+            drawn(2, "game"),
+            drawn(3, "game"),
+            drawn(4, "idle"),
+        ];
+        let ranked = rank(observed, &HashMap::new(), 1.0, 1.0, 1);
+        let shown: Vec<_> = ranked
+            .by_graphics
+            .iter()
+            .map(|entry| (entry.name.as_str(), entry.graphics_usage))
+            .collect();
+        assert_eq!(
+            shown,
+            [
+                ("game", Some(1.0)),
+                ("editor", Some(0.25)),
+                ("idle", Some(0.0))
+            ]
+        );
+    }
+
+    #[test]
+    fn no_ranking_where_the_system_tells_nothing() {
+        let ranked = rank(vec![process(1, "app", 0, 1)], &HashMap::new(), 1.0, 1.0, 1);
+        assert!(ranked.by_network.is_empty());
+        assert!(ranked.by_graphics.is_empty());
+        assert_eq!(ranked.by_disk.len(), 1);
     }
 
     #[test]
@@ -545,7 +768,7 @@ mod tests {
 
     #[test]
     fn a_reused_pid_does_not_inherit_processor_time() {
-        let previous = HashMap::from([((7, 1), 100)]);
+        let previous = HashMap::from([((7, 1), used(100))]);
         let mut reused = process(7, "new", 900, 1);
         reused.started = 2;
         assert_eq!(
@@ -569,7 +792,6 @@ mod tests {
             .map(|index| process(index as u32 + 1, &format!("app-{index:02}"), 0, 1))
             .collect();
         let ranked = rank(observed, &HashMap::new(), 1.0, 1.0, 1);
-        assert_eq!(ranked.total_apps, 60);
         assert_eq!(ranked.entries.len(), MAX_ENTRIES);
         assert_eq!(ranked.entries[0].name, "app-00");
     }
@@ -579,7 +801,7 @@ mod tests {
         let mut previous = HashMap::new();
         let mut observed = Vec::new();
         for index in 1..=55u32 {
-            previous.insert((index, 1), 0);
+            previous.insert((index, 1), used(0));
             observed.push(process(
                 index,
                 &format!("busy-{index:02}"),
@@ -587,7 +809,7 @@ mod tests {
                 10,
             ));
         }
-        previous.insert((99, 1), 0);
+        previous.insert((99, 1), used(0));
         observed.push(process(99, "heavy-idle", 0, 9_000));
         let ranked = rank(observed, &previous, 10_000.0, 1.0, 4);
         assert!(
@@ -610,14 +832,16 @@ mod tests {
     #[test]
     fn windows_observe_reads_self_and_system_processes() {
         let system = System::new();
-        let observed = observe(&system);
+        let observed = observe(&system, None);
         let me = observed
             .iter()
             .find(|p| p.pid == std::process::id())
             .expect("current process must be listed");
         assert!(me.memory_bytes > 0);
+        assert!(me.totals.network_bytes.is_some());
+        assert!(me.totals.disk_read_bytes > 0);
         if let Some(sys) = observed.iter().find(|p| p.pid == 4) {
-            assert!(sys.cpu_ms > 0 || sys.memory_bytes > 0);
+            assert!(sys.totals.cpu_ms > 0 || sys.memory_bytes > 0);
         }
     }
 }

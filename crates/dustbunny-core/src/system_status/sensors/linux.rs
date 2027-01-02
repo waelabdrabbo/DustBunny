@@ -74,6 +74,7 @@ impl PlatformSensors {
         }
         SensorReadings {
             graphics: usage.into(),
+            graphics_by_process: None,
             processor_temperature: self.sysfs.processor_temperature().into(),
             graphics_temperature: temperature.into(),
             fans: found_fans(fans),

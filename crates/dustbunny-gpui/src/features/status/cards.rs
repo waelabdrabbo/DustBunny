@@ -62,6 +62,8 @@ struct Card {
     figure_note: Option<SharedString>,
     aside: Option<AnyElement>,
     caption: Option<SharedString>,
+    /// Stands at the far end of the caption's line.
+    caption_end: Option<SharedString>,
     drawing: Option<AnyElement>,
 }
 
@@ -120,6 +122,7 @@ impl Card {
             figure_note: None,
             aside: None,
             caption: None,
+            caption_end: None,
             drawing: None,
         }
     }
@@ -133,12 +136,21 @@ impl Card {
         } else {
             (px(22.), px(8.), FS_META)
         };
-        let caption = self.caption.filter(|_| ready);
+        let caption: Vec<_> = [self.caption, self.caption_end]
+            .into_iter()
+            .flatten()
+            .filter(|_| ready)
+            .collect();
         // Beside a drawing the panel leaves the caption to the badge's details.
         let (beside, below) = if compact {
-            (caption.filter(|_| self.drawing.is_none()), None)
+            let beside = if self.drawing.is_none() {
+                caption
+            } else {
+                Vec::new()
+            };
+            (beside, Vec::new())
         } else {
-            (None, caption)
+            (Vec::new(), caption)
         };
         let badge = self.badge.filter(|_| ready).map(|text| {
             let pill = |this: Div| {
@@ -284,7 +296,7 @@ impl Card {
                     .gap_y(px(6.))
                     .min_h(px(if compact { 22. } else { 30. }))
                     .child(figure)
-                    .children(beside.map(|text| {
+                    .children(beside.into_iter().map(|text| {
                         div()
                             .min_w_0()
                             .text_size(FS_MICRO)
@@ -299,14 +311,20 @@ impl Card {
                     .h(if compact { COMPACT_STRIP } else { STRIP })
                     .child(drawing)
             }))
-            .children(below.map(|text| {
-                div()
-                    .mt_auto()
-                    .min_w_0()
-                    .text_size(FS_META)
-                    .text_color(colors.muted)
-                    .child(text)
-            }))
+            .when(!below.is_empty(), |this| {
+                this.child(
+                    div()
+                        .mt_auto()
+                        .flex_row_dir(cx)
+                        .flex_wrap()
+                        .justify_between()
+                        .gap_x(px(8.))
+                        .min_w_0()
+                        .text_size(FS_META)
+                        .text_color(colors.muted)
+                        .children(below.into_iter().map(|text| div().min_w_0().child(text))),
+                )
+            })
             .when(measuring, |this| {
                 this.child(waiting_strip(compact, cx))
                     .when(!compact, |this| {
@@ -652,22 +670,24 @@ fn score(
     100 - lost
 }
 
-/// A processor's name without the words every one of them carries.
-fn short_chip(name: &str) -> String {
-    let start = name
-        .get(..6)
-        .filter(|start| start.eq_ignore_ascii_case("apple "));
-    let name = start.map_or(name, |start| &name[start.len()..]).trim();
-    let bare = name.len().checked_sub(10).and_then(|at| {
-        let (head, tail) = name.split_at_checked(at)?;
-        tail.eq_ignore_ascii_case(" processor").then_some(head)
-    });
-    let name = bare.unwrap_or(name).trim();
-    if name.chars().count() <= 18 {
-        return name.to_owned();
+/// A processor's name without trademarks, its core count, its clock speed or
+/// its built-in graphics.
+fn chip_name(name: &str) -> String {
+    let mut plain = name.to_owned();
+    for mark in ["(R)", "(r)", "(TM)", "(tm)"] {
+        plain = plain.replace(mark, "");
     }
-    let cut: String = name.chars().take(17).collect();
-    format!("{}…", cut.trim())
+    plain
+        .split_whitespace()
+        .take_while(|word| !["@", "w/", "with"].contains(word))
+        .filter(|word| {
+            let word = word.to_ascii_lowercase();
+            !["cpu", "processor"].contains(&word.as_str())
+                && !word.ends_with("-core")
+                && !word.ends_with("-cores")
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn health(from: &Readings, cx: &App) -> Card {
@@ -690,7 +710,7 @@ fn health(from: &Readings, cx: &App) -> Card {
         .map(|processor| processor.name.clone())
         .filter(|name| !name.is_empty());
     let mut details = Details(Vec::new(), cx);
-    details.maybe("status.detailChip", chip.clone());
+    details.maybe("status.detailChip", chip);
     details.maybe(
         "status.detailCpuCores",
         processor.map(|processor| count(processor.cores as u64)),
@@ -743,11 +763,7 @@ fn health(from: &Readings, cx: &App) -> Card {
         title.clone(),
         State::Ready,
     );
-    card.badge = Some(
-        chip.map(|name| short_chip(&name).into())
-            .or_else(|| info.model_identifier.clone().map(Into::into))
-            .unwrap_or_else(|| t(cx, "status.details")),
-    );
+    card.badge = Some(t(cx, "status.details"));
     card.details = details.0;
     card.figure = count(score.into()).into();
     card.figure_note = Some(t(cx, rating));
@@ -828,10 +844,7 @@ fn processor(from: &Readings, window: &mut Window, cx: &mut App) -> Card {
     card.details = details.0;
     card.badge = Some(temperature.map_or_else(|| cores(logical, cx), |it| celsius(it).into()));
     card.figure = whole(processor.usage).into();
-    card.caption = joined([
-        Some(processor.name.clone().into()),
-        Some(cores(logical, cx)),
-    ]);
+    card.caption = joined([Some(chip_name(&processor.name).into())]);
     card.drawing = Some(
         core_bars(
             &processor.per_core,
@@ -976,9 +989,10 @@ fn disk_activity(from: &Readings, cx: &App) -> Option<Card> {
     let Some(activity) = ready(reading) else {
         return Some(card);
     };
+    let read_rate = rate(activity.read_per_second);
     let written_rate = rate(activity.written_per_second);
     let mut details = Details(Vec::new(), cx);
-    details.add("status.diskRead", rate(activity.read_per_second));
+    details.add("status.diskRead", read_rate.clone());
     details.add("status.diskWrite", written_rate.clone());
     details.add("status.detailTotalRead", bytes(activity.total_read_bytes));
     details.add(
@@ -990,12 +1004,17 @@ fn disk_activity(from: &Readings, cx: &App) -> Option<Card> {
         Some(index) => t_with(cx, "home.diskNumber", &[("number", &index.to_string())]),
         None => t(cx, "status.details"),
     });
-    card.figure = rate(activity.read_per_second).into();
     card.caption = Some(t_with(
         cx,
-        "status.diskActivityCaption",
+        "status.diskActivityRead",
+        &[("rate", &read_rate)],
+    ));
+    card.caption_end = Some(t_with(
+        cx,
+        "status.diskActivityWrite",
         &[("rate", &written_rate)],
     ));
+    card.figure = read_rate.into();
     let history = from.history;
     let (read, written) = (history.disk_read.clone(), history.disk_written.clone());
     let max = read
@@ -1107,9 +1126,11 @@ fn network(from: &Readings, cx: &App) -> Card {
             .clone()
             .map_or_else(|| t(cx, "status.details"), Into::into),
     });
-    card.figure = rate(network.received_per_second).into();
+    let received = rate(network.received_per_second);
     let sent = rate(network.sent_per_second);
-    card.caption = Some(t_with(cx, "status.networkCaption", &[("rate", &sent)]));
+    card.caption = Some(t_with(cx, "status.networkDownload", &[("rate", &received)]));
+    card.caption_end = Some(t_with(cx, "status.networkUpload", &[("rate", &sent)]));
+    card.figure = received.into();
     let (down, up) = (from.history.down.clone(), from.history.up.clone());
     let max = down.iter().chain(&up).copied().fold(10_000., f32::max);
     card.drawing = Some(
@@ -1434,11 +1455,23 @@ mod tests {
 
     #[test]
     fn a_chip_name_loses_its_filler() {
-        assert_eq!(short_chip("Apple M4 Pro"), "M4 Pro");
-        assert_eq!(
-            short_chip("AMD Ryzen 9 7950X 16-Core Processor"),
-            "AMD Ryzen 9 7950X…"
-        );
-        assert_eq!(short_chip("é"), "é");
+        for (name, plain) in [
+            ("Apple M4 Pro", "Apple M4 Pro"),
+            (
+                "AMD Ryzen 7 9800X3D 8-Core Processor",
+                "AMD Ryzen 7 9800X3D",
+            ),
+            (
+                "AMD Ryzen 7 7840HS w/ Radeon 780M Graphics",
+                "AMD Ryzen 7 7840HS",
+            ),
+            (
+                "Intel(R) Xeon(R) CPU E5-2680 v4 @ 2.40GHz",
+                "Intel Xeon E5-2680 v4",
+            ),
+            ("é", "é"),
+        ] {
+            assert_eq!(chip_name(name), plain);
+        }
     }
 }

@@ -8,7 +8,7 @@ use crate::components::{
 };
 use crate::features::apps::kept_picture;
 use crate::features::parts::query;
-use crate::format::{count, ltr, memory, number, percent};
+use crate::format::{count, ltr, memory, number, percent, rate};
 use crate::i18n::{t, t_count};
 use crate::services::{Services, system_status::app_icon};
 use crate::theme::{FS_BODY, FS_META, FS_SECTION, RADIUS_MD, RADIUS_SM, RADIUS_XS, tokens};
@@ -28,6 +28,9 @@ pub const SHOWN: usize = 8;
 enum Rank {
     Processor,
     Memory,
+    Disk,
+    Network,
+    Graphics,
     Power,
 }
 
@@ -118,10 +121,15 @@ impl Processes {
     /// The latest reading of an app, by name.
     pub fn find(&self, name: &str) -> Option<&ProcessEntry> {
         let list = ready(&self.list)?;
-        [&list.entries, &list.by_memory, &list.by_power]
-            .into_iter()
-            .flatten()
-            .find(|entry| entry.name == name)
+        let lists = [
+            &list.entries,
+            &list.by_memory,
+            &list.by_disk,
+            &list.by_network,
+            &list.by_graphics,
+            &list.by_power,
+        ];
+        lists.into_iter().flatten().find(|entry| entry.name == name)
     }
 
     pub fn refresh(&self, window: &mut Window, cx: &mut App) {
@@ -132,27 +140,31 @@ impl Processes {
         });
     }
 
-    fn table(&self, rows: Vec<&ProcessEntry>, cx: &mut Context<Self>) -> Div {
+    fn table(
+        &self,
+        rows: Vec<&ProcessEntry>,
+        ranks: &[(Rank, &'static str)],
+        cx: &mut Context<Self>,
+    ) -> Div {
         let colors = tokens(cx).clone();
-        let heads = [
-            ("status.columnName", None),
-            ("status.columnPid", None),
-            ("status.processor", Some(Rank::Processor)),
-            ("status.memory", Some(Rank::Memory)),
-            ("status.columnPower", Some(Rank::Power)),
-        ];
+        let heads = [("status.columnName", None), ("status.columnPid", None)]
+            .into_iter()
+            .chain(ranks.iter().map(|(rank, key)| (*key, Some(*rank))));
         let head = div()
             .flex_none()
             .flex_row_dir(cx)
             .text_size(FS_META)
             .font_weight(FontWeight::MEDIUM)
             .text_color(colors.muted)
-            .children(heads.into_iter().enumerate().map(|(index, (key, rank))| {
-                cell(index == 0, cx)
+            .children(heads.enumerate().map(|(index, (key, rank))| {
+                column(index == 0, cx)
                     .when(rank == Some(self.rank), |this| this.text_color(colors.text))
                     .child(t(cx, key))
             }));
-        let rows: Vec<_> = rows.into_iter().map(|entry| self.row(entry, cx)).collect();
+        let rows: Vec<_> = rows
+            .into_iter()
+            .map(|entry| self.row(entry, ranks, cx))
+            .collect();
         div()
             .flex()
             .flex_col()
@@ -178,24 +190,39 @@ impl Processes {
             })
     }
 
-    fn row(&self, entry: &ProcessEntry, cx: &mut Context<Self>) -> AnyElement {
+    fn row(
+        &self,
+        entry: &ProcessEntry,
+        ranks: &[(Rank, &'static str)],
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let colors = tokens(cx).clone();
-        let figure = |value: String, rank: Rank| {
-            cell(false, cx)
-                .map(|this| {
-                    if rank == self.rank {
-                        this.text_color(colors.text).font_weight(FontWeight::MEDIUM)
-                    } else {
-                        this.text_color(colors.text_soft)
-                    }
-                })
-                .child(value)
-        };
-        let figures = [
-            figure(percent(entry.usage, 1), Rank::Processor),
-            figure(memory(entry.memory_bytes), Rank::Memory),
-            figure(power(entry.power_impact), Rank::Power),
-        ];
+        let figures: Vec<_> = ranks
+            .iter()
+            .map(|&(rank, _)| {
+                let value = match rank {
+                    Rank::Processor => percent(entry.usage, 1),
+                    Rank::Memory => memory(entry.memory_bytes),
+                    Rank::Disk => rate(entry.disk_bytes_per_sec()),
+                    Rank::Network => entry
+                        .network_bytes_per_sec
+                        .map_or_else(|| "—".to_owned(), rate),
+                    Rank::Graphics => entry
+                        .graphics_usage
+                        .map_or_else(|| "—".to_owned(), |share| percent(share, 1)),
+                    Rank::Power => power(entry.power_impact),
+                };
+                column(false, cx)
+                    .map(|this| {
+                        if rank == self.rank {
+                            this.text_color(colors.text).font_weight(FontWeight::MEDIUM)
+                        } else {
+                            this.text_color(colors.text_soft)
+                        }
+                    })
+                    .child(value)
+            })
+            .collect();
         let total = entry.process_count as u64;
         let several = (total > 1).then(|| {
             div()
@@ -209,7 +236,7 @@ impl Processes {
                     &[("formatted", &count(total))],
                 ))
         });
-        let pid = cell(false, cx)
+        let pid = column(false, cx)
             .text_size(FS_META)
             .text_color(colors.muted)
             .child(ltr(entry.pid));
@@ -234,7 +261,7 @@ impl Processes {
                 );
             }))
             .child(
-                cell(true, cx)
+                column(true, cx)
                     .gap(px(10.))
                     .font_weight(FontWeight::MEDIUM)
                     .child(mark)
@@ -256,9 +283,13 @@ impl Processes {
     fn body(&self, list: &ProcessList, cx: &mut Context<Self>) -> [AnyElement; 3] {
         let colors = tokens(cx).clone();
         let wanted = query(&self.search, cx);
+        let ranks = ranks(list);
         let ranked = match self.rank {
             Rank::Processor => &list.entries,
             Rank::Memory => &list.by_memory,
+            Rank::Disk => &list.by_disk,
+            Rank::Network => &list.by_network,
+            Rank::Graphics => &list.by_graphics,
             Rank::Power => &list.by_power,
         };
         let found: Vec<_> = ranked
@@ -291,11 +322,9 @@ impl Processes {
                 "status-sort",
                 t(cx, "status.sortApps"),
                 self.rank,
-                [
-                    Segment::new(Rank::Processor, t(cx, "status.processor")),
-                    Segment::new(Rank::Memory, t(cx, "status.memory")),
-                    Segment::new(Rank::Power, t(cx, "status.columnPower")),
-                ],
+                ranks
+                    .iter()
+                    .map(|(rank, key)| Segment::new(*rank, t(cx, key))),
                 move |rank, _, cx| {
                     let _ = this.update(cx, |this, cx| {
                         this.rank = rank;
@@ -311,7 +340,7 @@ impl Processes {
             };
             note(t(cx, key), cx).into_any_element()
         } else {
-            self.table(shown, cx).into_any_element()
+            self.table(shown, &ranks, cx).into_any_element()
         };
         let more = (wanted.is_empty() && total > SHOWN).then(|| {
             let label = if self.expanded {
@@ -360,6 +389,29 @@ fn note(text: SharedString, cx: &App) -> Div {
         .child(text)
 }
 
+/// The figures this computer tells of an app, in the order of their columns.
+fn ranks(list: &ProcessList) -> Vec<(Rank, &'static str)> {
+    let mut ranks = vec![
+        (Rank::Processor, "status.processor"),
+        (Rank::Memory, "status.memory"),
+        (Rank::Disk, "status.columnDisk"),
+    ];
+    if !list.by_network.is_empty() {
+        ranks.push((Rank::Network, "status.columnNetwork"));
+    }
+    if !list.by_graphics.is_empty() {
+        ranks.push((Rank::Graphics, "status.columnGraphics"));
+    }
+    ranks.push((Rank::Power, "status.columnPower"));
+    ranks
+}
+
+/// A cell of the apps table, whose name gives way to its many figures.
+fn column(name: bool, cx: &App) -> Div {
+    let cell = cell(name, cx);
+    if name { cell.w(relative(0.28)) } else { cell }
+}
+
 /// A table cell: the name takes the start, figures line up at the end.
 pub fn cell(name: bool, cx: &App) -> Div {
     let cell = div()
@@ -379,15 +431,8 @@ pub fn cell(name: bool, cx: &App) -> Div {
 impl Render for Processes {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let colors = tokens(cx).clone();
-        let mut heading = SectionHeading::new(t(cx, "status.topApps")).compact();
+        let heading = SectionHeading::new(t(cx, "status.topApps")).compact();
         let list = ready(&self.list).cloned();
-        if let Some(total) = list
-            .as_ref()
-            .map(|list| list.total_apps)
-            .filter(|it| *it > 0)
-        {
-            heading = heading.count(count(total as u64));
-        }
         let panel = div()
             .flex()
             .flex_col()
@@ -405,7 +450,7 @@ impl Render for Processes {
                     toolbar(false, cx)
                         .justify_between()
                         .child(skeleton(px(300.).into(), 32., cx))
-                        .child(skeleton(px(196.).into(), 30., cx)),
+                        .child(skeleton(px(380.).into(), 30., cx)),
                 )
                 .child(LoadingState::new(
                     t(cx, "status.measuring"),

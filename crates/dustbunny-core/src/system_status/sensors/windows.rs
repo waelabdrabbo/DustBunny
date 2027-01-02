@@ -6,10 +6,11 @@ use super::{
 use std::collections::HashMap;
 use std::ffi::c_void;
 use windows_sys::Wdk::Graphics::Direct3D::{
-    D3DKMT_ADAPTER_PERFDATA, D3DKMT_ADAPTER_PERFDATACAPS, D3DKMT_ADAPTERINFO, D3DKMT_CLOSEADAPTER,
-    D3DKMT_ENUMADAPTERS2, D3DKMT_QUERYADAPTERINFO, D3DKMTCloseAdapter, D3DKMTEnumAdapters2,
-    D3DKMTQueryAdapterInfo, KMTQAITYPE_ADAPTERPERFDATA, KMTQAITYPE_ADAPTERPERFDATA_CAPS,
-    KMTQUERYADAPTERINFOTYPE,
+    D3DKMT_ADAPTER_PERFDATA, D3DKMT_ADAPTER_PERFDATACAPS, D3DKMT_ADAPTERINFO,
+    D3DKMT_ADAPTERREGISTRYINFO, D3DKMT_CLOSEADAPTER, D3DKMT_ENUMADAPTERS2, D3DKMT_QUERYADAPTERINFO,
+    D3DKMT_SEGMENTSIZEINFO, D3DKMTCloseAdapter, D3DKMTEnumAdapters2, D3DKMTQueryAdapterInfo,
+    KMTQAITYPE_ADAPTERPERFDATA, KMTQAITYPE_ADAPTERPERFDATA_CAPS, KMTQAITYPE_ADAPTERREGISTRYINFO,
+    KMTQAITYPE_GETSEGMENTSIZE, KMTQUERYADAPTERINFOTYPE,
 };
 use windows_sys::Win32::Foundation::{FreeLibrary, HMODULE};
 use windows_sys::Win32::System::LibraryLoader::{GetProcAddress, LoadLibraryW};
@@ -56,16 +57,19 @@ impl EngineCounter {
         (added == 0).then_some(engine)
     }
 
-    fn read(&mut self) -> Probe<f32> {
+    fn read(&mut self) -> (Probe<f32>, Option<HashMap<u32, f32>>) {
         // SAFETY: the query is live.
         if unsafe { PdhCollectQueryData(self.query) } != 0 {
-            return Probe::Missing;
+            return (Probe::Missing, None);
         }
         if !self.collected {
             self.collected = true;
-            return Probe::Pending;
+            return (Probe::Pending, None);
         }
-        busiest_engine(&self.values()).into()
+        let values = self.values();
+        let busiest = busiest_engine(&values);
+        let by_process = busiest.map(|_| busiest_by_process(&values));
+        (busiest.into(), by_process)
     }
 
     fn values(&self) -> Vec<(String, f64)> {
@@ -153,6 +157,22 @@ fn busiest_engine(values: &[(String, f64)]) -> Option<f32> {
         .map(|percent| (percent / 100.0).clamp(0.0, 1.0) as f32)
 }
 
+/// Each process's share of the engine it uses most.
+fn busiest_by_process(values: &[(String, f64)]) -> HashMap<u32, f32> {
+    let mut processes: HashMap<u32, f32> = HashMap::new();
+    for (name, percent) in values {
+        let pid = name
+            .strip_prefix("pid_")
+            .and_then(|rest| rest.split('_').next()?.parse().ok());
+        if let Some(pid) = pid {
+            let share = (percent / 100.0).clamp(0.0, 1.0) as f32;
+            let busiest = processes.entry(pid).or_default();
+            *busiest = busiest.max(share);
+        }
+    }
+    processes
+}
+
 struct Adapter(u32);
 
 impl Adapter {
@@ -193,6 +213,29 @@ impl Drop for Adapter {
         // SAFETY: the enumeration handed over this handle.
         unsafe { D3DKMTCloseAdapter(&D3DKMT_CLOSEADAPTER { hAdapter: self.0 }) };
     }
+}
+
+/// The graphics card with the most memory of its own, which passes over the
+/// processor's built-in graphics and the software renderer.
+pub fn gpu_name() -> Option<String> {
+    Adapter::all()
+        .iter()
+        .filter_map(|adapter| {
+            let memory = adapter
+                .query::<D3DKMT_SEGMENTSIZEINFO>(KMTQAITYPE_GETSEGMENTSIZE)?
+                .DedicatedVideoMemorySize;
+            let info =
+                adapter.query::<D3DKMT_ADAPTERREGISTRYINFO>(KMTQAITYPE_ADAPTERREGISTRYINFO)?;
+            let text = info.AdapterString;
+            let end = text
+                .iter()
+                .position(|unit| *unit == 0)
+                .unwrap_or(text.len());
+            let name = String::from_utf16_lossy(&text[..end]).trim().to_owned();
+            (memory > 0 && !name.is_empty()).then_some((memory, name))
+        })
+        .max_by_key(|(memory, _)| *memory)
+        .map(|(_, name)| name)
 }
 
 /// Read-only handle to the installed NVIDIA Management Library (`nvml.dll`),
@@ -361,11 +404,13 @@ impl PlatformSensors {
             fans.into_iter().map(on_graphics_card).collect(),
             self.monitor.fans(),
         );
+        let (graphics, graphics_by_process) = self
+            .engines
+            .as_mut()
+            .map_or((Probe::Missing, None), EngineCounter::read);
         SensorReadings {
-            graphics: self
-                .engines
-                .as_mut()
-                .map_or(Probe::Missing, EngineCounter::read),
+            graphics,
+            graphics_by_process,
             processor_temperature: Probe::Missing,
             graphics_temperature: hottest.into(),
             fans: found_fans(fans),
@@ -442,6 +487,10 @@ mod tests {
         ];
         assert!((busiest_engine(&values).unwrap() - 0.55).abs() < 1e-6);
         assert_eq!(busiest_engine(&[]), None);
+        assert_eq!(
+            busiest_by_process(&values),
+            HashMap::from([(1, 0.3), (2, 0.4)])
+        );
     }
 
     #[test]

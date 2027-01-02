@@ -45,6 +45,7 @@ objc2-foundation = { version = "0.3", features = ["NSURL", "NSString", "NSValue"
 windows-sys = { version = "0.61", features = [
     "Wdk_Graphics_Direct3D",
     "Wdk_System_SystemInformation",
+    "Wdk_System_Threading",
     "Win32_Storage_FileSystem",
     "Win32_Security",
     "Win32_Foundation",
@@ -54,6 +55,7 @@ windows-sys = { version = "0.61", features = [
     "Win32_System_Performance",
     "Win32_System_Power",
     "Win32_System_SystemServices",
+    "Win32_System_Threading",
     "Win32_System_Registry",
     "Win32_UI_Shell",
 ] }

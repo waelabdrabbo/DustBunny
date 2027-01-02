@@ -24,6 +24,7 @@ use problems::Sustained;
 use processes::ProcessTracker;
 use sensors::{Probe, SensorReadings, Sensors};
 use serde::Serialize;
+use std::collections::HashMap;
 use std::time::{Duration, Instant};
 use sysinfo::{
     CpuRefreshKind, MemoryRefreshKind, Networks, ProcessRefreshKind, ProcessesToUpdate, System,
@@ -328,7 +329,7 @@ impl LiveSampler {
         let memory = self.sample_memory();
         let network = self.network.sample(&mut self.networks);
         let disk_activity = self.disk_activity.sample();
-        self.sample_processes();
+        self.sample_processes(readings.graphics_by_process.as_ref());
         self.sampled_at = Some(now);
 
         let status = LiveStatus {
@@ -446,7 +447,7 @@ impl LiveSampler {
         }))
     }
 
-    fn sample_processes(&mut self) {
+    fn sample_processes(&mut self, graphics: Option<&HashMap<u32, f32>>) {
         let now = Instant::now();
         if self.process_list.value().is_some()
             && self
@@ -468,7 +469,7 @@ impl LiveSampler {
         );
         self.process_list = self.processes.update(
             now,
-            processes::observe(&self.system),
+            processes::observe(&self.system, graphics),
             self.system.cpus().len(),
         );
     }

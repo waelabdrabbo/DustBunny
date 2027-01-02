@@ -383,14 +383,8 @@ mod tests {
             for (text, order) in [
                 (memory_used.clone(), "31.6 GB ع ع 12.3 GB"),
                 (joined(&[memory_used, swap]), "ع 2 GB · 31.6 GB ع ع 12.3 GB"),
-                (
-                    t_with(cx, "status.networkCaption", &written),
-                    "5 KB/s ع · ع",
-                ),
-                (
-                    t_with(cx, "status.diskActivityCaption", &written),
-                    "5 KB/s ع · ع",
-                ),
+                (t_with(cx, "status.networkUpload", &written), "5 KB/s ع"),
+                (t_with(cx, "status.diskActivityWrite", &written), "5 KB/s ع"),
                 (joined(&["الأسرع: CPU Fan"]), "CPU Fan :ع"),
                 (joined(&["Apple M1", "نواة"]), "ع · Apple M1"),
                 (

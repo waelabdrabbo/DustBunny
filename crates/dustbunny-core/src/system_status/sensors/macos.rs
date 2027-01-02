@@ -422,6 +422,7 @@ impl PlatformSensors {
             .or_else(|| self.smc.as_ref().and_then(Smc::gpu_temperature));
         SensorReadings {
             graphics: graphics_usage().into(),
+            graphics_by_process: None,
             processor_temperature: processor_temperature(&labelled).into(),
             graphics_temperature: gpu_temp.into(),
             fans: self

@@ -39,7 +39,6 @@ pub struct Page {
     lead: Option<AnyElement>,
     title_hint: Option<SharedString>,
     status: Option<AnyElement>,
-    meta: Option<AnyElement>,
     actions: Vec<AnyElement>,
     feedback: Vec<Entity<Feedback>>,
     fill: bool,
@@ -55,7 +54,6 @@ impl Page {
             lead: None,
             title_hint: None,
             status: None,
-            meta: None,
             actions: Vec::new(),
             feedback: Vec::new(),
             fill: false,
@@ -83,12 +81,6 @@ impl Page {
     /// A line that follows the title and gives way to it.
     pub fn status(mut self, status: impl IntoElement) -> Self {
         self.status = Some(status.into_any_element());
-        self
-    }
-
-    /// Read-only text beside the actions, e.g. a save state or counts.
-    pub fn meta(mut self, meta: impl IntoElement) -> Self {
-        self.meta = Some(meta.into_any_element());
         self
     }
 
@@ -164,7 +156,6 @@ impl RenderOnce for Page {
             .filter_map(|feedback| inline_feedback(feedback, None, FeedbackPlace::Page, cx))
             .collect();
         let has_status = self.status.is_some();
-        let has_side = self.meta.is_some() || !self.actions.is_empty();
         div()
             .relative()
             .size_full()
@@ -221,23 +212,14 @@ impl RenderOnce for Page {
                                     .overflow_hidden()
                                     .child(status)
                             }))
-                            .when(has_side, |this| {
+                            .when(!self.actions.is_empty(), |this| {
                                 this.child(
                                     div()
                                         .flex_none()
                                         .flex_row_dir(cx)
                                         .items_center()
-                                        .gap(px(16.))
-                                        .children(self.meta.map(|meta| {
-                                            div().text_size(FS_META).text_color(muted).child(meta)
-                                        }))
-                                        .child(
-                                            div()
-                                                .flex_row_dir(cx)
-                                                .items_center()
-                                                .gap(px(8.))
-                                                .children(self.actions),
-                                        ),
+                                        .gap(px(8.))
+                                        .children(self.actions),
                                 )
                             }),
                     )),

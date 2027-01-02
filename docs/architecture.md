@@ -76,6 +76,8 @@ On Windows `disk_health.rs` reads an NVMe drive's own health log through `IOCTL_
 | Processor temperature | HID sensors through `sysinfo` (undocumented)  | None without a kernel driver        | `hwmon`                   |
 | Graphics temperature  | HID sensors where the chip names them         | `D3DKMT_ADAPTER_PERFDATA`           | `hwmon`, NVML             |
 | Fans                  | `AppleSMC`, read commands only (undocumented) | NVML or `D3DKMT_ADAPTER_PERFDATA` (GPU), LibreHardwareMonitor (the rest) | `hwmon`                   |
+| Graphics use of an app | Not read, column hidden | PDH `GPU Engine` counters | Not read, column hidden |
+| Network use of an app | Not read, column hidden | `ProcessEnergyValues` (undocumented), not for services | Not read, column hidden |
 
 ## Dev & AI runtimes
 

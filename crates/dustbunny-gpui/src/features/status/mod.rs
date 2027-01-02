@@ -11,8 +11,7 @@ mod widgets;
 use crate::components::{
     Feedback, Hint, Hinted as _, LiveState, PILL, control, live_mark, sr_status,
 };
-use crate::format::uptime;
-use crate::i18n::{t, t_count, t_with};
+use crate::i18n::{t, t_count};
 use crate::page::Page;
 use crate::services::system_status::{self, Viewer};
 use crate::store::{Loaded, services, store};
@@ -427,11 +426,6 @@ impl Render for StatusPage {
                 .child(content.child(waiting).child(self.processes.clone()))
                 .into_any_element();
         };
-        let up = readings.live.uptime_seconds.filter(|up| *up > 0);
-        if let Some(up) = up {
-            let duration = uptime(up, cx);
-            page = page.meta(t_with(cx, "status.uptime", &[("duration", &duration)]));
-        }
         let spoken = problems.split_first().map(|(first, others)| {
             let mut spoken = problem_text(first, true, cx).to_string();
             if !others.is_empty() {

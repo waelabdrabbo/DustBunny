@@ -4,6 +4,7 @@
 //! stands alone, so a source an OS update breaks only loses its own card.
 
 use serde::Serialize;
+use std::collections::HashMap;
 
 #[cfg(target_os = "macos")]
 mod macos;
@@ -111,6 +112,8 @@ impl<T> From<Option<T>> for Probe<T> {
 pub(super) struct SensorReadings {
     /// Share of the busiest graphics processor, from 0 to 1.
     pub graphics: Probe<f32>,
+    /// The same share for each process that uses graphics, by its id.
+    pub graphics_by_process: Option<HashMap<u32, f32>>,
     pub processor_temperature: Probe<f32>,
     pub graphics_temperature: Probe<f32>,
     pub fans: Probe<Vec<FanSpeed>>,
@@ -137,7 +140,11 @@ pub(super) fn gpu_info() -> (Option<String>, Option<u32>) {
     {
         macos::gpu_info()
     }
-    #[cfg(not(target_os = "macos"))]
+    #[cfg(windows)]
+    {
+        (windows::gpu_name(), None)
+    }
+    #[cfg(not(any(target_os = "macos", windows)))]
     {
         (None, None)
     }
