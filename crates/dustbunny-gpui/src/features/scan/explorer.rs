@@ -458,6 +458,13 @@ impl Explorer {
         self.remote || self.read_only
     }
 
+    /// The scan has nothing to show so far, or its results are still on the way.
+    pub(super) fn is_unfilled(&self) -> bool {
+        self.expression.is_empty()
+            && self.layout.error.is_none()
+            && (self.is_scanning() || self.is_at_root() && self.summary.totals.files > 0)
+    }
+
     pub fn is_scanning(&self) -> bool {
         self.summary.status == ScanStatus::Scanning
     }

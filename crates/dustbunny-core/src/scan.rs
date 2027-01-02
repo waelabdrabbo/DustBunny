@@ -8,8 +8,8 @@ use crate::coverage::{
 use crate::paths::{OsBytes, path_key};
 use crate::platform::{
     EntryKind, EntryMeta, FLAG_COW_CLONE, FLAG_ERROR, FLAG_EXCLUDED, FLAG_HARDLINK_DUP,
-    FLAG_HIDDEN, FLAG_PLACEHOLDER, FLAG_SPECIAL, FLAG_SYMLINK, crosses_device, device_id,
-    file_physical_extent, mount_usage,
+    FLAG_HIDDEN, FLAG_PLACEHOLDER, FLAG_SPECIAL, FLAG_SYMLINK, NLINK_UNKNOWN, crosses_device,
+    device_id, file_physical_extent, mount_usage,
 };
 use crate::source::{RemoteSpec, ScanOrigin, SshSecret};
 use crate::tree::{NewEntry, NodeId, Tree};
@@ -22,7 +22,7 @@ use base64::engine::general_purpose::STANDARD as BASE64;
 use crossbeam_channel::{Receiver, Sender, bounded};
 use globset::{Glob, GlobSet, GlobSetBuilder};
 use serde::{Deserialize, Serialize};
-use std::collections::{HashSet, VecDeque};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -38,8 +38,6 @@ pub struct ScanOptions {
     pub cross_filesystems: bool,
     pub follow_symlinks: bool,
     #[serde(default)]
-    pub use_mft: bool,
-    #[serde(default)]
     pub privileged: bool,
     pub exclude_patterns: Vec<String>,
     pub exclude_app_data: bool,
@@ -53,7 +51,6 @@ impl Default for ScanOptions {
             include_hidden: true,
             cross_filesystems: false,
             follow_symlinks: false,
-            use_mft: false,
             privileged: false,
             exclude_patterns: Vec::new(),
             exclude_app_data: true,
@@ -287,9 +284,19 @@ enum SharedBlocks {
     Extent { offset: u64, length: u64 },
 }
 
+struct LinkedEntry {
+    index: usize,
+    identity: (u64, u64),
+    allocated: u64,
+    linked: bool,
+}
+
 struct ScanAccumulator {
     progress: ScanProgress,
-    hardlinks_seen: HashSet<(u64, u64)>,
+    /// Every file that may have several links. A first entry whose link count
+    /// the listing left out waits here with its allocation, and joins the
+    /// tree's link groups once another entry of the file turns up.
+    linked_files: HashMap<(u64, u64), Option<(NodeId, u64)>>,
     cow_extents_seen: HashSet<(u64, SharedBlocks)>,
     issues: Vec<CoverageIssue>,
     issue_count: u64,
@@ -304,7 +311,7 @@ impl ScanAccumulator {
         let now = Instant::now();
         Self {
             progress: ScanProgress::default(),
-            hardlinks_seen: HashSet::new(),
+            linked_files: HashMap::new(),
             cow_extents_seen: HashSet::new(),
             issues: Vec::new(),
             issue_count: 0,
@@ -487,9 +494,7 @@ where
         return crate::remote::run(prepared, on_progress);
     }
     #[cfg(windows)]
-    if prepared.options.use_mft
-        && let Some(outcome) = crate::dir_win::try_scan_mft(prepared, &mut on_progress)
-    {
+    if let Some(outcome) = scan_file_table(prepared, &mut on_progress)? {
         return Ok(outcome);
     }
     run_scan_inner(prepared, on_progress, read_directory)
@@ -507,7 +512,6 @@ fn run_scan_inner<F>(
 where
     F: FnMut(&ScanProgress),
 {
-    let started = Instant::now();
     let mut accumulator = ScanAccumulator::new();
     let root_paths: Vec<PathBuf> = prepared
         .roots
@@ -672,25 +676,35 @@ where
         if result.read_error || withheld || !result.entries.is_empty() {
             let mut batch: Vec<NewEntry> = Vec::with_capacity(result.entries.len());
             let mut dir_jobs: Vec<(usize, PathBuf, u64, bool, bool)> = Vec::new();
-            let mut hardlink_entries: Vec<(usize, (u64, u64), u64)> = Vec::new();
+            let mut hardlink_entries: Vec<LinkedEntry> = Vec::new();
             for entry in result.entries {
                 let real_allocated = entry.allocated;
                 let mut allocated = real_allocated;
                 let mut flags = entry.flags;
                 // A followed symlink resolves to the very inode of its target,
                 // so both copies share one identity just as hardlinks do.
-                let shared_identity = entry.nlink > 1
+                let may_be_linked = entry.nlink > 1 || entry.nlink == NLINK_UNKNOWN;
+                let shared_identity = may_be_linked
                     || (worker_context.follow_symlinks && entry.kind == EntryKind::File);
                 if entry.kind != EntryKind::Directory
                     && shared_identity
                     && let Some(identity) = entry.identity
                 {
-                    if entry.nlink > 1 {
-                        hardlink_entries.push((batch.len(), identity, real_allocated));
+                    let seen = accumulator.linked_files.contains_key(&identity);
+                    if !seen {
+                        accumulator.linked_files.insert(identity, None);
                     }
-                    if !accumulator.hardlinks_seen.insert(identity) {
+                    if may_be_linked {
+                        hardlink_entries.push(LinkedEntry {
+                            index: batch.len(),
+                            identity,
+                            allocated: real_allocated,
+                            linked: seen || entry.nlink > 1,
+                        });
+                    }
+                    if seen {
                         allocated = 0;
-                        if entry.nlink > 1 {
+                        if may_be_linked {
                             flags |= FLAG_HARDLINK_DUP;
                             accumulator.progress.hardlinks += 1;
                         }
@@ -756,9 +770,23 @@ where
             } else {
                 tree.insert_entries_batch(result.parent_id, batch)
             };
-            for (idx, identity, real_allocated) in hardlink_entries {
-                if let Some(&new_id) = inserted_ids.get(idx) {
-                    tree.register_hardlink(identity, new_id, real_allocated);
+            for entry in hardlink_entries {
+                let Some(&new_id) = inserted_ids.get(entry.index) else {
+                    continue;
+                };
+                if !entry.linked {
+                    accumulator
+                        .linked_files
+                        .insert(entry.identity, Some((new_id, entry.allocated)));
+                    continue;
+                }
+                let first = accumulator
+                    .linked_files
+                    .get_mut(&entry.identity)
+                    .and_then(Option::take);
+                tree.register_hardlink(entry.identity, new_id, entry.allocated);
+                if let Some((first_id, allocated)) = first {
+                    tree.register_hardlink(entry.identity, first_id, allocated);
                 }
             }
             accumulator.progress.total_files = tree.total_files;
@@ -813,7 +841,6 @@ where
         }
     }
 
-    let duration_ms = started.elapsed().as_millis() as u64;
     let status = if canceled {
         ScanStatus::Canceled
     } else if failed {
@@ -821,6 +848,108 @@ where
     } else {
         ScanStatus::Complete
     };
+    finish_scan(prepared, accumulator, status, on_progress)
+}
+
+/// Whether a scan covers one whole drive of a kind whose file table can stand
+/// in for walking it.
+pub fn covers_a_file_table(prepared: &PreparedScan) -> bool {
+    let [root] = prepared.roots.as_slice() else {
+        return false;
+    };
+    cfg!(windows)
+        && root.is_volume_root
+        && !prepared.is_remote()
+        && !prepared.options.follow_symlinks
+        && containing_volume(&root.path, &prepared.volumes)
+            .is_some_and(|volume| Path::new(&volume.mount) == root.path && has_file_table(volume))
+}
+
+/// Whether administrator rights open a table listing every file of a volume.
+pub fn has_file_table(volume: &VolumeInfo) -> bool {
+    cfg!(windows)
+        && !volume.network
+        && volume.file_system.eq_ignore_ascii_case("ntfs")
+        && crate::dir_win::drive_letter(Path::new(&volume.mount)).is_some()
+}
+
+/// Scan a whole NTFS drive from its file table, which takes administrator
+/// rights. `None` leaves the scan to the walk.
+#[cfg(windows)]
+fn scan_file_table(
+    prepared: &PreparedScan,
+    on_progress: &mut dyn FnMut(&ScanProgress),
+) -> crate::Result<Option<ScanOutcome>> {
+    if !covers_a_file_table(prepared) {
+        return Ok(None);
+    }
+    let root = &prepared.roots[0];
+    let mut accumulator = ScanAccumulator::new();
+    let Some((records, serial)) =
+        crate::dir_win::read_volume_mft(&root.path, &|| prepared.is_canceled())
+    else {
+        return Ok(None);
+    };
+
+    let globs = exclude_globset(
+        std::slice::from_ref(&root.path),
+        &prepared.options.exclude_patterns,
+    )?;
+    let app_key = prepared
+        .options
+        .exclude_app_data
+        .then(|| path_key(&crate::default_data_dir()));
+    let lock = || crate::Error::internal("scan tree lock poisoned");
+    let mut tree = prepared.tree.read().map_err(|_| lock())?.clone();
+    let stats = crate::dir_win::populate_tree_from_mft(
+        &mut tree,
+        (root.node_id, &root.path),
+        &records,
+        serial,
+        prepared.options.include_hidden,
+        &table_exclusions(&globs, app_key.as_deref()),
+    );
+    if prepared.is_canceled() {
+        return Ok(None);
+    }
+
+    let progress = &mut accumulator.progress;
+    progress.dirs_visited = stats.dirs + 1;
+    progress.files = stats.files;
+    progress.symlinks = stats.symlinks;
+    progress.hardlinks = stats.hardlinks;
+    progress.placeholders = stats.placeholders;
+    progress.excluded_entries = stats.excluded_entries;
+    progress.total_files = tree.total_files;
+    progress.total_dirs = tree.total_dirs;
+    progress.logical = tree.total_logical;
+    progress.allocated = tree.total_allocated;
+    *prepared.tree.write().map_err(|_| lock())? = tree;
+    finish_scan(prepared, accumulator, ScanStatus::Complete, on_progress).map(Some)
+}
+
+/// The walk's path exclusions, in the form filling a tree from the file table
+/// asks for them.
+#[cfg(any(windows, test))]
+fn table_exclusions<'a>(
+    globs: &'a GlobSet,
+    app_key: Option<&'a [u8]>,
+) -> impl Fn(&Path, Option<&[u8]>) -> bool + 'a {
+    move |folder, name| match name {
+        None => !globs.is_empty() || dir_may_contain_app_data(&path_key(folder), app_key),
+        Some(name) => path_excluded(globs, app_key, &mut Candidate::new(folder, name.to_vec())),
+    }
+}
+
+/// Settle a scan's status and work out its coverage from the filled tree.
+fn finish_scan(
+    prepared: &PreparedScan,
+    mut accumulator: ScanAccumulator,
+    status: ScanStatus,
+    mut on_progress: impl FnMut(&ScanProgress),
+) -> crate::Result<ScanOutcome> {
+    let canceled = status == ScanStatus::Canceled;
+    let duration_ms = accumulator.started.elapsed().as_millis() as u64;
     accumulator.progress.status = status;
     accumulator.progress.elapsed_ms = duration_ms;
     accumulator.progress.current_path.clear();
@@ -894,7 +1023,7 @@ where
     );
     let confidence = compute_confidence(
         completeness,
-        canceled || failed,
+        status != ScanStatus::Complete,
         accumulator.progress.dirs_visited,
     );
 
@@ -1263,8 +1392,7 @@ fn read_directory(
         return;
     }
     #[cfg(windows)]
-    if read_directory_win_fast(job, context, listing) {
-        let _ = buffer;
+    if read_directory_win_bulk(job, context, listing, buffer) {
         return;
     }
     let _ = buffer;
@@ -1272,8 +1400,13 @@ fn read_directory(
 }
 
 #[cfg(windows)]
-fn read_directory_win_fast(job: &Job, context: &WorkerContext, listing: &mut DirListing) -> bool {
-    let result = crate::dir_win::read_dir_win_fast(&job.path, |name, meta| {
+fn read_directory_win_bulk(
+    job: &Job,
+    context: &WorkerContext,
+    listing: &mut DirListing,
+    buffer: &mut Vec<u8>,
+) -> bool {
+    let result = crate::dir_win::read_dir_win_bulk(&job.path, buffer, |name, meta| {
         if context.cancel.load(Ordering::Relaxed) {
             return false;
         }
@@ -1415,18 +1548,20 @@ fn excluded(
         listing.excluded_entries += 1;
         return true;
     }
-    if job.may_contain_app_data
-        && let Some(app_key) = &context.app_key
-        && crate::paths::key_is_under(candidate.key(), app_key)
-    {
-        listing.excluded_entries += 1;
-        return true;
-    }
-    if !context.globs.is_empty() && context.globs.is_match(candidate.path()) {
+    let app_key = context
+        .app_key
+        .as_deref()
+        .filter(|_| job.may_contain_app_data);
+    if path_excluded(&context.globs, app_key, candidate) {
         listing.excluded_entries += 1;
         return true;
     }
     false
+}
+
+fn path_excluded(globs: &GlobSet, app_key: Option<&[u8]>, candidate: &mut Candidate<'_>) -> bool {
+    app_key.is_some_and(|app| crate::paths::key_is_under(candidate.key(), app))
+        || (!globs.is_empty() && globs.is_match(candidate.path()))
 }
 
 fn admit(
@@ -1732,6 +1867,245 @@ mod tests {
         ));
         fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_bulk_listing_matches_the_portable_listing() {
+        let root = temp_root("win-bulk-parity");
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::write(root.join("a.txt"), b"hello").unwrap();
+        fs::write(root.join("big.bin"), vec![1u8; 200_000]).unwrap();
+        fs::write(root.join("\u{645}\u{644}\u{641}.txt"), b"name").unwrap();
+        fs::hard_link(root.join("a.txt"), root.join("a-link.txt")).unwrap();
+        for index in 0..1500 {
+            fs::write(
+                root.join(format!("a-long-enough-name-{index:05}.dat")),
+                b"x",
+            )
+            .unwrap();
+        }
+        let context = WorkerContext {
+            cancel: Arc::new(AtomicBool::new(false)),
+            globs: Arc::new(GlobSetBuilder::new().build().unwrap()),
+            mounts: Arc::new(HashSet::new()),
+            app_key: None,
+            include_hidden: true,
+            cross_filesystems: false,
+            follow_symlinks: false,
+            visited_dirs: Arc::new(Mutex::new(HashSet::new())),
+        };
+        let job = Job {
+            node_id: 0,
+            device: 0,
+            path: root.clone(),
+            may_contain_app_data: false,
+            may_contain_mount: false,
+        };
+        let entries = |listing: DirListing| {
+            let mut entries: Vec<_> = listing
+                .entries
+                .into_iter()
+                .map(|entry| {
+                    (
+                        entry.name,
+                        entry.kind,
+                        entry.flags,
+                        entry.size,
+                        entry.allocated,
+                        entry.mtime,
+                        entry.identity,
+                        entry.child_path,
+                    )
+                })
+                .collect();
+            entries.sort_by(|left, right| left.0.cmp(&right.0));
+            entries
+        };
+        let mut bulk = DirListing::default();
+        assert!(read_directory_win_bulk(
+            &job,
+            &context,
+            &mut bulk,
+            &mut Vec::new()
+        ));
+        assert!(
+            bulk.entries
+                .iter()
+                .filter(|entry| entry.kind == EntryKind::File && entry.size > 0)
+                .all(|entry| entry.nlink == crate::platform::NLINK_UNKNOWN)
+        );
+        let mut portable = DirListing::default();
+        read_directory_std(&job, &context, &mut portable);
+
+        assert_eq!(entries(bulk), entries(portable));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_share_reports_link_counts_instead_of_trusting_file_ids() {
+        let root = temp_root("share-ids");
+        fs::write(root.join("a.bin"), vec![1u8; 9000]).unwrap();
+        let local = root.display().to_string();
+        let share = PathBuf::from(format!(r"\\localhost\{}", local.replacen(':', "$", 1)));
+        // Only an administrator account reaches the drive's own share.
+        if fs::read_dir(&share).is_ok() {
+            let mut links = Vec::new();
+            crate::dir_win::read_dir_win_bulk(&share, &mut Vec::new(), |_, meta| {
+                links.push(meta.nlink);
+                true
+            })
+            .unwrap();
+            assert_eq!(links, [1]);
+        }
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn only_a_local_ntfs_drive_has_a_file_table_to_read() {
+        let volume = |mount: &str, file_system: &str, network| VolumeInfo {
+            id: mount.to_owned(),
+            name: String::new(),
+            mount: mount.to_owned(),
+            file_system: file_system.to_owned(),
+            total_bytes: 0,
+            available_bytes: 0,
+            used_bytes: 0,
+            removable: false,
+            network,
+            read_only: false,
+            kind: String::new(),
+            is_home: false,
+            disk_id: String::new(),
+            disk_name: String::new(),
+            disk_index: None,
+            purgeable_bytes: None,
+        };
+        assert_eq!(
+            has_file_table(&volume("C:\\", "NTFS", false)),
+            cfg!(windows)
+        );
+        assert!(!has_file_table(&volume("Z:\\", "NTFS", true)));
+        assert!(!has_file_table(&volume("E:\\", "exFAT", false)));
+        assert!(!has_file_table(&volume("C:\\mounted\\disk", "NTFS", false)));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn a_drive_mounted_at_a_folder_has_no_reachable_file_table() {
+        let root = temp_root("mounted");
+        let mut prepared = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();
+        prepared.roots[0].is_volume_root = true;
+
+        assert!(!covers_a_file_table(&prepared));
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn the_file_table_leaves_out_what_the_walk_leaves_out() {
+        use crate::dir_win::{MftFileName, MftRecord, populate_tree_from_mft};
+        use os_str_bytes::OsStrBytes;
+
+        let root = temp_root("table-exclusions");
+        fs::create_dir(root.join("app")).unwrap();
+        fs::write(root.join("app").join("own.bin"), b"x").unwrap();
+        fs::write(root.join("keep.txt"), b"x").unwrap();
+        fs::write(root.join("skip.log"), b"x").unwrap();
+        let globs = exclude_globset(std::slice::from_ref(&root), &["*.log".to_owned()]).unwrap();
+        let app_key = path_key(&root.join("app"));
+        let record = |number, parent_record, is_dir, name: &str| MftRecord {
+            record_number: number,
+            is_dir,
+            names: vec![MftFileName {
+                parent_record,
+                namespace: 1,
+                name: name.as_bytes().to_vec(),
+            }],
+            ..MftRecord::default()
+        };
+        let records = [
+            record(30, 5, true, "app"),
+            record(31, 30, false, "own.bin"),
+            record(32, 5, false, "keep.txt"),
+            record(33, 5, false, "skip.log"),
+        ];
+        let mut tree = Tree::new();
+        let root_id = tree.root_id;
+        let stats = populate_tree_from_mft(
+            &mut tree,
+            (root_id, &root),
+            &records,
+            1,
+            true,
+            &table_exclusions(&globs, Some(&app_key)),
+        );
+        let table: Vec<Vec<u8>> = tree
+            .children(root_id)
+            .iter()
+            .map(|&id| tree.name_bytes(id).to_vec())
+            .collect();
+
+        let context = WorkerContext {
+            cancel: Arc::new(AtomicBool::new(false)),
+            globs: Arc::new(globs.clone()),
+            mounts: Arc::new(HashSet::new()),
+            app_key: Some(app_key.clone()),
+            include_hidden: true,
+            cross_filesystems: false,
+            follow_symlinks: false,
+            visited_dirs: Arc::new(Mutex::new(HashSet::new())),
+        };
+        let job = Job {
+            node_id: 0,
+            device: device_id(&fs::symlink_metadata(&root).unwrap()),
+            path: root.clone(),
+            may_contain_app_data: true,
+            may_contain_mount: false,
+        };
+        let mut walked = DirListing::default();
+        read_directory_std(&job, &context, &mut walked);
+        let walk: Vec<Vec<u8>> = walked.entries.into_iter().map(|entry| entry.name).collect();
+
+        assert_eq!(table, [std::ffi::OsStr::new("keep.txt").to_raw_bytes()]);
+        assert_eq!(table, walk);
+        assert_eq!(stats.excluded_entries, walked.excluded_entries);
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn hard_links_in_different_folders_are_billed_once_and_survive_a_removal() {
+        let root = temp_root("links-across");
+        for name in ["one", "two", "three"] {
+            fs::create_dir(root.join(name)).unwrap();
+        }
+        fs::write(root.join("one/file.bin"), vec![1u8; 200_000]).unwrap();
+        fs::hard_link(root.join("one/file.bin"), root.join("two/file.bin")).unwrap();
+        fs::hard_link(root.join("one/file.bin"), root.join("three/file.bin")).unwrap();
+        fs::write(root.join("one/other.bin"), vec![1u8; 200_000]).unwrap();
+        let prepared = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();
+
+        let outcome = run_scan(&prepared, |_| {}).unwrap();
+
+        assert_eq!(outcome.progress.hardlinks, 2);
+        let mut tree = prepared.tree.write().unwrap();
+        let billed = tree.total_allocated;
+        let single = tree.nodes[tree
+            .find_by_path(&prepared.roots[0].path.join("one").join("other.bin"))
+            .unwrap() as usize]
+            .allocated;
+        assert_eq!(billed, single * 2);
+        let first = ["one", "two", "three"]
+            .iter()
+            .filter_map(|name| {
+                tree.find_by_path(&prepared.roots[0].path.join(name).join("file.bin"))
+            })
+            .find(|&id| tree.nodes[id as usize].flags & FLAG_HARDLINK_DUP == 0)
+            .unwrap();
+        tree.remove_subtree(first);
+        assert_eq!(tree.total_allocated, billed);
+        drop(tree);
+        fs::remove_dir_all(root).unwrap();
     }
 
     #[cfg(target_os = "macos")]

@@ -33,7 +33,7 @@ DustBunny brings these jobs into one app:
 ### Scanning and exploring
 
 - **Fast, cancellable scans** with a compact mutable tree, on-disk allocation sizes, hardlink dedupe, symlink and mount safety, and coverage tracking.
-- **Administrator scans** — rescan a local location with administrator rights to measure folders a normal scan cannot read.
+- **Administrator scans** — scan with administrator rights, from a drive on the home screen or from a finished scan, to measure folders a normal scan cannot read. A whole NTFS drive is read straight from its file table, which takes seconds.
 - **Home disk cards** group partitions by physical disk, follow attached and ejected volumes without a reload, show a disk-full forecast when free space is shrinking, and open read-only S.M.A.R.T. health on macOS NVMe drives.
 - **Sunburst and treemap** exploration on a canvas renderer, with drill-down, breadcrumbs, top-N grouping, animated transitions, keyboard controls, and an accessible ledger. **Table**, **columns**, and **extension** views share the same inspector and filter.
 - **Live scan tree** — add, remove, rename, or resize files while the app is open and the chart, totals, ledgers, search results, and coverage update without a rescan. A Live updates switch pauses and resumes the watcher.

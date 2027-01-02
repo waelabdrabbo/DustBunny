@@ -113,6 +113,10 @@ pub struct ScanView {
     pub search_generation: AtomicU64,
     /// Logical, allocated, files, dirs as last read from the tree.
     pub known_totals: Mutex<Option<(u64, u64, u32, u32)>>,
+    /// The system is asking the user for administrator rights for this scan.
+    awaits_permission: AtomicBool,
+    /// Administrator rights were asked for and not used: declined, or failed.
+    missed_elevation: AtomicBool,
     /// Whether the scan writes a snapshot record when it finishes.
     save: AtomicBool,
     last_used: AtomicU64,
@@ -151,6 +155,8 @@ impl ScanView {
             ext_files_cache: Mutex::new((0, HashMap::new())),
             search_generation: AtomicU64::new(0),
             known_totals: Mutex::new(None),
+            awaits_permission: AtomicBool::new(false),
+            missed_elevation: AtomicBool::new(false),
             save: AtomicBool::new(true),
             last_used: AtomicU64::new(0),
         }
@@ -182,9 +188,27 @@ impl ScanView {
             ext_files_cache: Mutex::new((0, HashMap::new())),
             search_generation: AtomicU64::new(0),
             known_totals: Mutex::new(None),
+            awaits_permission: AtomicBool::new(false),
+            missed_elevation: AtomicBool::new(false),
             save: AtomicBool::new(true),
             last_used: AtomicU64::new(0),
         }
+    }
+
+    pub fn awaits_permission(&self) -> bool {
+        self.awaits_permission.load(Ordering::Relaxed)
+    }
+
+    pub fn set_awaits_permission(&self, awaits: bool) {
+        self.awaits_permission.store(awaits, Ordering::Relaxed);
+    }
+
+    pub fn missed_elevation(&self) -> bool {
+        self.missed_elevation.load(Ordering::Relaxed)
+    }
+
+    pub fn set_missed_elevation(&self) {
+        self.missed_elevation.store(true, Ordering::Relaxed);
     }
 
     pub fn set_save(&self, save: bool) {

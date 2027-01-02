@@ -459,6 +459,18 @@ impl Explorer {
             return EmptyState::new(t(cx, "chart.filterEmpty"))
                 .illustration(Illustration::SearchEmpty);
         }
+        let stopped = matches!(
+            self.summary.status,
+            ScanStatus::Failed | ScanStatus::Canceled
+        );
+        if !stopped && self.is_unfilled() {
+            let title = if self.summary.awaits_permission {
+                "scan.awaitingPermission"
+            } else {
+                "scan.scanning"
+            };
+            return EmptyState::new(t(cx, title)).busy(true);
+        }
         let failed_scan = match self.summary.status {
             ScanStatus::Failed => true,
             ScanStatus::Canceled => false,

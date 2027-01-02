@@ -44,6 +44,8 @@ pub struct UiState {
     pub lens: Lens,
     /// The chart hint is shown until the first drill.
     pub chart_hint_seen: bool,
+    /// The offer to read refused folders as administrator was put away.
+    pub admin_offer_hidden: bool,
     /// The order of the list beside the chart.
     pub child_sort: SortField,
     /// The order of the table and columns.

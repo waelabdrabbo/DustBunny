@@ -1,9 +1,9 @@
-//! Filling the folders a scan was refused from a second, elevated scan of
-//! just those folders.
+//! Bringing what an elevated scan read into the app's own scan: the folders it
+//! was refused, or a whole drive.
 
 use crate::coverage::{HiddenKind, IssueKind, compute_confidence, scope_completeness};
 use crate::platform::{EntryKind, FLAG_DENIED, FLAG_PARTIAL, FLAG_SCAN_ROOT};
-use crate::scan::{PreparedScan, ScanOutcome, ScanStatus};
+use crate::scan::{PreparedScan, ScanOutcome, ScanProgress, ScanStatus};
 use crate::store::{LoadedSnapshot, encode_path};
 use crate::tree::{NewEntry, NodeId, Tree};
 use std::collections::{HashSet, VecDeque};
@@ -21,6 +21,55 @@ pub fn refused_dirs(tree: &Tree) -> Vec<PathBuf> {
         })
         .map(|(id, _)| tree.path(id as NodeId))
         .collect()
+}
+
+/// Whether an elevated scan can stand in for the whole of `prepared`.
+pub fn check(prepared: &PreparedScan, scanned: &LoadedSnapshot) -> crate::Result<()> {
+    let roots = scanned.tree.scan_roots();
+    let covers = roots.len() == prepared.roots.len()
+        && prepared.roots.iter().all(|root| {
+            roots.contains(&root.node_id) && scanned.tree.path(root.node_id) == root.path
+        });
+    if scanned.meta.status != ScanStatus::Complete || !covers {
+        return Err(crate::Error::internal(
+            "the administrator scan did not cover the drive",
+        ));
+    }
+    Ok(())
+}
+
+/// Take over an elevated scan of everything `prepared` covers. Entries the
+/// scan had listed before keep their ids.
+pub fn adopt(prepared: &PreparedScan, scanned: LoadedSnapshot) -> crate::Result<ScanOutcome> {
+    check(prepared, &scanned)?;
+    let LoadedSnapshot {
+        meta,
+        tree: mut scanned_tree,
+        mut coverage,
+    } = scanned;
+    coverage.scope = prepared.scope.clone();
+    let mut outcome = ScanOutcome {
+        scan_id: prepared.id.to_string(),
+        status: meta.status,
+        progress: ScanProgress {
+            status: meta.status,
+            ..ScanProgress::default()
+        },
+        duration_ms: coverage.duration_ms,
+        coverage,
+    };
+    let mut tree = prepared
+        .tree
+        .write()
+        .map_err(|_| crate::Error::internal("scan tree lock poisoned"))?;
+    scanned_tree.keep_ids_of(&tree);
+    *tree = scanned_tree;
+    refresh_progress(&mut outcome, &tree);
+    drop(tree);
+    if let Ok(mut slot) = prepared.progress.lock() {
+        *slot = outcome.progress.clone();
+    }
+    Ok(outcome)
 }
 
 /// Put what an elevated scan read under the folders this scan was refused, and
@@ -110,8 +159,18 @@ pub fn graft(
     coverage.duration_ms += elevated.coverage.duration_ms;
     outcome.duration_ms = coverage.duration_ms;
 
+    refresh_progress(outcome, &tree);
+    drop(tree);
+    if let Ok(mut slot) = prepared.progress.lock() {
+        *slot = outcome.progress.clone();
+    }
+    Ok(())
+}
+
+/// Bring the outcome's progress in line with its coverage and the tree.
+fn refresh_progress(outcome: &mut ScanOutcome, tree: &Tree) {
     let progress = &mut outcome.progress;
-    let counts = &coverage.counts;
+    let counts = &outcome.coverage.counts;
     progress.dirs_visited = counts.dirs_visited;
     progress.dirs_denied = counts.dirs_denied;
     progress.dirs_errored = counts.dirs_errored;
@@ -133,11 +192,6 @@ pub fn graft(
     if outcome.duration_ms > 0 {
         progress.files_per_sec = progress.files as f64 / (outcome.duration_ms as f64 / 1000.0);
     }
-    drop(tree);
-    if let Ok(mut slot) = prepared.progress.lock() {
-        *slot = outcome.progress.clone();
-    }
-    Ok(())
 }
 
 fn copy_children(from: &Tree, source: NodeId, into: &mut Tree, target: NodeId) {
@@ -250,5 +304,111 @@ mod tests {
         assert_eq!(outcome.progress.allocated, whole.total_allocated);
         drop(merged);
         let _ = fs::remove_dir_all(&dir);
+    }
+}
+
+#[cfg(test)]
+mod adopt_tests {
+    use super::*;
+    use crate::scan::{ScanRequest, prepare_scan, run_scan};
+    use crate::store::SnapshotStore;
+    use std::path::Path;
+
+    fn fixture(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "dustbunny-adopt-{label}-{}-{}",
+            std::process::id(),
+            uuid::Uuid::now_v7()
+        ));
+        std::fs::create_dir_all(dir.join("files").join("sub")).unwrap();
+        dir
+    }
+
+    fn scanned(root: &Path, store: &Path) -> LoadedSnapshot {
+        let prepared = prepare_scan(ScanRequest::new(vec![root.to_path_buf()])).unwrap();
+        let outcome = run_scan(&prepared, |_| {}).unwrap();
+        let store = SnapshotStore::open(Some(store.to_path_buf())).unwrap();
+        let meta = store
+            .save_scan(&prepared, &outcome, &crate::now_rfc3339())
+            .unwrap();
+        let mut snapshot = store.load(&meta.id).unwrap();
+        let links = prepared.tree.read().unwrap().link_groups();
+        snapshot.tree.restore_link_groups(links);
+        snapshot
+    }
+
+    #[test]
+    fn an_adopted_scan_replaces_the_tree_and_keeps_its_hard_links() {
+        let dir = fixture("links");
+        let root = dir.join("files");
+        std::fs::write(root.join("a.bin"), vec![1u8; 200_000]).unwrap();
+        std::fs::hard_link(root.join("a.bin"), root.join("sub").join("b.bin")).unwrap();
+        let snapshot = scanned(&root, &dir.join("data"));
+        let prepared = prepare_scan(ScanRequest::new(vec![root])).unwrap();
+
+        let outcome = adopt(&prepared, snapshot).unwrap();
+
+        assert_eq!(outcome.scan_id, prepared.id.to_string());
+        assert_eq!(outcome.progress.files, 2);
+        assert_eq!(outcome.progress.hardlinks, 1);
+        let mut tree = prepared.tree.write().unwrap();
+        let billed = tree.total_allocated;
+        assert!(billed >= 200_000 && billed == outcome.progress.allocated);
+        let first = (0..tree.nodes.len() as NodeId)
+            .find(|&id| {
+                tree.nodes[id as usize].kind == EntryKind::File
+                    && tree.nodes[id as usize].allocated > 0
+            })
+            .unwrap();
+        tree.remove_subtree(first);
+        assert_eq!(tree.total_allocated, billed);
+        drop(tree);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn what_was_listed_before_keeps_its_id() {
+        let dir = fixture("ids");
+        let root = dir.join("files");
+        std::fs::write(root.join("sub").join("kept.bin"), vec![1u8; 9000]).unwrap();
+        std::fs::write(root.join("gone.bin"), vec![1u8; 7000]).unwrap();
+        let prepared = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();
+        run_scan(&prepared, |_| {}).unwrap();
+        let find = |tree: &Tree, name: &str| {
+            (0..tree.nodes.len() as NodeId)
+                .find(|&id| tree.node(id).is_some() && tree.name(id) == name)
+        };
+        let before = prepared.tree.read().unwrap().clone();
+        let gone = find(&before, "gone.bin").unwrap();
+        std::fs::remove_file(root.join("gone.bin")).unwrap();
+        std::fs::create_dir(root.join("a new one")).unwrap();
+        std::fs::write(root.join("a new one").join("new.bin"), vec![1u8; 5000]).unwrap();
+
+        adopt(&prepared, scanned(&root, &dir.join("data"))).unwrap();
+
+        let tree = prepared.tree.read().unwrap();
+        for name in ["sub", "kept.bin"] {
+            assert_eq!(find(&tree, name), find(&before, name));
+        }
+        assert!(tree.node(gone).is_none());
+        let new = find(&tree, "new.bin").unwrap();
+        assert!(new as usize >= before.nodes.len());
+        assert_eq!(tree.path(new), root.join("a new one").join("new.bin"));
+        assert_eq!(tree.total_files, 2);
+        assert_eq!(tree.total_logical, 14_000);
+        let live = tree.nodes.iter().filter(|node| !node.dead).count();
+        assert_eq!(tree.nodes.len() - live, tree.dead_count as usize);
+        drop(tree);
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_scan_of_another_folder_is_not_adopted() {
+        let dir = fixture("other");
+        let snapshot = scanned(&dir.join("files").join("sub"), &dir.join("data"));
+        let prepared = prepare_scan(ScanRequest::new(vec![dir.join("files")])).unwrap();
+
+        assert!(adopt(&prepared, snapshot).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }

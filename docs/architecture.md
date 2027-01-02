@@ -23,6 +23,10 @@ dustbunny-core
 
 Arena nodes have stable IDs for a session. Directories keep child vectors separately so live insert/remove never renumbers live references. Aggregate size/allocated/counts are maintained incrementally. Paths are stored as platform bytes; the interface receives display strings plus opaque node IDs.
 
+On Windows the walk lists each folder with `FileIdBothDirectoryInfo`, which returns sizes, allocations, and file IDs without opening the files. It does not return link counts, so a file ID seen twice marks a hard link. A file is opened only when the listing reports no allocation or no usable ID, or when it lies on a network share or a WSL distribution, which can span file systems that reuse IDs. Files another program is writing can lag behind their real size until it closes them.
+
+An elevated scan of a whole NTFS drive reads the `$MFT` instead (`dir_win.rs`): it follows the table's pieces, folds extension records into their files, and falls back to the walk when a piece cannot be located or any record is unreadable, since that record may be a folder. The app runs it as an elevated child and takes over the child's tree (`elevated::adopt`), with the hard-link groups in a side file because a stored tree leaves them out. Changes Windows has not written to the disk yet can be missing. The child reports nothing until it is done, so once the prompt is accepted the app walks the drive itself on two workers to fill the page, and `Tree::keep_ids_of` keeps the ids the page already holds when the child's tree takes over.
+
 ## Snapshots
 
 `scans/<uuidv7>/` contains:

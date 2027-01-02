@@ -53,11 +53,16 @@ const KINDS: [(IssueKind, &str, &str); 7] = [
 /// Snapshots were removed, so the figures measured before are out of date.
 pub struct CoverageChanged;
 
+/// The refused folders are to be read with administrator rights.
+pub struct RescanAsAdministrator;
+
 impl EventEmitter<CoverageChanged> for CoveragePanel {}
+impl EventEmitter<RescanAsAdministrator> for CoveragePanel {}
 
 pub struct CoveragePanel {
     report: Rc<CoverageReport>,
     remote: bool,
+    elevates: bool,
     snapshots_open: bool,
     snapshots: Loaded<VolumeSpaceDetails>,
     deleting: Option<String>,
@@ -221,14 +226,27 @@ struct Advice {
     text: SharedString,
     hint: SharedString,
     glyph: &'static str,
-    opens_settings: bool,
+    action: Option<AdviceAction>,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum AdviceAction {
+    OpenSettings,
+    Elevate,
 }
 
 impl CoveragePanel {
-    pub fn new(report: Rc<CoverageReport>, remote: bool, cx: &mut Context<Self>) -> Self {
+    /// `elevates` offers a rescan with administrator rights for what was refused.
+    pub fn new(
+        report: Rc<CoverageReport>,
+        remote: bool,
+        elevates: bool,
+        cx: &mut Context<Self>,
+    ) -> Self {
         Self {
             report,
             remote,
+            elevates,
             snapshots_open: false,
             snapshots: Loaded::default(),
             deleting: None,
@@ -265,7 +283,7 @@ impl CoveragePanel {
             text: t(cx, &format!("coverage.{key}Short")),
             hint: t(cx, &format!("coverage.{key}")),
             glyph,
-            opens_settings: false,
+            action: None,
         };
         let counts = &self.report.counts;
         let mut list = Vec::new();
@@ -273,12 +291,15 @@ impl CoveragePanel {
             match store(cx).read(cx).full_disk_access() {
                 Some(true) => list.push(advice("adviceFdaGranted", "lock-bold")),
                 _ => list.push(Advice {
-                    opens_settings: true,
+                    action: Some(AdviceAction::OpenSettings),
                     ..advice("adviceFda", "shield-warning-bold")
                 }),
             }
         } else if counts.dirs_denied > 0 || counts.errors > 0 {
-            list.push(advice("advicePermissions", "lock-bold"));
+            list.push(Advice {
+                action: (self.elevates && counts.dirs_denied > 0).then_some(AdviceAction::Elevate),
+                ..advice("advicePermissions", "lock-bold")
+            });
         }
         if counts.skipped_mounts > 0 {
             list.push(advice("adviceMounts", "hard-drive-bold"));
@@ -289,7 +310,7 @@ impl CoveragePanel {
         list
     }
 
-    fn advice_list(&self, advice: Vec<Advice>, cx: &App) -> Div {
+    fn advice_list(&self, advice: Vec<Advice>, cx: &Context<Self>) -> Div {
         let colors = tokens(cx).clone();
         let list = div().flex().flex_col().gap(px(8.));
         list.children(advice.into_iter().enumerate().map(|(index, item)| {
@@ -302,11 +323,18 @@ impl CoveragePanel {
                 .text_size(FS_META)
                 .child(icon(item.glyph, px(15.), colors.muted))
                 .child(div().flex_1().min_w_0().child(item.text.clone()))
-                .when(item.opens_settings, |this| {
+                .when(item.action == Some(AdviceAction::OpenSettings), |this| {
                     this.child(
                         Button::new("open-access", t(cx, "access.openSettings"))
                             .small()
                             .on_click(move |_, _, cx| open_privacy(&feedback, cx)),
+                    )
+                })
+                .when(item.action == Some(AdviceAction::Elevate), |this| {
+                    this.child(
+                        Button::new("rescan-elevated", t(cx, "scan.rescanPrivileged"))
+                            .small()
+                            .on_click(cx.listener(|_, _, _, cx| cx.emit(RescanAsAdministrator))),
                     )
                 })
                 .child(info("advice-info", item.text, item.hint))
@@ -349,7 +377,7 @@ impl CoveragePanel {
             )
     }
 
-    fn issues(&self, narrow: bool, cx: &App) -> Option<AnyElement> {
+    fn issues(&self, narrow: bool, cx: &Context<Self>) -> Option<AnyElement> {
         let advice = self.advice(cx);
         let report = &self.report;
         let colors = tokens(cx).clone();

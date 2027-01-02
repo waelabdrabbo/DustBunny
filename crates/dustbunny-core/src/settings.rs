@@ -248,7 +248,6 @@ impl Settings {
             include_hidden: self.include_hidden,
             cross_filesystems: self.cross_filesystems,
             follow_symlinks: false,
-            use_mft: false,
             privileged: false,
             exclude_patterns: self.exclude_patterns.clone(),
             exclude_app_data: true,

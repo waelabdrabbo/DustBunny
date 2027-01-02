@@ -52,6 +52,14 @@ struct HardlinkTracker {
     by_node: HashMap<NodeId, (u64, u64)>,
 }
 
+/// The entries of one hard-linked file, which a stored tree leaves out.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LinkGroup {
+    pub identity: (u64, u64),
+    pub allocated: u64,
+    pub nodes: Vec<NodeId>,
+}
+
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Tree {
     pub nodes: Vec<Node>,
@@ -553,6 +561,103 @@ impl Tree {
         if !group.nodes.contains(&id) {
             group.nodes.push(id);
         }
+    }
+
+    pub fn link_groups(&self) -> Vec<LinkGroup> {
+        self.hardlinks
+            .by_identity
+            .iter()
+            .map(|(&identity, group)| LinkGroup {
+                identity,
+                allocated: group.allocated,
+                nodes: group.nodes.clone(),
+            })
+            .collect()
+    }
+
+    /// Put back the groups of the tree this one was stored from.
+    pub fn restore_link_groups(&mut self, groups: Vec<LinkGroup>) {
+        for group in groups {
+            for node in group.nodes {
+                if (node as usize) < self.nodes.len() {
+                    self.register_hardlink(group.identity, node, group.allocated);
+                }
+            }
+        }
+    }
+
+    /// Give every entry the id the same path has in `earlier`, so ids handed out
+    /// from that tree stay good. An id whose path is gone stays behind dead.
+    pub fn keep_ids_of(&mut self, earlier: &Tree) {
+        let kept = earlier.nodes.len();
+        let mut ids = vec![NO_NODE; self.nodes.len()];
+        ids[self.root_id as usize] = earlier.root_id;
+        let mut pairs = vec![(earlier.root_id, self.root_id)];
+        let mut named: HashMap<&[u8], NodeId> = HashMap::new();
+        while let Some((old, new)) = pairs.pop() {
+            named.clear();
+            let children = earlier.children(old).iter();
+            named.extend(children.map(|&child| (earlier.name_bytes(child), child)));
+            for &child in self.children(new) {
+                let Some(&same) = named.get(self.name_bytes(child)) else {
+                    continue;
+                };
+                if earlier.is_dir(same) == self.is_dir(child) {
+                    ids[child as usize] = same;
+                    if self.is_dir(child) {
+                        pairs.push((same, child));
+                    }
+                }
+            }
+        }
+        let mut next = kept as NodeId;
+        for id in &mut ids {
+            if *id == NO_NODE {
+                *id = next;
+                next += 1;
+            }
+        }
+
+        let gone = Node {
+            parent: earlier.root_id,
+            name_off: 0,
+            name_len: 0,
+            kind: EntryKind::File,
+            flags: 0,
+            size: 0,
+            allocated: 0,
+            file_count: 0,
+            dir_count: 0,
+            mtime: 0,
+            dir_index: NO_NODE,
+            mask: 0,
+            dead: true,
+        };
+        let count = self.nodes.len();
+        let mut nodes = vec![gone; next as usize];
+        for (node, &id) in self.nodes.drain(..).zip(&ids) {
+            nodes[id as usize] = Node {
+                parent: ids[node.parent as usize],
+                ..node
+            };
+        }
+        self.dead_count += (nodes.len() - count) as u32;
+        self.nodes = nodes;
+        self.root_id = earlier.root_id;
+        for child in self.dirs.iter_mut().flat_map(|dir| &mut dir.children) {
+            *child = ids[*child as usize];
+        }
+        let groups = self.link_groups();
+        self.hardlinks = HardlinkTracker::default();
+        self.restore_link_groups(
+            groups
+                .into_iter()
+                .map(|group| LinkGroup {
+                    nodes: group.nodes.iter().map(|&id| ids[id as usize]).collect(),
+                    ..group
+                })
+                .collect(),
+        );
     }
 
     pub fn update_hardlink_allocated(&mut self, identity: (u64, u64), allocated: u64) {

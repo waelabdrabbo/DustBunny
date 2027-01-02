@@ -885,6 +885,8 @@ mod tests {
             saved: false,
             created_at: None,
             origin: Default::default(),
+            awaits_permission: false,
+            missed_elevation: false,
         };
         for (status, phase) in [
             (ScanStatus::Scanning, Phase::Scanning),

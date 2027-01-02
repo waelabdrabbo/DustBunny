@@ -22,6 +22,9 @@ pub struct ScanArgs {
     /// Read more paths from a file, one encoded path per line.
     #[arg(long, hide = true, value_name = "FILE")]
     pub paths_from: Option<PathBuf>,
+    /// Write the hard-link groups, which a saved tree leaves out, to a file.
+    #[arg(long, hide = true, value_name = "FILE")]
+    pub links_to: Option<PathBuf>,
     /// Tree depth in terminal and JSON output.
     #[arg(long, default_value_t = 2)]
     pub depth: usize,
@@ -87,6 +90,15 @@ pub fn run(store: &SnapshotStore, args: ScanArgs, _no_color: bool) -> dustbunny_
     })?;
     if let Some(bar) = progress {
         bar.finish_and_clear();
+    }
+
+    if let Some(file) = &args.links_to {
+        let groups = prepared
+            .tree
+            .read()
+            .map_err(|_| dustbunny_core::Error::internal("scan tree lock poisoned"))?
+            .link_groups();
+        std::fs::write(file, serde_json::to_vec(&groups)?)?;
     }
 
     let mut saved_meta = None;

@@ -133,6 +133,8 @@ pub struct ScanSummary {
     pub saved: bool,
     pub created_at: Option<String>,
     pub origin: ScanOrigin,
+    pub awaits_permission: bool,
+    pub missed_elevation: bool,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -280,8 +282,22 @@ pub fn scan_start(app: &Services, request: StartScanRequest) -> ApiResult<ScanSu
                 });
             };
             let outcome = if prepared.options.privileged {
-                run_privileged_scan(&prepared, on_progress, |targets| {
-                    scan_elevated(&prepared, targets)
+                let report = |awaits| {
+                    view_for_thread.set_awaits_permission(awaits);
+                    app_handle.emit(Event::ScanUpdated {
+                        scan_id: scan_id.clone(),
+                    });
+                };
+                run_privileged_scan(&prepared, on_progress, |targets, allowed| {
+                    report(true);
+                    scan_elevated(&prepared, targets, || {
+                        report(false);
+                        allowed();
+                    })
+                    .inspect_err(|_| {
+                        view_for_thread.set_missed_elevation();
+                        report(false);
+                    })
                 })
             } else {
                 run_scan(&prepared, on_progress)
@@ -1047,6 +1063,8 @@ pub(super) fn summary_from_view(view: &ScanView, saved: bool) -> ScanSummary {
             .map(|meta| meta.origin.clone())
             .or_else(|| prepared.as_ref().map(|prepared| prepared.origin.clone()))
             .unwrap_or_default(),
+        awaits_permission: view.awaits_permission(),
+        missed_elevation: view.missed_elevation(),
     }
 }
 

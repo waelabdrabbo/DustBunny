@@ -1,17 +1,18 @@
-//! Windows NTFS `$MFT` parser and fast `FindFirstFileExW` directory listing.
+//! Windows NTFS `$MFT` parser and bulk directory listing.
 //!
 //! The MFT record parser and tree builder are pure and cross-platform so they
-//! are unit-tested on every OS. The live volume reader and `FindFirstFileExW`
-//! enumeration compile on Windows only.
+//! are unit-tested on every OS. The live volume reader and the
+//! bulk listing compile on Windows only.
 
 use crate::platform::{
     EntryKind, FLAG_EXCLUDED, FLAG_HARDLINK_DUP, FLAG_HIDDEN, FLAG_PLACEHOLDER, FLAG_SYMLINK,
     is_windows_cloud_placeholder,
 };
 use crate::tree::{NewEntry, NodeId, Tree};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap};
 
 const MFT_MAGIC: &[u8; 4] = b"FILE";
+const MFT_MAGIC_BAD: &[u8; 4] = b"BAAD";
 const MFT_FLAG_IN_USE: u16 = 0x0001;
 const MFT_FLAG_DIRECTORY: u16 = 0x0002;
 
@@ -19,61 +20,123 @@ const ATTR_STANDARD_INFO: u32 = 0x10;
 const ATTR_FILE_NAME: u32 = 0x30;
 const ATTR_DATA: u32 = 0x80;
 const ATTR_REPARSE_POINT: u32 = 0xC0;
+const ATTR_FLAGS_COMPRESSED_OR_SPARSE: u16 = 0x80FF;
+
+const REPARSE_TAG_WOF: u32 = 0x8000_0017;
+const REPARSE_TAG_CLOUD: u32 = 0x9000_001A;
+const REPARSE_TAG_CLOUD_MASK: u32 = 0xFFFF_0FFF;
+const WOF_STREAM: &str = "WofCompressedData";
 const ATTR_END: u32 = 0xFFFF_FFFF;
 
 const FILE_ATTR_HIDDEN: u32 = 0x0002;
 const FILE_ATTR_REPARSE_POINT: u32 = 0x0400;
 
+/// On disk `0x40000` says the file has extended attributes; a listing uses the
+/// bit for recall-on-open. The reparse tag tells more than the reparse bit.
+const ATTRS_WITH_ANOTHER_MEANING_ON_DISK: u32 = 0x0004_0000 | FILE_ATTR_REPARSE_POINT;
+
 const NTFS_ROOT_RECORD: u64 = 5;
 const NTFS_FIRST_USER_RECORD: u64 = 24;
 const WINDOWS_TO_UNIX_EPOCH_100NS: u64 = 116_444_736_000_000_000;
+
+const MFT_REFERENCE_MASK: u64 = 0x0000_FFFF_FFFF_FFFF;
+const MFT_BATCH_BYTES: u64 = 32 * 1024 * 1024;
+const MFT_READ_BYTES: usize = 4 * 1024 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct MftFileName {
     pub parent_record: u64,
     /// 0 = POSIX, 1 = Win32, 2 = DOS (8.3), 3 = Win32 & DOS.
     pub namespace: u8,
-    pub name: String,
+    /// The name in the encoding the tree stores (WTF-8).
+    pub name: Vec<u8>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+/// Clusters of a stream: `lcn` is `None` for a hole.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Extent {
+    pub vcn: u64,
+    pub clusters: u64,
+    pub lcn: Option<u64>,
+}
+
+/// A file as the `$MFT` describes it. An extension record holds the attributes
+/// its base record had no room for; `merge_extensions` folds it in.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct MftRecord {
     pub record_number: u64,
+    pub sequence: u16,
+    /// The record this one extends.
+    pub base: Option<u64>,
     pub is_dir: bool,
-    pub is_reparse: bool,
-    pub is_hidden: bool,
-    pub is_placeholder: bool,
-    pub hard_link_count: u16,
+    pub dos_attrs: u32,
+    pub reparse_tag: Option<u32>,
+    /// The cluster the reparse data starts at when it lies outside the record;
+    /// `read_mft` fetches the tag from there.
+    pub reparse_cluster: Option<u64>,
     pub mtime: i64,
-    pub logical_size: u64,
-    pub allocated_size: u64,
+    /// Logical and allocated size of the unnamed data stream.
+    pub data: Option<(u64, u64)>,
+    /// Allocation of the stream that holds a file Windows compressed itself.
+    pub wof_allocated: Option<u64>,
     pub names: Vec<MftFileName>,
+    /// Where the unnamed data stream lies, kept for the `$MFT` itself.
+    pub extents: Vec<Extent>,
 }
 
 impl MftRecord {
-    /// Preferred display names for this record. When a directory entry has both
-    /// a Win32 name and a legacy DOS 8.3 alias under the same parent, keep only
-    /// the long name.
-    pub fn preferred_names(&self) -> Vec<&MftFileName> {
-        let mut by_parent: HashMap<u64, Vec<&MftFileName>> = HashMap::new();
-        for name in &self.names {
-            by_parent.entry(name.parent_record).or_default().push(name);
+    /// Whether Windows shows the entry as a link. It hides the reparse points
+    /// of compressed system files and of cloud folders and files.
+    pub fn is_link(&self) -> bool {
+        match self.reparse_tag {
+            Some(tag) => !self.is_cloud() && tag != REPARSE_TAG_WOF,
+            None => self.dos_attrs & FILE_ATTR_REPARSE_POINT != 0,
         }
-        let mut out = Vec::new();
-        let mut parents: Vec<u64> = by_parent.keys().copied().collect();
-        parents.sort_unstable();
-        for parent in parents {
-            let group = &by_parent[&parent];
-            let has_non_dos = group.iter().any(|item| item.namespace != 2);
-            for item in group {
-                if has_non_dos && item.namespace == 2 {
-                    continue;
-                }
-                out.push(*item);
-            }
-        }
-        out
     }
+
+    fn is_cloud(&self) -> bool {
+        self.reparse_tag
+            .is_some_and(|tag| tag & REPARSE_TAG_CLOUD_MASK == REPARSE_TAG_CLOUD)
+    }
+
+    pub fn is_hidden(&self) -> bool {
+        self.dos_attrs & FILE_ATTR_HIDDEN != 0
+    }
+
+    pub fn logical_size(&self) -> u64 {
+        self.data.map_or(0, |(logical, _)| logical)
+    }
+
+    pub fn allocated_size(&self) -> u64 {
+        self.wof_allocated
+            .or(self.data.map(|(_, allocated)| allocated))
+            .unwrap_or(0)
+    }
+
+    pub fn is_placeholder(&self) -> bool {
+        is_windows_cloud_placeholder(self.dos_attrs & !ATTRS_WITH_ANOTHER_MEANING_ON_DISK)
+            || (self.is_cloud() && self.logical_size() > 0 && self.allocated_size() == 0)
+    }
+
+    /// The names the entry is listed under: an 8.3 alias of a long name in the
+    /// same folder is not another link.
+    pub fn listed_names(&self) -> impl Iterator<Item = &MftFileName> {
+        self.names.iter().filter(|name| {
+            name.namespace != 2
+                || !self
+                    .names
+                    .iter()
+                    .any(|other| other.namespace != 2 && other.parent_record == name.parent_record)
+        })
+    }
+}
+
+/// What one record slot of the `$MFT` holds.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MftSlot {
+    Unused,
+    Unreadable,
+    Record(MftRecord),
 }
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -125,170 +188,355 @@ pub fn apply_usa_fixup(record: &mut [u8], sector_size: usize) -> bool {
     true
 }
 
-/// Parse one raw NTFS `FILE` record (typically 1024 bytes). Returns `None` for
-/// unused, invalid, or non-base (extension) records.
-pub fn parse_mft_record(raw: &[u8], record_number: u64) -> Option<MftRecord> {
-    if raw.len() < 48 || &raw[0..4] != MFT_MAGIC {
-        return None;
+/// Parse one raw NTFS `FILE` record, reversing its fixup in place.
+pub fn parse_mft_record(buf: &mut [u8], record_number: u64) -> MftSlot {
+    if buf.len() < 48 {
+        return MftSlot::Unreadable;
     }
-    let mut buf = raw.to_vec();
-    if !apply_usa_fixup(&mut buf, 512) {
-        return None;
+    if &buf[0..4] != MFT_MAGIC {
+        return if &buf[0..4] == MFT_MAGIC_BAD {
+            MftSlot::Unreadable
+        } else {
+            MftSlot::Unused
+        };
     }
-    let flags = read_u16(&buf, 22)?;
+    let flags = read_u16(buf, 22).unwrap_or(0);
     if flags & MFT_FLAG_IN_USE == 0 {
-        return None;
+        return MftSlot::Unused;
     }
-    let base_ref = read_u64(&buf, 32)? & 0x0000_FFFF_FFFF_FFFF;
-    if base_ref != 0 {
-        return None;
+    if !apply_usa_fixup(buf, 512) {
+        return MftSlot::Unreadable;
     }
-    let is_dir = flags & MFT_FLAG_DIRECTORY != 0;
-    let hard_link_count = read_u16(&buf, 18)?.max(1);
-    let first_attr = read_u16(&buf, 20)? as usize;
-    let used_size = (read_u32(&buf, 24)? as usize).min(buf.len());
+    match parse_attributes(buf, record_number, flags) {
+        Some(record) => MftSlot::Record(record),
+        None => MftSlot::Unreadable,
+    }
+}
+
+fn parse_attributes(buf: &[u8], record_number: u64, flags: u16) -> Option<MftRecord> {
+    let base_ref = read_u64(buf, 32)? & MFT_REFERENCE_MASK;
+    let sequence = read_u16(buf, 16)?;
+    let mut record = MftRecord {
+        record_number,
+        sequence,
+        // The base reference of the `$MFT`'s own extension records is record 0
+        // with its sequence number, so only an all-zero field means none.
+        base: (read_u64(buf, 32)? != 0).then_some(base_ref),
+        is_dir: flags & MFT_FLAG_DIRECTORY != 0,
+        ..MftRecord::default()
+    };
+    let first_attr = read_u16(buf, 20)? as usize;
+    let used_size = (read_u32(buf, 24)? as usize).min(buf.len());
     if first_attr < 42 || first_attr >= used_size {
         return None;
     }
 
-    let mut is_reparse = false;
-    let mut is_hidden = false;
-    let mut is_placeholder = false;
-    let mut mtime = 0i64;
-    let mut logical_size = 0u64;
-    let mut allocated_size = 0u64;
-    let mut names = Vec::new();
-
     let mut offset = first_attr;
     while offset + 8 <= used_size {
-        let attr_type = read_u32(&buf, offset)?;
+        let attr_type = read_u32(buf, offset)?;
         if attr_type == ATTR_END {
             break;
         }
-        let attr_len = read_u32(&buf, offset + 4)? as usize;
-        if attr_len < 16 || offset.saturating_add(attr_len) > used_size {
-            break;
+        let attr_len = read_u32(buf, offset + 4)? as usize;
+        if attr_len < 24 || offset.saturating_add(attr_len) > used_size {
+            return None;
         }
-        let non_resident = buf[offset + 8] != 0;
-        let name_len = buf[offset + 9] as usize;
+        let attr = &buf[offset..offset + attr_len];
+        let resident = attr[8] == 0;
         match attr_type {
-            ATTR_STANDARD_INFO if !non_resident => {
-                if let Some(content) = resident_content(&buf, offset, attr_len)
-                    && content.len() >= 36
-                {
-                    let modified = read_u64(content, 8).unwrap_or(0);
-                    mtime = filetime_to_unix_secs(modified);
-                    let dos_attrs = read_u32(content, 32).unwrap_or(0);
-                    is_hidden |= dos_attrs & FILE_ATTR_HIDDEN != 0;
-                    is_reparse |= dos_attrs & FILE_ATTR_REPARSE_POINT != 0;
-                    is_placeholder |= is_windows_cloud_placeholder(dos_attrs);
+            ATTR_STANDARD_INFO if resident => {
+                let content = resident_content(attr)?;
+                record.mtime = filetime_to_unix_secs(read_u64(content, 8)?);
+                record.dos_attrs = read_u32(content, 32)?;
+            }
+            ATTR_FILE_NAME if resident => {
+                record
+                    .names
+                    .extend(parse_file_name(resident_content(attr)?));
+            }
+            ATTR_DATA if attr[9] == 0 => {
+                if resident || read_u64(attr, 16)? == 0 {
+                    record.data = Some(stream_sizes(attr, resident)?);
+                }
+                if !resident && (record_number == 0 || record.base == Some(0)) {
+                    record.extents.extend(decode_extents(attr)?);
                 }
             }
-            ATTR_FILE_NAME if !non_resident => {
-                if let Some(content) = resident_content(&buf, offset, attr_len)
-                    && let Some(parsed) = parse_file_name_attr(content)
-                {
-                    if parsed.dos_attrs & FILE_ATTR_HIDDEN != 0 {
-                        is_hidden = true;
-                    }
-                    if parsed.dos_attrs & FILE_ATTR_REPARSE_POINT != 0 {
-                        is_reparse = true;
-                    }
-                    if is_windows_cloud_placeholder(parsed.dos_attrs) {
-                        is_placeholder = true;
-                    }
-                    if mtime == 0 {
-                        mtime = parsed.mtime;
-                    }
-                    names.push(parsed.file_name);
+            ATTR_DATA if is_wof_stream(attr) => {
+                if resident || read_u64(attr, 16)? == 0 {
+                    record.wof_allocated = Some(stream_sizes(attr, resident)?.1);
                 }
             }
-            ATTR_DATA if name_len == 0 => {
-                if non_resident {
-                    if offset + 56 <= used_size {
-                        let lowest_vcn = read_u64(&buf, offset + 16).unwrap_or(0);
-                        if lowest_vcn == 0 {
-                            allocated_size = read_u64(&buf, offset + 40).unwrap_or(0);
-                            logical_size = read_u64(&buf, offset + 48).unwrap_or(0);
-                        }
-                    }
-                } else if let Some(value_len) = read_u32(&buf, offset + 16) {
-                    let len = u64::from(value_len);
-                    logical_size = len;
-                    allocated_size = len;
-                }
+            ATTR_REPARSE_POINT if resident => {
+                record.reparse_tag = read_u32(resident_content(attr)?, 0);
             }
-            ATTR_REPARSE_POINT => {
-                is_reparse = true;
+            ATTR_REPARSE_POINT if read_u64(attr, 16)? == 0 => {
+                record.reparse_cluster = decode_extents(attr)?.first()?.lcn;
             }
             _ => {}
         }
         offset += attr_len;
     }
+    Some(record)
+}
 
-    Some(MftRecord {
-        record_number,
-        is_dir,
-        is_reparse,
-        is_hidden,
-        is_placeholder,
-        hard_link_count,
-        mtime,
-        logical_size,
-        allocated_size,
-        names,
+/// Logical and allocated size from the first piece of a data attribute. A
+/// compressed or sparse stream keeps what it really occupies in a field of its
+/// own.
+fn stream_sizes(attr: &[u8], resident: bool) -> Option<(u64, u64)> {
+    if resident {
+        let len = u64::from(read_u32(attr, 16)?);
+        return Some((len, len.div_ceil(8) * 8));
+    }
+    let squeezed = read_u16(attr, 12)? & ATTR_FLAGS_COMPRESSED_OR_SPARSE != 0;
+    let runs_at = read_u16(attr, 32)? as usize;
+    let allocated = if squeezed && runs_at >= 72 {
+        read_u64(attr, 64)?
+    } else {
+        read_u64(attr, 40)?
+    };
+    Some((read_u64(attr, 48)?, allocated))
+}
+
+fn is_wof_stream(attr: &[u8]) -> bool {
+    let chars = attr[9] as usize;
+    let at = read_u16(attr, 10).unwrap_or(0) as usize;
+    chars == WOF_STREAM.len()
+        && attr.get(at..at + chars * 2).is_some_and(|raw| {
+            raw.as_chunks::<2>()
+                .0
+                .iter()
+                .map(|&pair| u16::from_le_bytes(pair))
+                .eq(WOF_STREAM.encode_utf16())
+        })
+}
+
+/// Decode the mapping pairs of a non-resident attribute.
+fn decode_extents(attr: &[u8]) -> Option<Vec<Extent>> {
+    let mut vcn = read_u64(attr, 16)?;
+    let mut at = read_u16(attr, 32)? as usize;
+    let mut lcn = 0i64;
+    let mut out = Vec::new();
+    loop {
+        let header = *attr.get(at)?;
+        if header == 0 {
+            return Some(out);
+        }
+        let (length_bytes, offset_bytes) = ((header & 0x0F) as usize, (header >> 4) as usize);
+        if length_bytes == 0 || length_bytes > 8 || offset_bytes > 8 {
+            return None;
+        }
+        at += 1;
+        let clusters = u64::try_from(read_signed(attr.get(at..at + length_bytes)?)).ok()?;
+        at += length_bytes;
+        let start = if offset_bytes == 0 {
+            None
+        } else {
+            lcn = lcn.checked_add(read_signed(attr.get(at..at + offset_bytes)?))?;
+            Some(u64::try_from(lcn).ok()?)
+        };
+        at += offset_bytes;
+        out.push(Extent {
+            vcn,
+            clusters,
+            lcn: start,
+        });
+        vcn = vcn.checked_add(clusters)?;
+    }
+}
+
+fn read_signed(bytes: &[u8]) -> i64 {
+    let negative = bytes.last().is_some_and(|byte| byte & 0x80 != 0);
+    let mut out = [if negative { 0xFF } else { 0 }; 8];
+    out[..bytes.len()].copy_from_slice(bytes);
+    i64::from_le_bytes(out)
+}
+
+fn parse_file_name(content: &[u8]) -> Option<MftFileName> {
+    let parent_record = read_u64(content, 0)? & MFT_REFERENCE_MASK;
+    let name_chars = *content.get(64)? as usize;
+    let namespace = *content.get(65)?;
+    let units = content.get(66..66 + name_chars * 2)?;
+    let name = wtf8(units.as_chunks::<2>().0);
+    (!name.is_empty() && name != b".").then_some(MftFileName {
+        parent_record,
+        namespace,
+        name,
     })
 }
 
-struct ParsedFileName {
-    file_name: MftFileName,
-    dos_attrs: u32,
-    mtime: i64,
+/// UTF-16 to the bytes `OsString` uses on Windows, which keep a lone surrogate.
+fn wtf8(units: &[[u8; 2]]) -> Vec<u8> {
+    let mut out = Vec::with_capacity(units.len());
+    for unit in char::decode_utf16(units.iter().map(|&pair| u16::from_le_bytes(pair))) {
+        match unit {
+            Ok(ch) => out.extend_from_slice(ch.encode_utf8(&mut [0; 4]).as_bytes()),
+            Err(lone) => {
+                let code = lone.unpaired_surrogate();
+                out.extend([
+                    0xE0 | (code >> 12) as u8,
+                    0x80 | (code >> 6 & 0x3F) as u8,
+                    0x80 | (code & 0x3F) as u8,
+                ]);
+            }
+        }
+    }
+    out
 }
 
-fn parse_file_name_attr(content: &[u8]) -> Option<ParsedFileName> {
-    if content.len() < 66 {
+/// Fold every extension record into the record it extends. `records` is in
+/// record order and stays so.
+pub fn merge_extensions(records: Vec<MftRecord>) -> Vec<MftRecord> {
+    let (extensions, mut bases): (Vec<_>, Vec<_>) = records
+        .into_iter()
+        .partition(|record| record.base.is_some());
+    for extension in extensions {
+        let Ok(at) =
+            bases.binary_search_by_key(&extension.base, |record| Some(record.record_number))
+        else {
+            continue;
+        };
+        let base = &mut bases[at];
+        base.names.extend(extension.names);
+        base.data = base.data.or(extension.data);
+        base.wof_allocated = base.wof_allocated.or(extension.wof_allocated);
+        base.reparse_tag = base.reparse_tag.or(extension.reparse_tag);
+        base.reparse_cluster = base.reparse_cluster.or(extension.reparse_cluster);
+    }
+    bases
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct MftGeometry {
+    pub record_size: usize,
+    pub cluster_size: u64,
+    pub start: u64,
+    pub len: u64,
+}
+
+/// Read the whole `$MFT`, following the pieces it is stored in. `None` when a
+/// piece cannot be located or read, when `canceled` says to stop, or when a
+/// record is unreadable: it may be a folder, whose contents would go missing.
+pub fn read_mft(
+    geometry: MftGeometry,
+    read_at: &mut dyn FnMut(u64, &mut [u8]) -> std::io::Result<()>,
+    canceled: &dyn Fn() -> bool,
+) -> Option<Vec<MftRecord>> {
+    let MftGeometry {
+        record_size,
+        cluster_size,
+        start,
+        len,
+    } = geometry;
+    if !record_size.is_power_of_two()
+        || !(512..=16384).contains(&record_size)
+        || !cluster_size.is_power_of_two()
+        || len == 0
+    {
         return None;
     }
-    let parent_record = read_u64(content, 0)? & 0x0000_FFFF_FFFF_FFFF;
-    let modified = read_u64(content, 16)?;
-    let dos_attrs = read_u32(content, 56)?;
-    let name_chars = content[64] as usize;
-    let namespace = content[65];
-    let name_bytes = name_chars.checked_mul(2)?;
-    if 66 + name_bytes > content.len() {
+    let mut first = vec![0u8; record_size.max(cluster_size as usize)];
+    read_at(start, &mut first).ok()?;
+    let MftSlot::Record(own) = parse_mft_record(&mut first[..record_size], 0) else {
         return None;
-    }
-    let units: Vec<u16> = content[66..66 + name_bytes]
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&pair| u16::from_le_bytes(pair))
+    };
+    let mut extents: BTreeMap<u64, Extent> = own
+        .extents
+        .into_iter()
+        .map(|extent| (extent.vcn, extent))
         .collect();
-    let name = String::from_utf16_lossy(&units);
-    if name.is_empty() || name == "." || name == ".." {
-        return None;
+
+    let end = len.div_ceil(cluster_size);
+    let mut next = 0u64;
+    let mut batch = Vec::new();
+    let mut records = Vec::new();
+    while next < end {
+        let batch_start = next;
+        batch.clear();
+        while next < end && (batch.len() as u64) < MFT_BATCH_BYTES {
+            let Some((_, extent)) = extents.range(..=next).next_back() else {
+                break;
+            };
+            let Some(left) = (extent.vcn + extent.clusters)
+                .checked_sub(next)
+                .filter(|&left| left > 0)
+            else {
+                break;
+            };
+            if canceled() {
+                return None;
+            }
+            let clusters = left
+                .min(end - next)
+                .min((MFT_READ_BYTES as u64 / cluster_size).max(1));
+            let at = (extent.lcn? + (next - extent.vcn)).checked_mul(cluster_size)?;
+            let filled = batch.len();
+            batch.resize(filled + (clusters * cluster_size) as usize, 0);
+            read_at(at, &mut batch[filled..]).ok()?;
+            next += clusters;
+        }
+        // An extension record already read names the next piece, or nothing does.
+        if next == batch_start || !(batch_start * cluster_size).is_multiple_of(record_size as u64) {
+            return None;
+        }
+        let whole = batch.len() / record_size * record_size;
+        if whole != batch.len() && next < end {
+            return None;
+        }
+        let first_record = batch_start * cluster_size / record_size as u64;
+        let parsed = parse_batch(&mut batch[..whole], record_size, first_record)?;
+        for record in &parsed {
+            if record.base == Some(0) {
+                extents.extend(record.extents.iter().map(|&extent| (extent.vcn, extent)));
+            }
+        }
+        records.extend(parsed);
     }
-    Some(ParsedFileName {
-        file_name: MftFileName {
-            parent_record,
-            namespace,
-            name,
-        },
-        dos_attrs,
-        mtime: filetime_to_unix_secs(modified),
-    })
+    let mut records = merge_extensions(records);
+    let mut cluster = vec![0u8; cluster_size as usize];
+    for record in &mut records {
+        if let Some(lcn) = record.reparse_cluster {
+            read_at(lcn.checked_mul(cluster_size)?, &mut cluster).ok()?;
+            record.reparse_tag = read_u32(&cluster, 0);
+        }
+    }
+    Some(records)
 }
 
-fn resident_content(buf: &[u8], attr_offset: usize, attr_len: usize) -> Option<&[u8]> {
-    let content_len = read_u32(buf, attr_offset + 16)? as usize;
-    let content_offset = read_u16(buf, attr_offset + 20)? as usize;
-    let start = attr_offset.checked_add(content_offset)?;
-    let end = start.checked_add(content_len)?;
-    if end > attr_offset + attr_len || end > buf.len() {
-        return None;
-    }
-    Some(&buf[start..end])
+fn parse_batch(batch: &mut [u8], record_size: usize, first_record: u64) -> Option<Vec<MftRecord>> {
+    let threads = crate::scan::default_workers();
+    let per_thread = (batch.len() / record_size).div_ceil(threads).max(1);
+    let parts: Option<Vec<Vec<MftRecord>>> = std::thread::scope(|scope| {
+        let handles: Vec<_> = batch
+            .chunks_mut(per_thread * record_size)
+            .enumerate()
+            .map(|(part, chunk)| {
+                scope.spawn(move || {
+                    let first = first_record + (part * per_thread) as u64;
+                    chunk
+                        .chunks_exact_mut(record_size)
+                        .zip(first..)
+                        .filter_map(|(raw, number)| match parse_mft_record(raw, number) {
+                            MftSlot::Record(record) => Some(Some(record)),
+                            MftSlot::Unreadable => Some(None),
+                            MftSlot::Unused => None,
+                        })
+                        .collect()
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|handle| handle.join().expect("parsing a record does not panic"))
+            .collect()
+    });
+    Some(parts?.into_iter().flatten().collect())
+}
+
+fn resident_content(attr: &[u8]) -> Option<&[u8]> {
+    let len = read_u32(attr, 16)? as usize;
+    let start = read_u16(attr, 20)? as usize;
+    attr.get(start..start.checked_add(len)?)
 }
 
 fn read_u16(buf: &[u8], offset: usize) -> Option<u16> {
@@ -306,90 +554,107 @@ fn read_u64(buf: &[u8], offset: usize) -> Option<u64> {
     Some(u64::from_le_bytes(bytes))
 }
 
+/// Decides whether a folder's entry is left out. `None` as the entry asks
+/// whether anything below the folder can be.
+pub type Excluder<'a> = dyn Fn(&std::path::Path, Option<&[u8]>) -> bool + 'a;
+
 /// Populate `tree` under `root_id` from parsed NTFS `$MFT` records.
 pub fn populate_tree_from_mft(
     tree: &mut Tree,
-    root_id: NodeId,
+    (root_id, root_path): (NodeId, &std::path::Path),
     records: &[MftRecord],
     volume_serial: u64,
     include_hidden: bool,
+    excluded: &Excluder<'_>,
 ) -> MftPopulateStats {
-    let mut children_by_parent: HashMap<u64, Vec<(&MftRecord, &str)>> = HashMap::new();
-    for record in records {
+    use os_str_bytes::OsStrBytes;
+
+    let mut entries: Vec<(u64, u32, &MftFileName)> = Vec::with_capacity(records.len());
+    for (index, record) in records.iter().enumerate() {
         if record.record_number < NTFS_FIRST_USER_RECORD {
             continue;
         }
-        for name in record.preferred_names() {
-            if name.parent_record == record.record_number {
-                continue;
-            }
-            children_by_parent
-                .entry(name.parent_record)
-                .or_default()
-                .push((record, name.name.as_str()));
-        }
+        entries.extend(
+            record
+                .listed_names()
+                .filter(|name| name.parent_record != record.record_number)
+                .map(|name| (name.parent_record, index as u32, name)),
+        );
     }
+    entries.sort_by_key(|&(parent, index, _)| (parent, index));
 
     let mut stats = MftPopulateStats::default();
-    let mut hardlinks_seen: HashSet<(u64, u64)> = HashSet::new();
-    let mut visited_dirs: HashSet<u64> = HashSet::new();
-    visited_dirs.insert(NTFS_ROOT_RECORD);
-    let mut queue: std::collections::VecDeque<(u64, NodeId)> = std::collections::VecDeque::new();
-    queue.push_back((NTFS_ROOT_RECORD, root_id));
+    let mut links: HashMap<u64, u64> = HashMap::new();
+    let mut visited = vec![false; records.len()];
+    let watched = |path: std::path::PathBuf| excluded(&path, None).then_some(path);
+    let mut queue = std::collections::VecDeque::from([(
+        NTFS_ROOT_RECORD,
+        root_id,
+        watched(root_path.to_path_buf()),
+    )]);
 
-    while let Some((parent_rec, parent_node)) = queue.pop_front() {
-        let Some(children) = children_by_parent.get(&parent_rec) else {
-            continue;
-        };
-        let mut batch: Vec<NewEntry> = Vec::with_capacity(children.len());
-        let mut next_dirs: Vec<(usize, u64)> = Vec::new();
-        let mut hardlink_indices: Vec<(usize, (u64, u64), u64)> = Vec::new();
+    while let Some((parent, parent_node, path)) = queue.pop_front() {
+        let first = entries.partition_point(|entry| entry.0 < parent);
+        let children = entries[first..]
+            .iter()
+            .take_while(|entry| entry.0 == parent);
+        let mut batch: Vec<NewEntry> = Vec::new();
+        let mut folders = Vec::new();
+        let mut linked = Vec::new();
 
-        for &(record, name) in children {
-            let hidden = record.is_hidden || name.starts_with('.');
-            if !include_hidden && hidden {
+        for &(_, index, name) in children {
+            let record = &records[index as usize];
+            let name = &name.name;
+            let hidden = record.is_hidden() || name.starts_with(b".");
+            if (!include_hidden && hidden)
+                || path.as_ref().is_some_and(|path| excluded(path, Some(name)))
+            {
                 stats.excluded_entries += 1;
                 tree.mark_flag(parent_node, FLAG_EXCLUDED);
                 continue;
             }
             let mut flags = if hidden { FLAG_HIDDEN } else { 0 };
-            let (kind, logical, mut allocated) = if record.is_reparse {
+            let (mut size, mut allocated) = (0, 0);
+            let kind = if record.is_link() {
                 flags |= FLAG_SYMLINK;
                 stats.symlinks += 1;
-                (EntryKind::Symlink, 0, 0)
+                EntryKind::Symlink
             } else if record.is_dir {
                 stats.dirs += 1;
-                (EntryKind::Directory, 0, 0)
+                if !std::mem::replace(&mut visited[index as usize], true) {
+                    let path = path.as_ref().and_then(|path| {
+                        watched(path.join(std::ffi::OsStr::assert_from_raw_bytes(name.as_slice())))
+                    });
+                    folders.push((batch.len(), record.record_number, path));
+                }
+                EntryKind::Directory
             } else {
                 stats.files += 1;
-                if record.is_placeholder {
+                size = record.logical_size();
+                if record.is_placeholder() {
                     flags |= FLAG_PLACEHOLDER;
                     stats.placeholders += 1;
-                    (EntryKind::File, record.logical_size, 0)
                 } else {
-                    (EntryKind::File, record.logical_size, record.allocated_size)
+                    allocated = record.allocated_size();
+                    if record.listed_names().nth(1).is_some() {
+                        let file_id = u64::from(record.sequence) << 48 | record.record_number;
+                        linked.push((batch.len(), (volume_serial, file_id), allocated));
+                        let seen = links.entry(record.record_number).or_default();
+                        *seen += 1;
+                        if *seen > 1 {
+                            allocated = 0;
+                            flags |= FLAG_HARDLINK_DUP;
+                            stats.hardlinks += 1;
+                        }
+                    }
                 }
+                EntryKind::File
             };
-
-            if kind == EntryKind::File && record.hard_link_count > 1 {
-                let identity = (volume_serial, record.record_number);
-                hardlink_indices.push((batch.len(), identity, allocated));
-                if !hardlinks_seen.insert(identity) {
-                    allocated = 0;
-                    flags |= FLAG_HARDLINK_DUP;
-                    stats.hardlinks += 1;
-                }
-            }
-
-            if kind == EntryKind::Directory && visited_dirs.insert(record.record_number) {
-                next_dirs.push((batch.len(), record.record_number));
-            }
-
             batch.push(NewEntry {
-                name: name.as_bytes().to_vec(),
+                name: name.clone(),
                 kind,
                 flags,
-                size: logical,
+                size,
                 allocated,
                 mtime: record.mtime,
             });
@@ -399,218 +664,234 @@ pub fn populate_tree_from_mft(
             continue;
         }
         let ids = tree.insert_entries_batch(parent_node, batch);
-        for (idx, identity, real_allocated) in hardlink_indices {
-            if let Some(&node_id) = ids.get(idx) {
-                tree.register_hardlink(identity, node_id, real_allocated);
-            }
+        for (at, identity, allocated) in linked {
+            tree.register_hardlink(identity, ids[at], allocated);
         }
-        for (idx, child_rec) in next_dirs {
-            if let Some(&node_id) = ids.get(idx) {
-                queue.push_back((child_rec, node_id));
-            }
-        }
+        queue.extend(
+            folders
+                .into_iter()
+                .map(|(at, record, path)| (record, ids[at], path)),
+        );
     }
 
     stats
 }
 
+/// Whether an open file lies on a network share or a WSL distribution.
 #[cfg(windows)]
-pub(crate) fn read_dir_win_fast(
-    dir: &std::path::Path,
-    mut on_entry: impl FnMut(Vec<u8>, crate::platform::EntryMeta) -> bool,
-) -> std::io::Result<()> {
-    use crate::platform::{EntryMeta, FLAG_HIDDEN, is_windows_reparse_dir};
-    use std::ffi::OsString;
-    use std::os::windows::ffi::{OsStrExt, OsStringExt};
-    use windows_sys::Win32::Foundation::{ERROR_NO_MORE_FILES, GetLastError, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::Storage::FileSystem::{
-        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FIND_FIRST_EX_LARGE_FETCH, FindClose,
-        FindExInfoBasic, FindExSearchNameMatch, FindFirstFileExW, FindNextFileW, WIN32_FIND_DATAW,
+fn is_remote(handle: windows_sys::Win32::Foundation::HANDLE) -> bool {
+    use windows_sys::Wdk::Storage::FileSystem::{
+        FileFsDeviceInformation, NtQueryVolumeInformationFile,
     };
+    use windows_sys::Wdk::System::SystemServices::{
+        FILE_FS_DEVICE_INFORMATION, FILE_REMOTE_DEVICE,
+    };
+    use windows_sys::Win32::System::IO::IO_STATUS_BLOCK;
 
-    let mut pattern: Vec<u16> = dir.as_os_str().encode_wide().collect();
-    if !pattern.ends_with(&[b'\\' as u16]) && !pattern.ends_with(&[b'/' as u16]) {
-        pattern.push(b'\\' as u16);
-    }
-    pattern.push(b'*' as u16);
-    pattern.push(0);
-
-    let mut data: WIN32_FIND_DATAW = unsafe { std::mem::zeroed() };
-    let handle = unsafe {
-        FindFirstFileExW(
-            pattern.as_ptr(),
-            FindExInfoBasic,
-            (&raw mut data).cast(),
-            FindExSearchNameMatch,
-            std::ptr::null(),
-            FIND_FIRST_EX_LARGE_FETCH,
+    let mut status: IO_STATUS_BLOCK = unsafe { std::mem::zeroed() };
+    let mut device: FILE_FS_DEVICE_INFORMATION = unsafe { std::mem::zeroed() };
+    let result = unsafe {
+        NtQueryVolumeInformationFile(
+            handle,
+            &raw mut status,
+            (&raw mut device).cast(),
+            std::mem::size_of::<FILE_FS_DEVICE_INFORMATION>() as u32,
+            FileFsDeviceInformation,
         )
     };
-    if handle == INVALID_HANDLE_VALUE {
-        return Err(std::io::Error::last_os_error());
-    }
-
-    struct FindGuard(windows_sys::Win32::Foundation::HANDLE);
-    impl Drop for FindGuard {
-        fn drop(&mut self) {
-            unsafe {
-                FindClose(self.0);
-            }
-        }
-    }
-    let _guard = FindGuard(handle);
-
-    loop {
-        let len = data
-            .cFileName
-            .iter()
-            .position(|&c| c == 0)
-            .unwrap_or(data.cFileName.len());
-        let name_os = OsString::from_wide(&data.cFileName[..len]);
-        if name_os != "." && name_os != ".." {
-            use os_str_bytes::OsStringBytes;
-            let raw_name = name_os.clone().into_raw_vec();
-            let attrs = data.dwFileAttributes;
-            let is_reparse =
-                is_windows_reparse_dir(attrs) || (attrs & FILE_ATTR_REPARSE_POINT != 0);
-            let is_dir = (attrs & FILE_ATTRIBUTE_DIRECTORY != 0) && !is_reparse;
-            let kind = if is_reparse {
-                EntryKind::Symlink
-            } else if is_dir {
-                EntryKind::Directory
-            } else {
-                EntryKind::File
-            };
-            let logical = ((u64::from(data.nFileSizeHigh)) << 32) | u64::from(data.nFileSizeLow);
-            let placeholder = kind == EntryKind::File && is_windows_cloud_placeholder(attrs);
-            let mut flags = if attrs & FILE_ATTRIBUTE_HIDDEN != 0 || raw_name.starts_with(b".") {
-                FLAG_HIDDEN
-            } else {
-                0
-            };
-            let (allocated, nlink, identity) = if kind == EntryKind::File && !placeholder {
-                let child_path = dir.join(&name_os);
-                crate::platform::windows_file_accounting(&child_path, logical)
-            } else {
-                (0, 1, None)
-            };
-            if is_reparse {
-                flags |= FLAG_SYMLINK;
-            }
-            let mtime_raw = ((u64::from(data.ftLastWriteTime.dwHighDateTime)) << 32)
-                | u64::from(data.ftLastWriteTime.dwLowDateTime);
-            let meta = EntryMeta {
-                kind,
-                size: if is_dir { 0 } else { logical },
-                allocated: if is_dir { 0 } else { allocated },
-                nlink: if is_dir { 1 } else { nlink },
-                identity: if is_dir { None } else { identity },
-                device: 0,
-                flags,
-                placeholder,
-                mtime: filetime_to_unix_secs(mtime_raw),
-                may_share_blocks: None,
-                clone_id: None,
-            };
-            if !on_entry(raw_name, meta) {
-                break;
-            }
-        }
-        let ok = unsafe { FindNextFileW(handle, &raw mut data) };
-        if ok == 0 {
-            let err = unsafe { GetLastError() };
-            if err != ERROR_NO_MORE_FILES {
-                return Err(std::io::Error::from_raw_os_error(err as i32));
-            }
-            break;
-        }
-    }
-    Ok(())
+    result < 0 || device.Characteristics & FILE_REMOTE_DEVICE != 0
 }
 
 #[cfg(windows)]
-pub(crate) fn try_scan_mft(
-    prepared: &crate::scan::PreparedScan,
-    on_progress: &mut dyn FnMut(&crate::scan::ScanProgress),
-) -> Option<crate::scan::ScanOutcome> {
-    use std::ffi::OsStr;
-    use std::os::windows::ffi::OsStrExt;
-    use std::time::Instant;
-    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
-    use windows_sys::Win32::Storage::FileSystem::{
-        CreateFileW, FILE_FLAG_BACKUP_SEMANTICS, FILE_READ_DATA, FILE_SHARE_DELETE,
-        FILE_SHARE_READ, FILE_SHARE_WRITE, OPEN_EXISTING, ReadFile, SetFilePointerEx,
-    };
-    use windows_sys::Win32::System::IO::DeviceIoControl;
-    use windows_sys::Win32::System::Ioctl::FSCTL_GET_NTFS_VOLUME_DATA;
+const BULK_BUFFER_BYTES: usize = 64 * 1024;
 
-    if prepared.roots.len() != 1 || !prepared.roots[0].is_volume_root {
-        return None;
-    }
-    let root = &prepared.roots[0];
-    let root_text = root.path.to_string_lossy();
-    let drive_letter = root_text.as_bytes().first().copied()?;
-    if !drive_letter.is_ascii_alphabetic() || root_text.as_bytes().get(1) != Some(&b':') {
-        return None;
-    }
-    let device_path = format!("\\\\.\\{}:", drive_letter as char);
-    let wide: Vec<u16> = OsStr::new(&device_path)
-        .encode_wide()
-        .chain(std::iter::once(0))
-        .collect();
-    let handle = unsafe {
-        CreateFileW(
-            wide.as_ptr(),
-            FILE_READ_DATA,
-            FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE,
-            std::ptr::null(),
-            OPEN_EXISTING,
-            FILE_FLAG_BACKUP_SEMANTICS,
-            std::ptr::null_mut(),
-        )
+/// List a directory with sizes, allocations and file IDs, without opening the
+/// files in it. An entry whose allocation or ID the listing cannot vouch for is
+/// opened for it, and so is every file on a share: one share can span several
+/// file systems that reuse each other's IDs. Fails with the file system's own error when it cannot list
+/// this way.
+#[cfg(windows)]
+pub(crate) fn read_dir_win_bulk(
+    dir: &std::path::Path,
+    buffer: &mut Vec<u8>,
+    mut on_entry: impl FnMut(Vec<u8>, crate::platform::EntryMeta) -> bool,
+) -> std::io::Result<()> {
+    use crate::platform::{EntryMeta, FileIdentity, NLINK_UNKNOWN, windows_file_accounting};
+    use os_str_bytes::OsStringBytes;
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::ERROR_NO_MORE_FILES;
+    use windows_sys::Win32::Storage::FileSystem::{
+        FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_HIDDEN, FILE_FLAG_BACKUP_SEMANTICS,
+        FILE_ID_BOTH_DIR_INFO, FILE_LIST_DIRECTORY, FileIdBothDirectoryInfo,
+        GetFileInformationByHandleEx, GetVolumeInformationByHandleW,
     };
-    if handle == INVALID_HANDLE_VALUE {
-        return None;
+    use windows_sys::Win32::System::SystemServices::FILE_SUPPORTS_HARD_LINKS;
+
+    let directory = std::fs::OpenOptions::new()
+        .access_mode(FILE_LIST_DIRECTORY)
+        .custom_flags(FILE_FLAG_BACKUP_SEMANTICS)
+        .open(dir)?;
+    let handle = directory.as_raw_handle();
+
+    let mut serial = 0u32;
+    let mut volume_flags = 0u32;
+    let known_volume = unsafe {
+        GetVolumeInformationByHandleW(
+            handle,
+            std::ptr::null_mut(),
+            0,
+            &raw mut serial,
+            std::ptr::null_mut(),
+            &raw mut volume_flags,
+            std::ptr::null_mut(),
+            0,
+        )
+    } != 0;
+    let trusted = known_volume && !is_remote(handle);
+    let hard_links = !known_volume || volume_flags & FILE_SUPPORTS_HARD_LINKS != 0;
+
+    if buffer.len() < BULK_BUFFER_BYTES + 8 {
+        buffer.resize(BULK_BUFFER_BYTES + 8, 0);
     }
-    struct HandleGuard(windows_sys::Win32::Foundation::HANDLE);
-    impl Drop for HandleGuard {
-        fn drop(&mut self) {
-            unsafe {
-                CloseHandle(self.0);
+    let (_, aligned, _) = unsafe { buffer.align_to_mut::<u64>() };
+    let capacity = std::mem::size_of_val(aligned);
+    let base = aligned.as_mut_ptr().cast::<u8>();
+
+    loop {
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                handle,
+                FileIdBothDirectoryInfo,
+                base.cast(),
+                capacity as u32,
+            )
+        };
+        if ok == 0 {
+            let err = std::io::Error::last_os_error();
+            if err.raw_os_error() == Some(ERROR_NO_MORE_FILES as i32) {
+                return Ok(());
             }
+            return Err(err);
+        }
+        let mut offset = 0usize;
+        loop {
+            let info = unsafe { base.add(offset) }.cast::<FILE_ID_BOTH_DIR_INFO>();
+            let (next, attrs, logical, listed, file_id, modified, name) = unsafe {
+                (
+                    (*info).NextEntryOffset as usize,
+                    (*info).FileAttributes,
+                    (*info).EndOfFile.max(0) as u64,
+                    (*info).AllocationSize.max(0) as u64,
+                    (*info).FileId as u64,
+                    (*info).LastWriteTime.max(0) as u64,
+                    std::slice::from_raw_parts(
+                        (&raw const (*info).FileName).cast::<u16>(),
+                        (*info).FileNameLength as usize / 2,
+                    ),
+                )
+            };
+            if name != [b'.' as u16] && name != [b'.' as u16; 2] {
+                let name = OsString::from_wide(name);
+                let is_reparse = attrs & FILE_ATTR_REPARSE_POINT != 0;
+                let kind = if is_reparse {
+                    EntryKind::Symlink
+                } else if attrs & FILE_ATTRIBUTE_DIRECTORY != 0 {
+                    EntryKind::Directory
+                } else {
+                    EntryKind::File
+                };
+                let placeholder = kind == EntryKind::File && is_windows_cloud_placeholder(attrs);
+                let (allocated, nlink, identity) = if kind != EntryKind::File || placeholder {
+                    (0, 1, None)
+                } else if !trusted
+                    || (listed == 0 && logical > 0)
+                    || (hard_links && matches!(file_id, 0 | u64::MAX))
+                {
+                    windows_file_accounting(&dir.join(&name), logical)
+                } else if hard_links {
+                    let identity = FileIdentity {
+                        device: u64::from(serial),
+                        inode: file_id,
+                    };
+                    (listed, NLINK_UNKNOWN, Some(identity))
+                } else {
+                    (listed, 1, None)
+                };
+                let name = name.into_raw_vec();
+                let mut flags = 0;
+                if attrs & FILE_ATTRIBUTE_HIDDEN != 0 || name.starts_with(b".") {
+                    flags |= FLAG_HIDDEN;
+                }
+                if is_reparse {
+                    flags |= FLAG_SYMLINK;
+                }
+                let meta = EntryMeta {
+                    kind,
+                    size: if kind == EntryKind::Directory {
+                        0
+                    } else {
+                        logical
+                    },
+                    allocated,
+                    nlink,
+                    identity,
+                    device: 0,
+                    flags,
+                    placeholder,
+                    mtime: filetime_to_unix_secs(modified),
+                    may_share_blocks: None,
+                    clone_id: None,
+                };
+                if !on_entry(name, meta) {
+                    return Ok(());
+                }
+            }
+            if next == 0 {
+                break;
+            }
+            offset += next;
         }
     }
-    let _guard = HandleGuard(handle);
+}
 
-    #[repr(C)]
-    #[derive(Default)]
-    struct NtfsVolumeDataBuffer {
-        volume_serial_number: i64,
-        number_sectors: i64,
-        total_clusters: i64,
-        free_clusters: i64,
-        total_reserved: i64,
-        bytes_per_sector: u32,
-        bytes_per_cluster: u32,
-        bytes_per_file_record_segment: u32,
-        clusters_per_file_record_segment: u32,
-        mft_valid_data_length: i64,
-        mft_start_lcn: i64,
-        mft2_start_lcn: i64,
-        mft_zone_start: i64,
-        mft_zone_end: i64,
+/// The letter of a drive's root folder (`C:\\`).
+pub(crate) fn drive_letter(root: &std::path::Path) -> Option<char> {
+    match root.to_str()?.as_bytes() {
+        [letter, b':', b'\\'] => Some(*letter as char),
+        _ => None,
     }
+}
 
-    let mut vol_data = NtfsVolumeDataBuffer::default();
+/// Read the `$MFT` of the NTFS volume mounted at `root` (`C:\\`), with the
+/// volume's serial number. `None` without administrator rights, on another file
+/// system, or when the table cannot be read whole.
+///
+/// shortcut: reads the disk, not the file system's cache, so a change from the
+/// last few seconds can be missing; flush the volume first if that matters.
+#[cfg(windows)]
+pub(crate) fn read_volume_mft(
+    root: &std::path::Path,
+    canceled: &dyn Fn() -> bool,
+) -> Option<(Vec<MftRecord>, u64)> {
+    use std::os::windows::fs::FileExt;
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::System::IO::DeviceIoControl;
+    use windows_sys::Win32::System::Ioctl::{FSCTL_GET_NTFS_VOLUME_DATA, NTFS_VOLUME_DATA_BUFFER};
+
+    let volume = std::fs::File::open(format!(r"\\.\{}:", drive_letter(root)?)).ok()?;
+    let mut data: NTFS_VOLUME_DATA_BUFFER = unsafe { std::mem::zeroed() };
     let mut returned = 0u32;
     let ok = unsafe {
         DeviceIoControl(
-            handle,
+            volume.as_raw_handle(),
             FSCTL_GET_NTFS_VOLUME_DATA,
             std::ptr::null(),
             0,
-            (&raw mut vol_data).cast(),
-            std::mem::size_of::<NtfsVolumeDataBuffer>() as u32,
+            (&raw mut data).cast(),
+            std::mem::size_of::<NTFS_VOLUME_DATA_BUFFER>() as u32,
             &raw mut returned,
             std::ptr::null_mut(),
         )
@@ -618,158 +899,28 @@ pub(crate) fn try_scan_mft(
     if ok == 0 {
         return None;
     }
-    let record_size = vol_data.bytes_per_file_record_segment as usize;
-    let cluster_size = vol_data.bytes_per_cluster as u64;
-    let mft_len = u64::try_from(vol_data.mft_valid_data_length).ok()?;
-    let mft_start = u64::try_from(vol_data.mft_start_lcn)
-        .ok()?
-        .checked_mul(cluster_size)?;
-    if !(512..=16384).contains(&record_size) || mft_len == 0 {
-        return None;
-    }
-
-    let started = Instant::now();
-    let mut new_pos = 0i64;
-    let seek_ok = unsafe { SetFilePointerEx(handle, mft_start as i64, &raw mut new_pos, 0) };
-    if seek_ok == 0 {
-        return None;
-    }
-
-    let chunk_records = (1024 * 1024 / record_size).max(1);
-    let chunk_bytes = chunk_records * record_size;
-    let mut buf = vec![0u8; chunk_bytes];
-    let mut records = Vec::new();
-    let mut read_total = 0u64;
-    let mut rec_num = 0u64;
-
-    while read_total < mft_len {
-        if prepared.is_canceled() {
-            return None;
-        }
-        let remaining = (mft_len - read_total) as usize;
-        let to_read = remaining.min(chunk_bytes);
-        let mut bytes_read = 0u32;
-        let ok = unsafe {
-            ReadFile(
-                handle,
-                buf.as_mut_ptr().cast(),
-                to_read as u32,
-                &raw mut bytes_read,
-                std::ptr::null_mut(),
-            )
-        };
-        if ok == 0 || bytes_read == 0 {
-            break;
-        }
-        let usable = (bytes_read as usize) / record_size * record_size;
-        for slice in buf[..usable].chunks_exact(record_size) {
-            if let Some(parsed) = parse_mft_record(slice, rec_num) {
-                records.push(parsed);
+    let cluster_size = u64::from(data.BytesPerCluster);
+    let geometry = MftGeometry {
+        record_size: data.BytesPerFileRecordSegment as usize,
+        cluster_size,
+        start: u64::try_from(data.MftStartLcn)
+            .ok()?
+            .checked_mul(cluster_size)?,
+        len: u64::try_from(data.MftValidDataLength).ok()?,
+    };
+    let mut read_at = |mut at: u64, mut buf: &mut [u8]| {
+        while !buf.is_empty() {
+            let read = volume.seek_read(buf, at)?;
+            if read == 0 {
+                return Err(std::io::ErrorKind::UnexpectedEof.into());
             }
-            rec_num += 1;
+            at += read as u64;
+            buf = &mut buf[read..];
         }
-        read_total += bytes_read as u64;
-    }
-
-    if records.is_empty() {
-        return None;
-    }
-
-    let mut tree = prepared.tree.write().ok()?;
-    let stats = populate_tree_from_mft(
-        &mut tree,
-        root.node_id,
-        &records,
-        vol_data.volume_serial_number as u64,
-        prepared.options.include_hidden,
-    );
-    let total_files = tree.total_files;
-    let total_dirs = tree.total_dirs;
-    let total_logical = tree.total_logical;
-    let total_allocated = tree.total_allocated;
-    drop(tree);
-
-    let duration_ms = started.elapsed().as_millis() as u64;
-    let progress = crate::scan::ScanProgress {
-        status: crate::scan::ScanStatus::Complete,
-        dirs_visited: stats.dirs.saturating_add(1),
-        dirs_denied: 0,
-        dirs_errored: 0,
-        files: stats.files,
-        symlinks: stats.symlinks,
-        special: 0,
-        hardlinks: stats.hardlinks,
-        placeholders: stats.placeholders,
-        excluded_entries: stats.excluded_entries,
-        skipped_mounts: 0,
-        errors: 0,
-        logical: total_logical,
-        allocated: total_allocated,
-        total_files,
-        total_dirs,
-        elapsed_ms: duration_ms,
-        files_per_sec: if duration_ms > 0 {
-            stats.files as f64 / (duration_ms as f64 / 1000.0)
-        } else {
-            0.0
-        },
-        current_path: String::new(),
-        ..Default::default()
+        Ok(())
     };
-    if let Ok(mut slot) = prepared.progress.lock() {
-        *slot = progress.clone();
-    }
-    on_progress(&progress);
-
-    let volume_used = prepared.volumes.first().map(|v| v.used_bytes).unwrap_or(0);
-    let volume_coverage = crate::coverage::volume_share(total_allocated, volume_used);
-    let space = crate::scan::probe_volume_space(&prepared.roots);
-    let platform = crate::coverage::PlatformSpace {
-        snapshots_bytes: space.snapshots_bytes,
-        purgeable_bytes: space.purgeable_bytes,
-        reserve_bytes: crate::storage_hidden::system_reserve_bytes(std::slice::from_ref(
-            &root.path,
-        )),
-    };
-    let hidden = crate::coverage::hidden_space(volume_used, total_allocated, &[], &platform);
-    let coverage = crate::coverage::CoverageReport {
-        format: crate::SNAPSHOT_FORMAT_VERSION,
-        scope: prepared.scope.clone(),
-        volumes: crate::volumes::snapshot_volumes(&prepared.volumes),
-        counts: crate::coverage::CoverageCounts {
-            dirs_visited: progress.dirs_visited,
-            files: progress.files,
-            symlinks: progress.symlinks,
-            hardlinks: progress.hardlinks,
-            placeholders: progress.placeholders,
-            excluded_entries: progress.excluded_entries,
-            ..Default::default()
-        },
-        bytes: crate::coverage::CoverageBytes {
-            logical: total_logical,
-            allocated: total_allocated,
-        },
-        scope_completeness: 1.0,
-        volume_coverage,
-        volume_used_bytes: volume_used,
-        hidden,
-        space,
-        confidence: crate::coverage::Confidence::High,
-        issues: Vec::new(),
-        issue_count: 0,
-        duration_ms,
-        finished_at: crate::now_rfc3339(),
-        canceled: false,
-        live: crate::coverage::LiveCoverage::default(),
-    };
-
-    Some(crate::scan::ScanOutcome {
-        scan_id: prepared.id.to_string(),
-        status: crate::scan::ScanStatus::Complete,
-        progress,
-        coverage,
-        duration_ms,
-    })
+    let records = read_mft(geometry, &mut read_at, canceled)?;
+    Some((records, data.VolumeSerialNumber as u64 & 0xFFFF_FFFF))
 }
 
 #[cfg(test)]
@@ -841,11 +992,10 @@ mod tests {
         out
     }
 
-    fn file_name_payload(parent: u64, namespace: u8, name: &str, dos_attrs: u32) -> Vec<u8> {
+    fn file_name_payload(parent: u64, namespace: u8, name: &str) -> Vec<u8> {
         let units: Vec<u16> = name.encode_utf16().collect();
         let mut out = vec![0u8; 66 + units.len() * 2];
         out[0..8].copy_from_slice(&parent.to_le_bytes());
-        out[56..60].copy_from_slice(&dos_attrs.to_le_bytes());
         out[64] = units.len() as u8;
         out[65] = namespace;
         for (i, unit) in units.iter().enumerate() {
@@ -854,99 +1004,372 @@ mod tests {
         out
     }
 
-    #[test]
-    fn parses_mft_records_and_builds_deduplicated_tree() {
-        let dir_raw = build_mft_record(
-            MFT_FLAG_IN_USE | MFT_FLAG_DIRECTORY,
-            1,
-            &[
-                resident_attr(ATTR_STANDARD_INFO, &standard_info_payload(1_700_000_000, 0)),
-                resident_attr(ATTR_FILE_NAME, &file_name_payload(5, 1, "Projects", 0)),
-                resident_attr(ATTR_FILE_NAME, &file_name_payload(5, 2, "PROJEC~1", 0)),
-            ],
-            0x0042,
-        );
-        let dir_rec = parse_mft_record(&dir_raw, 30).expect("dir record");
-        assert!(dir_rec.is_dir);
-        assert_eq!(dir_rec.preferred_names().len(), 1);
-        assert_eq!(dir_rec.preferred_names()[0].name, "Projects");
+    const ROOT: u64 = NTFS_ROOT_RECORD;
 
-        let file_raw = build_mft_record(
-            MFT_FLAG_IN_USE,
-            2,
-            &[
-                resident_attr(ATTR_STANDARD_INFO, &standard_info_payload(1_700_000_100, 0)),
-                resident_attr(ATTR_FILE_NAME, &file_name_payload(30, 1, "win32.dll", 0)),
-                resident_attr(
-                    ATTR_FILE_NAME,
-                    &file_name_payload(5, 1, "win32-link.dll", 0),
-                ),
-                non_resident_data_attr(65536, 50000),
-            ],
-            0x0043,
-        );
-        let file_rec = parse_mft_record(&file_raw, 31).expect("file record");
-        assert!(!file_rec.is_dir);
-        assert_eq!(file_rec.logical_size, 50000);
-        assert_eq!(file_rec.allocated_size, 65536);
-        assert_eq!(file_rec.hard_link_count, 2);
+    fn std_info(dos_attrs: u32) -> Vec<u8> {
+        resident_attr(
+            ATTR_STANDARD_INFO,
+            &standard_info_payload(1_700_000_000, dos_attrs),
+        )
+    }
 
-        let cloud_raw = build_mft_record(
-            MFT_FLAG_IN_USE,
-            1,
-            &[
-                resident_attr(
-                    ATTR_STANDARD_INFO,
-                    &standard_info_payload(1_700_000_200, 0x0040_0000),
-                ),
-                resident_attr(ATTR_FILE_NAME, &file_name_payload(30, 1, "cloud.mkv", 0)),
-                non_resident_data_attr(1_000_000, 1_000_000),
-            ],
-            0x0044,
-        );
-        let cloud_rec = parse_mft_record(&cloud_raw, 32).expect("cloud record");
-        assert!(cloud_rec.is_placeholder);
+    fn named(parent: u64, namespace: u8, name: &str) -> Vec<u8> {
+        resident_attr(ATTR_FILE_NAME, &file_name_payload(parent, namespace, name))
+    }
 
-        let junction_raw = build_mft_record(
-            MFT_FLAG_IN_USE | MFT_FLAG_DIRECTORY,
-            1,
-            &[
-                resident_attr(
-                    ATTR_STANDARD_INFO,
-                    &standard_info_payload(1_700_000_300, FILE_ATTR_REPARSE_POINT),
-                ),
-                resident_attr(
-                    ATTR_FILE_NAME,
-                    &file_name_payload(5, 1, "Documents and Settings", 0),
-                ),
-            ],
-            0x0045,
-        );
-        let junction_rec = parse_mft_record(&junction_raw, 33).expect("junction record");
-        assert!(junction_rec.is_reparse);
+    fn reparse(tag: u32) -> Vec<u8> {
+        let mut payload = tag.to_le_bytes().to_vec();
+        payload.resize(16, 0);
+        resident_attr(ATTR_REPARSE_POINT, &payload)
+    }
 
+    fn extents_attr(vcn: u64, runs: &[u8]) -> Vec<u8> {
+        let mut out = non_resident_data_attr(0, 0);
+        out.resize((64 + runs.len() + 1).div_ceil(8) * 8, 0);
+        let len = out.len() as u32;
+        out[4..8].copy_from_slice(&len.to_le_bytes());
+        out[16..24].copy_from_slice(&vcn.to_le_bytes());
+        out[32..34].copy_from_slice(&64u16.to_le_bytes());
+        out[64..64 + runs.len()].copy_from_slice(runs);
+        out
+    }
+
+    fn extends(mut raw: Vec<u8>, base: u64) -> Vec<u8> {
+        raw[32..40].copy_from_slice(&(base | 1 << 48).to_le_bytes());
+        raw
+    }
+
+    fn record(number: u64, flags: u16, attrs: &[Vec<u8>]) -> MftRecord {
+        slot(number, build_mft_record(flags, 1, attrs, 7))
+    }
+
+    fn slot(number: u64, mut raw: Vec<u8>) -> MftRecord {
+        match parse_mft_record(&mut raw, number) {
+            MftSlot::Record(record) => record,
+            other => panic!("record {number}: {other:?}"),
+        }
+    }
+
+    fn populate(records: &[MftRecord], excluded: &Excluder<'_>) -> (Tree, MftPopulateStats) {
         let mut tree = Tree::new();
-        let root_id = tree.root_id;
+        let root = tree.root_id;
         let stats = populate_tree_from_mft(
             &mut tree,
-            root_id,
-            &[dir_rec, file_rec, cloud_rec, junction_rec],
+            (root, std::path::Path::new("root")),
+            records,
             0xAABB_CCDD,
             true,
+            excluded,
         );
-        assert_eq!(stats.dirs, 1);
-        assert_eq!(stats.files, 3);
-        assert_eq!(stats.hardlinks, 1);
-        assert_eq!(stats.placeholders, 1);
-        assert_eq!(stats.symlinks, 1);
+        (tree, stats)
+    }
+
+    const FILE: u16 = MFT_FLAG_IN_USE;
+    const DIR: u16 = MFT_FLAG_IN_USE | MFT_FLAG_DIRECTORY;
+
+    #[test]
+    fn a_tree_holds_folders_links_and_each_hard_link_once() {
+        let records = [
+            record(
+                30,
+                DIR,
+                &[
+                    std_info(0),
+                    named(ROOT, 1, "Projects"),
+                    named(ROOT, 2, "PROJEC~1"),
+                ],
+            ),
+            record(
+                31,
+                FILE,
+                &[
+                    std_info(0),
+                    named(30, 1, "win32.dll"),
+                    named(ROOT, 1, "win32-link.dll"),
+                    non_resident_data_attr(65536, 50000),
+                ],
+            ),
+            record(
+                33,
+                DIR,
+                &[
+                    std_info(FILE_ATTR_REPARSE_POINT),
+                    named(ROOT, 1, "Documents and Settings"),
+                    reparse(0xA000_0003),
+                ],
+            ),
+        ];
+
+        let (tree, stats) = populate(&records, &|_, _| false);
+
+        assert_eq!(
+            (stats.dirs, stats.files, stats.hardlinks, stats.symlinks),
+            (1, 2, 1, 1)
+        );
         assert_eq!(tree.total_allocated, 65536);
-        assert_eq!(tree.total_logical, 1_100_000);
+        assert_eq!(tree.total_logical, 100_000);
     }
 
     #[test]
-    fn rejects_corrupt_usa_fixup() {
-        let mut raw = build_mft_record(MFT_FLAG_IN_USE, 1, &[], 0x0007);
-        raw[510] = 0xFF;
-        assert!(parse_mft_record(&raw, 40).is_none());
+    fn a_short_name_alias_is_not_a_hard_link() {
+        let file = record(
+            31,
+            FILE,
+            &[
+                std_info(0),
+                named(ROOT, 1, "long name.txt"),
+                named(ROOT, 2, "LONGNA~1.TXT"),
+                non_resident_data_attr(4096, 10),
+            ],
+        );
+
+        let (_, stats) = populate(&[file], &|_, _| false);
+
+        assert_eq!((stats.files, stats.hardlinks), (1, 0));
+    }
+
+    #[test]
+    fn a_compressed_stream_reports_what_it_occupies() {
+        let mut data = non_resident_data_attr(1 << 20, 1_000_000);
+        data.resize(80, 0);
+        data[4..8].copy_from_slice(&80u32.to_le_bytes());
+        data[12..14].copy_from_slice(&0x8000u16.to_le_bytes());
+        data[32..34].copy_from_slice(&72u16.to_le_bytes());
+        data[64..72].copy_from_slice(&8192u64.to_le_bytes());
+
+        let file = record(31, FILE, &[std_info(0), named(ROOT, 1, "sparse"), data]);
+
+        assert_eq!(
+            (file.logical_size(), file.allocated_size()),
+            (1_000_000, 8192)
+        );
+    }
+
+    #[test]
+    fn a_file_windows_compressed_is_a_file_sized_by_its_hidden_stream() {
+        let name: Vec<u8> = WOF_STREAM
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        let mut stream = non_resident_data_attr(12288, 11000);
+        stream[9] = WOF_STREAM.len() as u8;
+        stream[10..12].copy_from_slice(&64u16.to_le_bytes());
+        stream.extend(name);
+        stream.resize(stream.len().div_ceil(8) * 8, 0);
+        let len = stream.len() as u32;
+        stream[4..8].copy_from_slice(&len.to_le_bytes());
+
+        let file = record(
+            31,
+            FILE,
+            &[
+                std_info(FILE_ATTR_REPARSE_POINT),
+                named(ROOT, 1, "notepad.exe"),
+                non_resident_data_attr(0, 200_000),
+                stream,
+                reparse(REPARSE_TAG_WOF),
+            ],
+        );
+
+        assert!(!file.is_link() && !file.is_placeholder());
+        assert_eq!(
+            (file.logical_size(), file.allocated_size()),
+            (200_000, 12288)
+        );
+    }
+
+    #[test]
+    fn cloud_folders_are_entered_and_online_only_files_take_no_space() {
+        let folder = record(
+            30,
+            DIR,
+            &[
+                std_info(FILE_ATTR_REPARSE_POINT),
+                named(ROOT, 1, "OneDrive"),
+                reparse(0x9000_601A),
+            ],
+        );
+        let online = record(
+            31,
+            FILE,
+            &[
+                std_info(FILE_ATTR_REPARSE_POINT),
+                named(30, 1, "cloud.mkv"),
+                non_resident_data_attr(0, 1_000_000),
+                reparse(0x9000_701A),
+            ],
+        );
+
+        let (tree, stats) = populate(&[folder, online], &|_, _| false);
+
+        assert_eq!((stats.dirs, stats.placeholders, stats.symlinks), (1, 1, 0));
+        assert_eq!((tree.total_logical, tree.total_allocated), (1_000_000, 0));
+    }
+
+    #[test]
+    fn a_file_with_extended_attributes_is_not_online_only() {
+        let file = record(
+            31,
+            FILE,
+            &[
+                std_info(0x0004_0020),
+                named(ROOT, 1, "ntdll.dll"),
+                non_resident_data_attr(8192, 5000),
+            ],
+        );
+
+        assert!(!file.is_placeholder());
+    }
+
+    #[test]
+    fn attributes_in_extension_records_reach_their_file() {
+        let merged = merge_extensions(vec![
+            record(31, FILE, &[std_info(0), named(ROOT, 1, "disk.vhdx")]),
+            slot(
+                40,
+                extends(
+                    build_mft_record(FILE, 0, &[non_resident_data_attr(8192, 5000)], 7),
+                    31,
+                ),
+            ),
+            slot(
+                41,
+                extends(build_mft_record(FILE, 0, &[named(ROOT, 1, "link")], 7), 31),
+            ),
+        ]);
+
+        assert_eq!(merged.len(), 1);
+        assert_eq!(merged[0].allocated_size(), 8192);
+        assert_eq!(merged[0].listed_names().count(), 2);
+    }
+
+    #[test]
+    fn names_keep_lone_surrogates() {
+        assert_eq!(wtf8(&[[0x41, 0], [0x00, 0xD8]]), b"A\xED\xA0\x80");
+        assert_eq!(wtf8(&[[0x3D, 0xD8], [0x00, 0xDE]]), "\u{1F600}".as_bytes());
+    }
+
+    #[test]
+    fn excluded_folders_are_left_out_with_their_contents() {
+        let records = [
+            record(30, DIR, &[std_info(0), named(ROOT, 1, "keep")]),
+            record(31, DIR, &[std_info(0), named(30, 1, "skip")]),
+            record(32, FILE, &[std_info(0), named(31, 1, "inside.bin")]),
+            record(33, FILE, &[std_info(0), named(30, 1, "beside.bin")]),
+        ];
+        let skipped = std::path::Path::new("root").join("keep").join("skip");
+
+        let (_, stats) = populate(&records, &|folder, name| match name {
+            None => true,
+            Some(name) => folder.join(std::str::from_utf8(name).unwrap()) == skipped,
+        });
+
+        assert_eq!((stats.dirs, stats.files, stats.excluded_entries), (1, 1, 1));
+    }
+
+    const CLUSTER: usize = 4096;
+
+    /// An MFT of 12 records in three pieces. Record 0 locates the first two;
+    /// the third is only named by an extension record in the second piece.
+    fn fragmented_disk(third_piece_is_named: bool) -> Vec<u8> {
+        let mut table = vec![vec![0u8; 1024]; 12];
+        table[0] = build_mft_record(
+            FILE,
+            1,
+            &[std_info(0), extents_attr(0, &[0x11, 1, 2, 0x11, 1, 5])],
+            7,
+        );
+        if third_piece_is_named {
+            table[5] = extends(
+                build_mft_record(FILE, 0, &[extents_attr(2, &[0x11, 1, 4])], 7),
+                0,
+            );
+        }
+        for (number, name) in [(1, "first"), (6, "second"), (11, "third")] {
+            table[number] = build_mft_record(FILE, 1, &[std_info(0), named(ROOT, 1, name)], 7);
+        }
+        let mut disk = vec![0u8; CLUSTER * 8];
+        for (piece, cluster) in [2, 7, 4].into_iter().enumerate() {
+            let bytes = table[piece * 4..piece * 4 + 4].concat();
+            disk[cluster * CLUSTER..(cluster + 1) * CLUSTER].copy_from_slice(&bytes);
+        }
+        disk
+    }
+
+    fn read_disk(disk: &[u8]) -> Option<Vec<MftRecord>> {
+        let geometry = MftGeometry {
+            record_size: 1024,
+            cluster_size: CLUSTER as u64,
+            start: 2 * CLUSTER as u64,
+            len: 12 * 1024,
+        };
+        read_mft(
+            geometry,
+            &mut |at, buf| {
+                let at = at as usize;
+                buf.copy_from_slice(&disk[at..at + buf.len()]);
+                Ok(())
+            },
+            &|| false,
+        )
+    }
+
+    #[test]
+    fn a_table_in_pieces_is_read_whole_and_numbered_in_order() {
+        let records = read_disk(&fragmented_disk(true)).expect("every piece is located");
+
+        let found: Vec<(u64, &[u8])> = records
+            .iter()
+            .flat_map(|record| {
+                record
+                    .listed_names()
+                    .map(|name| (record.record_number, name.name.as_slice()))
+            })
+            .collect();
+        assert_eq!(
+            found,
+            [
+                (1, b"first".as_slice()),
+                (6, b"second".as_slice()),
+                (11, b"third".as_slice())
+            ]
+        );
+    }
+
+    #[test]
+    fn a_cloud_folder_whose_reparse_data_lies_outside_its_record_is_entered() {
+        let mut outside = extents_attr(0, &[0x11, 1, 6]);
+        outside[0..4].copy_from_slice(&ATTR_REPARSE_POINT.to_le_bytes());
+        let folder = build_mft_record(
+            DIR,
+            1,
+            &[
+                std_info(FILE_ATTR_REPARSE_POINT),
+                named(ROOT, 1, "OneDrive"),
+                outside,
+            ],
+            7,
+        );
+        let mut disk = fragmented_disk(true);
+        disk[2 * CLUSTER + 1024..2 * CLUSTER + 2048].copy_from_slice(&folder);
+        disk[6 * CLUSTER..6 * CLUSTER + 4].copy_from_slice(&0x9000_601Au32.to_le_bytes());
+
+        let records = read_disk(&disk).unwrap();
+
+        let folder = records.iter().find(|record| record.record_number == 1);
+        assert!(!folder.unwrap().is_link());
+    }
+
+    #[test]
+    fn a_table_with_an_unlocated_piece_is_refused() {
+        assert!(read_disk(&fragmented_disk(false)).is_none());
+    }
+
+    #[test]
+    fn a_table_with_a_torn_record_is_refused() {
+        let mut disk = fragmented_disk(true);
+        disk[2 * CLUSTER + 1024 + 510] ^= 0xFF;
+
+        assert!(read_disk(&disk).is_none());
     }
 }

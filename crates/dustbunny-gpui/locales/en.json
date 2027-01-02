@@ -196,6 +196,7 @@
     "purgeableHint": "Includes {{size}} the OS can reclaim",
     "scan": "Scan",
     "scanVolumeName": "Scan {{name}}",
+    "scanVolumeAdmin": "Scan {{name}} as administrator",
     "rescanVolumeName": "Scan {{name}} again",
     "openVolumeName": "Open {{name}}",
     "scannedWhen": "Scanned {{when}}",
@@ -303,6 +304,9 @@
     "moreActions": "More scan actions",
     "locations": "{{count}} locations",
     "rescanPrivileged": "Rescan as administrator",
+    "refused_one": "{{formatted}} folder couldn't be read without administrator rights",
+    "refused_other": "{{formatted}} folders couldn't be read without administrator rights",
+    "awaitingPermission": "Waiting for your permission",
     "liveDegraded": "Periodic updates",
     "failure": {
       "permission_denied": "DustBunny couldn't read this location. Give it Full Disk Access in System Settings, then scan again.",

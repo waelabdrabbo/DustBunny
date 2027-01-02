@@ -299,7 +299,7 @@ impl Explorer {
     fn side_list(&mut self, cx: &mut Context<Self>) -> AnyElement {
         let lines = self.lines.clone();
         let types = self.pane == Pane::Types && self.ext.is_none();
-        if lines.is_empty() && self.is_waiting() {
+        if lines.is_empty() && (self.is_waiting() || self.is_unfilled()) {
             let label = t(cx, "inspector.loading");
             return div()
                 .px(px(4.))
@@ -327,6 +327,7 @@ impl Explorer {
                 _ => "inspector.noChildren",
             };
             return div()
+                .debug_selector(|| "side-empty".into())
                 .px(px(8.))
                 .py(px(18.))
                 .text_size(FS_BODY)

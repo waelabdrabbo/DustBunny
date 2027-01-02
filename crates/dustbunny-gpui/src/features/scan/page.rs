@@ -1,18 +1,18 @@
 //! One scan: its header, and the tabs that show what it holds.
 
-use super::coverage::{CoverageChanged, CoveragePanel};
+use super::coverage::{CoverageChanged, CoveragePanel, RescanAsAdministrator};
 use super::explorer::{Explorer, ExplorerEvent, View, is_read_only, is_remote, kept};
 use super::progress::{COMPLETING, HeadProgress};
 use crate::components::{
     Button, ButtonVariant, EmptyState, ExportTarget, Feedback, Hint, Hinted as _, IconButton,
     Illustration, InlineLoading, MenuEntry, MenuItem, Message, Switch, TabItem, Tabs, TagTone,
-    TextButton, error_state, hinted_text, row_menu, spinner, sr_status, tag,
+    TextButton, error_state, hinted_text, icon, row_menu, spinner, sr_status, tag,
 };
 use crate::features::cleanup::panel::CleanupPanel;
 use crate::features::connections::open_origin;
 use crate::features::history::location::Live;
 use crate::features::history::panel::HistoryPanel;
-use crate::format::{ago_of, bytes};
+use crate::format::{ago_of, bytes, count};
 use crate::i18n::{t, t_count, t_with};
 use crate::menus::{
     CopyPath, MoveToTrash, QuickLook, Reveal, ScanMenu, ShowSunburst, ShowTreemap, ToggleLive,
@@ -24,6 +24,7 @@ use crate::services::open::reveal_path;
 use crate::services::scan::{
     ScanSummary, StartScanRequest, coverage_get, scan_cancel, scan_export, scan_get, scan_set_live,
 };
+use crate::state::UiState;
 use crate::store::{Go, Loaded, call, failed, go, load_then, root_label, store};
 use crate::theme::{FS_META, tokens};
 use dustbunny_core::cleanup::CleanupScan;
@@ -523,7 +524,12 @@ impl ScanPage {
         let colors = tokens(cx).clone();
         let record = self.is_record();
         let (word, ink) = if busy {
-            (t(cx, "scan.scanning"), colors.text)
+            let key = if summary.awaits_permission {
+                "scan.awaitingPermission"
+            } else {
+                "scan.scanning"
+            };
+            (t(cx, key), colors.text)
         } else if record {
             (t(cx, "history.recordOnly"), colors.muted)
         } else {
@@ -548,6 +554,9 @@ impl ScanPage {
             .items_center()
             .gap(px(6.))
             .text_color(ink)
+            .when(busy && summary.awaits_permission, |this| {
+                this.debug_selector(|| "scan-awaits".into())
+            })
             .when(busy, |this| {
                 this.child(div().size(px(6.)).rounded_full().bg(colors.accent))
             })
@@ -793,12 +802,81 @@ impl ScanPage {
         explorer
     }
 
-    fn coverage_tab(&mut self, remote: bool, cx: &mut Context<Self>) -> AnyElement {
+    /// Folders this scan was refused that administrator rights may open.
+    fn refused_folders(&self) -> u64 {
+        let plain = self.summary.data.as_ref().is_some_and(|summary| {
+            let meta = summary.meta.as_ref();
+            summary.status == ScanStatus::Complete
+                && (summary.missed_elevation || meta.is_some_and(|meta| !meta.options.privileged))
+        });
+        let coverage = self.coverage.data.as_ref();
+        coverage
+            .filter(|_| plain && !self.is_locked() && !cfg!(target_os = "macos"))
+            .map_or(0, |report| report.counts.dirs_denied)
+    }
+
+    fn elevation_offer(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
+        let refused = self.refused_folders();
+        let hidden = UiState::read(cx).admin_offer_hidden;
+        (refused > 0 && !hidden && self.tab == Tab::Results).then(|| {
+            let colors = tokens(cx);
+            let text = t_count(
+                cx,
+                "scan.refused",
+                refused,
+                &[("formatted", &count(refused))],
+            );
+            div()
+                .debug_selector(|| "admin-offer".into())
+                .min_w_0()
+                .h(px(35.))
+                .flex_row_dir(cx)
+                .items_center()
+                .gap(px(8.))
+                .text_size(FS_META)
+                .text_color(colors.muted)
+                .child(icon("lock-bold", px(14.), colors.muted))
+                .child(div().min_w_0().truncate().child(text))
+                .child(
+                    TextButton::new("admin-rescan", t(cx, "scan.rescanPrivileged"))
+                        .on_click(cx.listener(|this, _, window, cx| this.rescan(true, window, cx))),
+                )
+                .child(
+                    div()
+                        .debug_selector(|| "admin-offer-close".into())
+                        .flex_none()
+                        .child(
+                            IconButton::new("admin-dismiss", "x-bold", t(cx, "common.dismiss"))
+                                .small()
+                                .on_click(cx.listener(|_, _, _, cx| {
+                                    UiState::change(cx, |state| state.admin_offer_hidden = true);
+                                    cx.notify();
+                                })),
+                        ),
+                )
+        })
+    }
+
+    fn coverage_tab(
+        &mut self,
+        remote: bool,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         if let Some(report) = self.coverage.data.clone() {
             let panel = match &self.coverage_panel {
                 Some(panel) => panel.clone(),
                 None => {
-                    let panel = cx.new(|cx| CoveragePanel::new(report, remote, cx));
+                    let elevates = self.refused_folders() > 0;
+                    let panel = cx.new(|cx| CoveragePanel::new(report, remote, elevates, cx));
+                    let elevate = cx.subscribe_in(
+                        &panel,
+                        window,
+                        |this, _, _: &RescanAsAdministrator, window, cx| {
+                            this.rescan(true, window, cx);
+                        },
+                    );
+                    self._subscriptions.push(elevate);
                     let changed = cx.subscribe(&panel, |this, _, _: &CoverageChanged, cx| {
                         this.load_coverage(cx);
                         store(cx).update(cx, |store, cx| store.load_volumes(cx));
@@ -833,7 +911,7 @@ impl ScanPage {
     ) -> AnyElement {
         match self.tab {
             Tab::Results => self.explorer(summary, window, cx).into_any_element(),
-            Tab::Coverage => self.coverage_tab(is_remote(summary), cx),
+            Tab::Coverage => self.coverage_tab(is_remote(summary), window, cx),
             Tab::History => {
                 let (id, roots) = (self.id.clone(), self.roots());
                 let panel = self
@@ -1031,6 +1109,7 @@ impl Render for ScanPage {
             );
         let actions = self.actions(&summary, busy, cx);
         let body = self.body(&summary, window, cx);
+        let offer = self.elevation_offer(cx);
         let page = Page::new(self.label(cx), &self.scroll)
             .fill()
             .title_hint(self.roots().join(", "))
@@ -1043,7 +1122,16 @@ impl Render for ScanPage {
             .feedback(&self.feedback);
         let page = actions.into_iter().fold(page, Page::action);
         root.child(
-            page.child(tabs).child(
+            page.child(
+                div()
+                    .flex_none()
+                    .flex_row_dir(cx)
+                    .justify_between()
+                    .gap(px(16.))
+                    .child(div().flex_none().child(tabs))
+                    .children(offer),
+            )
+            .child(
                 div()
                     .id(SharedString::from(format!("scan-panel-{:?}", self.tab)))
                     .flex_1()

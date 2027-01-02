@@ -1,15 +1,24 @@
 //! A scan that reads refused folders with administrator rights.
 
 use dustbunny_core::Error;
-use dustbunny_core::scan::{ScanOptions, ScanProgress, ScanStatus, run_scan};
+use dustbunny_core::scan::{
+    PreparedScan, ScanOptions, ScanProgress, ScanStatus, covers_a_file_table, run_scan,
+};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::Arc;
+use std::sync::atomic::Ordering;
 use std::time::{Duration, Instant};
 
 #[allow(dead_code)]
 fn posix_shell_quote(value: &str) -> String {
     format!("'{}'", value.replace('\'', "'\\''"))
 }
+
+/// Few enough that the elevated read gets the drive and finishes first.
+const WORKERS_BESIDE_ELEVATED: usize = 2;
+/// Where the elevated scan leaves its hard-link groups in the staging folder.
+const LINKS_FILE: &str = "links.json";
 
 fn build_privileged_scan_args(
     data_dir: &Path,
@@ -33,6 +42,8 @@ fn build_privileged_scan_args(
     }
     args.push("--paths-from".to_owned());
     args.push(paths_file.display().to_string());
+    args.push("--links-to".to_owned());
+    args.push(data_dir.join(LINKS_FILE).display().to_string());
     args
 }
 
@@ -97,14 +108,6 @@ fn macos_privileged_script(exe: &Path, args: &[String], staging: &Path) -> Strin
     format!("do shell script \"{escaped}\" with administrator privileges")
 }
 
-/// `Start-Process` joins its argument list with spaces and the child splits it
-/// again, so an argument keeps its own boundaries only inside double quotes.
-/// The single quotes are PowerShell's, so they are doubled first.
-#[allow(dead_code)]
-fn windows_argument(arg: &str) -> String {
-    format!("'{}'", windows_quoted_argument(arg).replace('\'', "''"))
-}
-
 #[allow(dead_code)]
 /// Quote one argument so `CommandLineToArgvW` splits it back unchanged.
 /// Backslashes are literal except before a double quote, so a run of them
@@ -133,17 +136,27 @@ fn windows_quoted_argument(arg: &str) -> String {
     out
 }
 
+/// What the script exits with when the user turns the prompt down.
+const WINDOWS_ERROR_CANCELLED: i32 = 1223;
+
+/// `Start-Process -Wait` notices an exit up to a second late, so the script
+/// starts the process and waits for it itself.
 #[allow(dead_code)]
 fn windows_privileged_script(exe: &Path, args: &[String]) -> String {
     let quote_ps = |s: &str| format!("'{}'", s.replace('\'', "''"));
-    let arg_list = args
+    let arguments: Vec<_> = args
         .iter()
-        .map(|a| windows_argument(a))
-        .collect::<Vec<_>>()
-        .join(", ");
+        .map(|arg| windows_quoted_argument(arg))
+        .collect();
     format!(
-        "$p = Start-Process -FilePath {} -ArgumentList @({arg_list}) -Verb RunAs -PassThru -Wait; exit $p.ExitCode",
-        quote_ps(&exe.display().to_string())
+        "$i = New-Object Diagnostics.ProcessStartInfo; \
+         $i.FileName = {}; $i.Arguments = {}; $i.Verb = 'RunAs'; \
+         try {{ $p = [Diagnostics.Process]::Start($i) }} catch {{ \
+         $e = $_.Exception.GetBaseException(); [Console]::Error.WriteLine($e.Message); \
+         exit [Math]::Max(1, [int]$e.NativeErrorCode) }}; \
+         $p.WaitForExit(); exit $p.ExitCode",
+        quote_ps(&exe.display().to_string()),
+        quote_ps(&arguments.join(" "))
     )
 }
 
@@ -207,7 +220,7 @@ enum PrivilegedWait {
 fn wait_for_privileged_child(
     mut child: std::process::Child,
     staging: &Path,
-    canceled: impl Fn() -> bool,
+    mut canceled: impl FnMut() -> bool,
     grace: Duration,
 ) -> std::io::Result<PrivilegedWait> {
     const POLL: Duration = Duration::from_millis(100);
@@ -245,7 +258,7 @@ fn wait_for_privileged_child(
 
 /// Folders that administrator rights may open. macOS answers `EPERM` for a
 /// folder its privacy controls protect, and those refuse root as well.
-fn elevation_targets(prepared: &dustbunny_core::scan::PreparedScan) -> Vec<PathBuf> {
+fn elevation_targets(prepared: &PreparedScan) -> Vec<PathBuf> {
     let refused = prepared
         .tree
         .read()
@@ -265,12 +278,21 @@ fn elevation_targets(prepared: &dustbunny_core::scan::PreparedScan) -> Vec<PathB
 
 /// Scan as this user, then read only the refused folders with administrator
 /// rights. The app holds the Full Disk Access grant and an elevated process
-/// does not inherit it, so elevating the whole scan would lose folders.
+/// does not inherit it, so elevating the whole scan would lose folders. A whole
+/// NTFS drive is the exception: administrator rights open its file table, which
+/// lists every folder at once.
 pub(super) fn run_privileged_scan(
-    prepared: &dustbunny_core::scan::PreparedScan,
+    prepared: &PreparedScan,
     on_progress: impl FnMut(&ScanProgress),
-    elevate: impl FnOnce(&[PathBuf]) -> dustbunny_core::Result<dustbunny_core::store::LoadedSnapshot>,
+    elevate: impl FnOnce(
+        &[PathBuf],
+        &dyn Fn(),
+    ) -> dustbunny_core::Result<dustbunny_core::store::LoadedSnapshot>
+    + Send,
 ) -> dustbunny_core::Result<dustbunny_core::scan::ScanOutcome> {
+    if covers_a_file_table(prepared) {
+        return scan_whole_drive(prepared, on_progress, elevate);
+    }
     let mut outcome = run_scan(prepared, on_progress)?;
     if outcome.status != ScanStatus::Complete {
         return Ok(outcome);
@@ -279,19 +301,85 @@ pub(super) fn run_privileged_scan(
     if targets.is_empty() {
         return Ok(outcome);
     }
-    match elevate(&targets) {
+    match elevate(&targets, &|| {}) {
         Ok(elevated) => dustbunny_core::elevated::graft(prepared, &mut outcome, &elevated)?,
-        Err(Error::Canceled) => {}
-        Err(err) => {
-            tracing::warn!(?err, "administrator scan failed");
-            outcome
-                .coverage
-                .issues
-                .insert(0, elevation_issue(&targets[0], &err));
-            outcome.coverage.issue_count += 1;
-        }
+        Err(err) => report_elevation_failure(&mut outcome, &targets[0], &err),
     }
     Ok(outcome)
+}
+
+/// Read a whole drive in another process with administrator rights. Once the
+/// user allows it, scan the drive as this user as well, so the page fills in
+/// until the other results take over. `elevate` calls its second argument when
+/// the user has allowed it.
+fn scan_whole_drive(
+    prepared: &PreparedScan,
+    mut on_progress: impl FnMut(&ScanProgress),
+    elevate: impl FnOnce(
+        &[PathBuf],
+        &dyn Fn(),
+    ) -> dustbunny_core::Result<dustbunny_core::store::LoadedSnapshot>
+    + Send,
+) -> dustbunny_core::Result<dustbunny_core::scan::ScanOutcome> {
+    let drive = prepared.roots[0].path.clone();
+    let mut walk = PreparedScan {
+        cancel: Arc::default(),
+        ..prepared.clone()
+    };
+    let stop_walk = Arc::clone(&walk.cancel);
+    let (allow, allowed) = std::sync::mpsc::channel();
+    let (walked, elevated) = std::thread::scope(|scope| {
+        let targets = std::slice::from_ref(&drive);
+        let elevated = scope.spawn(move || {
+            let scanned = elevate(targets, &|| {
+                let _ = allow.send(());
+            })?;
+            dustbunny_core::elevated::check(prepared, &scanned)?;
+            stop_walk.store(true, Ordering::Relaxed);
+            Ok(scanned)
+        });
+        if allowed.recv().is_ok() {
+            walk.options.workers = WORKERS_BESIDE_ELEVATED;
+        }
+        if prepared.is_canceled() {
+            walk.cancel();
+        }
+        let walked = run_scan(&walk, |progress| {
+            if prepared.is_canceled() {
+                walk.cancel();
+            }
+            if !walk.is_canceled() {
+                on_progress(progress);
+            }
+        });
+        (walked, elevated.join())
+    });
+    let elevated = elevated.unwrap_or_else(|_| Err(Error::internal("administrator scan stopped")));
+    let err = match elevated.and_then(|scan| dustbunny_core::elevated::adopt(prepared, scan)) {
+        Ok(outcome) => return Ok(outcome),
+        Err(err) => err,
+    };
+    let mut outcome = walked?;
+    if outcome.status == ScanStatus::Complete {
+        report_elevation_failure(&mut outcome, &drive, &err);
+    }
+    Ok(outcome)
+}
+
+fn report_elevation_failure(
+    outcome: &mut dustbunny_core::scan::ScanOutcome,
+    path: &Path,
+    err: &Error,
+) {
+    if matches!(err, Error::Canceled) {
+        return;
+    }
+    tracing::warn!(?err, "administrator scan failed");
+    outcome
+        .coverage
+        .issues
+        .insert(0, elevation_issue(path, err));
+    outcome.coverage.issue_count += 1;
 }
 
 fn elevation_issue(path: &Path, err: &Error) -> dustbunny_core::coverage::CoverageIssue {
@@ -306,7 +394,7 @@ fn elevation_issue(path: &Path, err: &Error) -> dustbunny_core::coverage::Covera
 /// A local scan that was refused every folder it tried has nothing to show,
 /// so it failed rather than completed.
 pub(super) fn require_readable(
-    prepared: &dustbunny_core::scan::PreparedScan,
+    prepared: &PreparedScan,
     outcome: dustbunny_core::scan::ScanOutcome,
 ) -> dustbunny_core::Result<dustbunny_core::scan::ScanOutcome> {
     let refused = outcome.status == ScanStatus::Complete
@@ -325,8 +413,9 @@ pub(super) fn require_readable(
 }
 
 pub(super) fn scan_elevated(
-    prepared: &dustbunny_core::scan::PreparedScan,
+    prepared: &PreparedScan,
     targets: &[PathBuf],
+    on_allowed: impl FnOnce(),
 ) -> dustbunny_core::Result<dustbunny_core::store::LoadedSnapshot> {
     let exe = std::env::current_exe().map_err(Error::Io)?;
     let staging = std::env::temp_dir().join(format!("dustbunny-privileged-{}", prepared.id));
@@ -350,10 +439,17 @@ pub(super) fn scan_elevated(
             std::fs::File::create(&stderr_path).map_err(Error::Io)?,
         ));
     let child = command.spawn().map_err(Error::Io)?;
+    let started = dustbunny_core::store::DataPaths::resolve(Some(staging.clone())).scans;
+    let mut on_allowed = Some(on_allowed);
     let status = match wait_for_privileged_child(
         child,
         &staging,
-        || prepared.is_canceled(),
+        || {
+            if on_allowed.is_some() && started.exists() {
+                on_allowed.take().into_iter().for_each(|report| report());
+            }
+            prepared.is_canceled()
+        },
         PRIVILEGED_CANCEL_GRACE,
     ) {
         Ok(PrivilegedWait::Finished(status)) => status,
@@ -370,6 +466,9 @@ pub(super) fn scan_elevated(
     };
 
     let result = (|| -> dustbunny_core::Result<dustbunny_core::store::LoadedSnapshot> {
+        if cfg!(windows) && status.code() == Some(WINDOWS_ERROR_CANCELLED) {
+            return Err(Error::Canceled);
+        }
         if !status.success() {
             let stderr = std::fs::read_to_string(&stderr_path)
                 .unwrap_or_default()
@@ -396,7 +495,12 @@ pub(super) fn scan_elevated(
         let latest = snapshots
             .first()
             .ok_or_else(|| Error::internal("administrator scan produced no snapshot"))?;
-        temp_store.load(&latest.id)
+        let mut snapshot = temp_store.load(&latest.id)?;
+        let links = std::fs::read(staging.join(LINKS_FILE)).map_err(Error::Io)?;
+        snapshot
+            .tree
+            .restore_link_groups(serde_json::from_slice(&links)?);
+        Ok(snapshot)
     })();
 
     let _ = std::fs::remove_dir_all(&staging);
@@ -428,6 +532,7 @@ mod tests {
         assert!(args.contains(&"--no-progress".to_owned()));
         assert!(args.contains(&"--cross-filesystems".to_owned()));
         assert!(args.contains(&"*.tmp".to_owned()));
+        assert!(args.contains(&"--links-to".to_owned()));
 
         let script = macos_privileged_script(
             Path::new("/Applications/DustBunny.app/dustbunny"),
@@ -441,8 +546,38 @@ mod tests {
             Path::new(r"C:\Program Files\DustBunny\dustbunny.exe"),
             &args,
         );
-        assert!(ps.contains("-Verb RunAs"));
+        assert!(ps.contains("$i.Verb = 'RunAs'"));
         assert!(ps.contains("o''neil"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn the_windows_script_passes_on_arguments_exit_codes_and_launch_errors() {
+        let run = |exe: &str, args: &[&str]| {
+            let args: Vec<String> = args.iter().map(|arg| (*arg).to_owned()).collect();
+            let script = windows_privileged_script(Path::new(exe), &args);
+            let plain = script.replace("'RunAs'", "'open'");
+            assert_ne!(plain, script);
+            let plain = plain.replace("$i.Verb", "$i.WindowStyle = 'Hidden'; $i.Verb");
+            dustbunny_core::process::command("powershell.exe")
+                .args(["-NoProfile", "-NonInteractive", "-Command", &plain])
+                .output()
+                .unwrap()
+                .status
+                .code()
+        };
+        let check = "if ($args[0] -eq 'it''s a b') { exit 7 } else { exit 8 }";
+        let file = staging_dir("script").join("check it's.ps1");
+        std::fs::write(&file, check).unwrap();
+        let path = file.display().to_string();
+        let args = ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", &path];
+
+        assert_eq!(
+            run("powershell.exe", &[&args[..], &["it's a b"]].concat()),
+            Some(7)
+        );
+        assert_eq!(run(r"C:\no such folder\missing.exe", &[]), Some(2));
+        std::fs::remove_dir_all(file.parent().unwrap()).unwrap();
     }
 
     #[cfg(unix)]
@@ -670,7 +805,7 @@ mod tests {
         let outcome = run_privileged_scan(
             &prepared,
             |_| ticks += 1,
-            |targets| {
+            |targets, _| {
                 asked = targets.to_vec();
                 Err(Error::Canceled)
             },
@@ -691,9 +826,69 @@ mod tests {
         let prepared = prepare_scan(ScanRequest::new(vec![dir.clone()])).unwrap();
 
         let outcome =
-            run_privileged_scan(&prepared, |_| {}, |_| panic!("nothing needs elevation")).unwrap();
+            run_privileged_scan(&prepared, |_| {}, |_, _| panic!("nothing needs elevation"))
+                .unwrap();
 
         assert_eq!(outcome.progress.total_files, 1);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_whole_drive_scan_fills_in_once_allowed_until_the_administrator_scan_takes_over() {
+        let dir = staging_dir("admin-takes-over");
+        let root = dir.join("files");
+        std::fs::create_dir(&root).unwrap();
+        std::fs::write(root.join("seen.bin"), vec![1u8; 5000]).unwrap();
+        let prepared = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();
+        let mut ticks = 0;
+
+        let outcome = scan_whole_drive(
+            &prepared,
+            |_| ticks += 1,
+            |_, allowed| {
+                std::thread::sleep(Duration::from_millis(100));
+                assert_eq!(prepared.tree.read().unwrap().total_files, 0);
+                allowed();
+                while prepared.tree.read().unwrap().total_files == 0 {
+                    std::thread::sleep(Duration::from_millis(5));
+                }
+                std::fs::write(root.join("refused.bin"), vec![1u8; 7000]).unwrap();
+                let elevated = prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap();
+                let outcome = run_scan(&elevated, |_| {}).unwrap();
+                let store = dustbunny_core::store::SnapshotStore::open(Some(dir.join("data")))?;
+                let now = dustbunny_core::now_rfc3339();
+                store.load(&store.save_scan(&elevated, &outcome, &now)?.id)
+            },
+        )
+        .unwrap();
+
+        assert!(ticks > 0);
+        assert!(!prepared.is_canceled());
+        assert_eq!(outcome.status, ScanStatus::Complete);
+        assert_eq!(outcome.progress.total_files, 2);
+        assert_eq!(prepared.tree.read().unwrap().total_logical, 12_000);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_declined_whole_drive_scan_still_scans_as_this_user() {
+        let dir = staging_dir("admin-drive");
+        std::fs::write(dir.join("open.bin"), vec![1u8; 5000]).unwrap();
+        let prepared = prepare_scan(ScanRequest::new(vec![dir.clone()])).unwrap();
+        let root = prepared.roots[0].path.clone();
+
+        let outcome = scan_whole_drive(
+            &prepared,
+            |_| {},
+            |targets, _| {
+                assert_eq!(targets, [root]);
+                Err(Error::internal("declined"))
+            },
+        )
+        .unwrap();
+
+        assert_eq!(outcome.progress.total_files, 1);
+        assert_eq!(outcome.coverage.issue_count, 1);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -723,12 +918,8 @@ mod tests {
             &args,
         );
 
-        assert!(
-            script.contains("'\"C:\\Users\\Wael Abd\\My Documents\"'"),
-            "{script}"
-        );
-        assert!(script.contains("'\"a\\\"b\"'"), "{script}");
-        assert!(script.contains("@('\"scan\"',"), "{script}");
+        let arguments = r#"$i.Arguments = '"scan" "C:\Users\Wael Abd\My Documents" "a\"b"'"#;
+        assert!(script.contains(arguments), "{script}");
     }
 
     /// `CommandLineToArgvW`'s rules for one quoted argument: 2n backslashes
@@ -773,7 +964,6 @@ mod tests {
             r#""C:\Program Files\\""#
         );
         assert_eq!(windows_quoted_argument(r#"a\"b"#), r#""a\\\"b""#);
-        assert_eq!(windows_argument(r"C:\"), r#"'"C:\\"'"#);
 
         for original in [
             r"C:\",

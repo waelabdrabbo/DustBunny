@@ -38,6 +38,10 @@ pub struct FileIdentity {
     pub inode: u64,
 }
 
+/// A link count the listing does not report. The entry's identity still tells
+/// its links apart from other files.
+pub const NLINK_UNKNOWN: u64 = 0;
+
 /// A file-kind classification that is stable across platforms.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]

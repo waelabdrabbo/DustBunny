@@ -662,6 +662,90 @@ pub(crate) mod tests {
     }
 
     #[gpui::test]
+    fn an_administrator_scan_says_when_it_waits_for_permission_and_is_offered_once(
+        cx: &mut TestAppContext,
+    ) {
+        use crate::services::Event;
+        use crate::services::state::ScanView;
+        use crate::store::{Go, go};
+        use dustbunny_core::scan::{ScanRequest, prepare_scan, run_scan};
+
+        let paths = launch("elevation", Settings::default(), cx);
+        cx.executor().allow_parking();
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let root = paths.root.join("files");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("a.bin"), vec![1; 5000]).unwrap();
+        let window = cx.windows()[0];
+        let mut cx = VisualTestContext::from_window(window, cx);
+        let services = cx.update(|_, cx| crate::store::services(cx));
+        let prepared =
+            std::sync::Arc::new(prepare_scan(ScanRequest::new(vec![root.clone()])).unwrap());
+        let view = std::sync::Arc::new(ScanView::active(prepared.clone()));
+        let state: &crate::services::state::AppState = &services;
+        state.remember(view.clone());
+        let id = view.id.clone();
+        let changed = || {
+            services.emit(Event::ScanUpdated {
+                scan_id: id.clone(),
+            })
+        };
+
+        view.set_awaits_permission(true);
+        let open = Go::Scan {
+            id: id.clone(),
+            tab: None,
+        };
+        cx.update(|_, cx| go(open, cx));
+        wait(&mut cx, |cx| cx.debug_bounds("scan-awaits").is_some());
+        assert!(cx.debug_bounds("scan-progress").is_some());
+        view.set_awaits_permission(false);
+        changed();
+        wait(&mut cx, |cx| cx.debug_bounds("scan-awaits").is_none());
+
+        let mut outcome = run_scan(&prepared, |_| {}).unwrap();
+        outcome.coverage.counts.dirs_denied = 3;
+        let finished = dustbunny_core::now_rfc3339();
+        let meta = state.store.save_record(&prepared, &outcome, &finished);
+        let meta = meta.unwrap();
+        view.set_meta(meta.clone());
+        *view.coverage.lock().unwrap() = Some(outcome.coverage);
+        view.set_progress(outcome.progress);
+        view.set_status(outcome.status);
+        view.bump_revision();
+        changed();
+        wait(&mut cx, |cx| cx.debug_bounds("side-row-0").is_some());
+        if cfg!(target_os = "macos") {
+            assert!(cx.debug_bounds("admin-offer").is_none());
+        } else {
+            wait(&mut cx, |cx| cx.debug_bounds("admin-offer").is_some());
+            let mut elevated = meta;
+            elevated.options.privileged = true;
+            view.set_meta(elevated);
+            changed();
+            wait(&mut cx, |cx| cx.debug_bounds("admin-offer").is_none());
+            view.set_missed_elevation();
+            changed();
+            wait(&mut cx, |cx| cx.debug_bounds("admin-offer").is_some());
+            let list = cx.debug_bounds("side-row-0").unwrap();
+            let offer = cx.debug_bounds("admin-offer").unwrap();
+            let tabs = cx.debug_bounds("scan-tabs-3").unwrap();
+            assert!(offer.left() > tabs.right() && offer.center().y == tabs.center().y);
+            click("admin-offer-close", &mut cx);
+            assert!(cx.debug_bounds("admin-offer").is_none());
+            assert_eq!(cx.debug_bounds("side-row-0").unwrap(), list);
+            assert!(UiState::load(&paths.root).admin_offer_hidden);
+        }
+
+        let list = cx.debug_bounds("side-row-0").unwrap();
+        let filter = gpui::point(list.center().x, list.top() - px(28.));
+        cx.simulate_click(filter, Modifiers::default());
+        cx.simulate_input("zzzz");
+        wait(&mut cx, |cx| cx.debug_bounds("side-empty").is_some());
+        std::fs::remove_dir_all(&paths.root).unwrap();
+    }
+
+    #[gpui::test]
     fn the_cleanup_page_opens_each_of_its_views(cx: &mut TestAppContext) {
         let paths = launch("cleanup-page", Settings::default(), cx);
         cx.executor().allow_parking();

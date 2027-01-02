@@ -19,7 +19,7 @@ use crate::i18n::{t, t_count, t_with};
 use crate::menus::OpenRemoteScan;
 use crate::page::{Page, content_width};
 use crate::services::history::HistoryEntry;
-use crate::services::scan::ScanSummary;
+use crate::services::scan::{ScanSummary, StartScanRequest};
 use crate::store::{Go, Loaded, Shared, by_location, entry_roots, go, path_key, store};
 use crate::theme::{
     FS_BODY, FS_CARD, FS_META, FS_MICRO, FS_READ, FS_SECTION, PAGE_PAD, RADIUS_MD, RADIUS_SM,
@@ -27,6 +27,7 @@ use crate::theme::{
 };
 use dustbunny_core::disk_health::DiskHealth;
 use dustbunny_core::forecast::{ForecastConfidence, ForecastTrend, SpaceForecast};
+use dustbunny_core::scan::has_file_table;
 use dustbunny_core::source::RootSource;
 use dustbunny_core::volumes::VolumeInfo;
 use gpui::{
@@ -67,6 +68,15 @@ struct Disks<'a> {
 fn scan_path(path: &str, cx: &mut App) {
     let roots = vec![path.to_owned()];
     store(cx).update(cx, |store, cx| store.scan(roots, cx));
+}
+
+fn scan_as_administrator(path: &str, cx: &mut App) {
+    let request = StartScanRequest {
+        roots: vec![path.to_owned()],
+        privileged: Some(true),
+        ..StartScanRequest::default()
+    };
+    store(cx).update(cx, |store, cx| store.start(request, cx));
 }
 
 fn scanned_when(run: &HistoryEntry, cx: &App) -> SharedString {
@@ -604,6 +614,17 @@ fn volume_row(
         action.run(&mount, window, cx);
     };
 
+    let elevated = (scanning.is_none() && has_file_table(volume)).then(|| {
+        let mount = volume.mount.clone();
+        IconButton::new(
+            SharedString::from(format!("scan-admin-{}", volume.id)),
+            "shield-bold",
+            t_with(cx, "home.scanVolumeAdmin", &[("name", &name)]),
+        )
+        .small()
+        .on_click(move |_, _, cx| scan_as_administrator(&mount, cx))
+    });
+
     let mut details = vec![bytes(usage.total), volume.file_system.clone()];
     if primary && !disk_name.is_empty() && disk_name != name {
         details.push(disk_name.to_owned());
@@ -793,6 +814,7 @@ fn volume_row(
                             .child(free),
                     ),
             )
+            .children(elevated)
             .child(
                 IconButton::new(
                     SharedString::from(format!("scan-{}", volume.id)),
@@ -843,6 +865,7 @@ fn volume_row(
                 )
                 .children(side_forecast),
         )
+        .children(elevated)
         .child(
             Button::new("scan-primary", t(cx, words))
                 .name(spoken)
