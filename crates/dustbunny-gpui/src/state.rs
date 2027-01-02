@@ -44,6 +44,8 @@ pub struct UiState {
     pub lens: Lens,
     /// The chart hint is shown until the first drill.
     pub chart_hint_seen: bool,
+    /// Settings saved when scans opened as a sunburst were moved to the treemap.
+    pub treemap_adopted: bool,
     /// The offer to read refused folders as administrator was put away.
     pub admin_offer_hidden: bool,
     /// The order of the list beside the chart.

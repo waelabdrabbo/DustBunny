@@ -10,9 +10,9 @@ use crate::components::{
     FeedbackPlace, FeedbackTone, Hint, Hinted as _, HoverUnless as _, IconButton, Illustration,
     InlineLoading, ListNav, MenuEntry, MenuItem, Message, Modal, RailHead, RowMarkSize,
     SearchField, Segment, SegmentedControl, Select, SelectOption, SelectionBar, TagTone,
-    context_menu, control, dialog_actions, dialog_body, dialog_content, icon, inline_feedback,
-    open_modal, progress_bar, rail_footer, rail_panel, reveal_label, row_mark, selection_mark,
-    selection_summary, size_figure, skeleton, tag, toolbar,
+    context_menu, control, cut_text, dialog_actions, dialog_body, dialog_content, icon,
+    inline_feedback, open_modal, progress_bar, rail_footer, rail_panel, reveal_label, row_mark,
+    selection_mark, selection_summary, size_figure, skeleton, tag, toolbar,
 };
 use crate::features::export;
 use crate::format::{ago_of, bytes, count, day, ltr};
@@ -770,13 +770,9 @@ impl CleanupPanel {
                         .flex_col()
                         .gap(px(2.))
                         .child(
-                            div()
-                                .id("scope")
-                                .truncate()
+                            cut_text("scope", scope, ltr(&context.root_path))
                                 .text_color(colors.text_soft)
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(scope)
-                                .hinted(Hint::value(ltr(&context.root_path)), None),
+                                .font_weight(FontWeight::MEDIUM),
                         )
                         .child(div().truncate().child(t_with(
                             cx,
@@ -1162,13 +1158,14 @@ impl CleanupPanel {
                             .min_w_0()
                             .flex()
                             .flex_col()
-                            .child(div().truncate().text_size(FS_META).child(item.name.clone()))
                             .child(
-                                div()
-                                    .truncate()
+                                cut_text("name", item.name.clone(), item.name.clone())
+                                    .text_size(FS_META),
+                            )
+                            .child(
+                                cut_text("path", ltr(&item.path), ltr(&item.path))
                                     .text_size(FS_MICRO)
-                                    .text_color(colors.muted)
-                                    .child(ltr(&item.path)),
+                                    .text_color(colors.muted),
                             ),
                     )
                     .when(item.safety == SafetyLevel::Risky, |this| {

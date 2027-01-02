@@ -5,7 +5,7 @@ use super::explorer::{Explorer, ExplorerEvent};
 use crate::components::{
     Button, ButtonVariant, Checkbox, CleanupSummary, DIALOG_MD, DialogFrame, Modal, Notice,
     NoticeTone, NoticeVariant, PILL, ResultTone, ReviewItem, Segment, SegmentedControl, control,
-    dialog_actions, dialog_body, dialog_content, form_error, open_modal, progress_bar,
+    cut_text, dialog_actions, dialog_body, dialog_content, form_error, open_modal, progress_bar,
     reveal_label, review_row,
 };
 use crate::features::cleanup::removal::show_result;
@@ -349,13 +349,10 @@ impl ReclaimDialog {
             .rounded(RADIUS_SM)
             .bg(colors.surface_sunken)
             .child(
-                div()
+                cut_text("destination", shown.clone(), shown)
                     .flex_1()
-                    .min_w_0()
-                    .truncate()
                     .text_size(FS_META)
-                    .text_color(colors.muted)
-                    .child(shown),
+                    .text_color(colors.muted),
             )
             .child(
                 Button::new("choose-destination", t(cx, action))

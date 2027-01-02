@@ -92,7 +92,7 @@ impl Default for Settings {
             format: SETTINGS_FORMAT_VERSION,
             theme: Theme::System,
             locale: None,
-            chart: ChartKind::Sunburst,
+            chart: ChartKind::Treemap,
             chart_depth: 4,
             chart_max_children: 12,
             chart_metric: ChartMetric::Allocated,

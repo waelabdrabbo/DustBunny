@@ -6,9 +6,9 @@ mod volumes;
 use crate::charts::lenses::type_color;
 use crate::components::{
     Button, ButtonVariant, EmptyState, Feedback, Hint, IconButton, Illustration, JustifyDir as _,
-    ListNav, SectionHeading, TagTone, TextButton, card_grid, context_menu, control, dir_icon,
-    form_error, hinted_text, icon, retry_action, row_feedback, size_figure, spinner, sr_status,
-    tag,
+    ListNav, SectionHeading, TagTone, TextButton, card_grid, context_menu, control, cut_text,
+    dir_icon, form_error, hinted_text, icon, retry_action, row_feedback, size_figure, spinner,
+    sr_status, tag,
 };
 use crate::features::access::AccessNotice;
 use crate::features::history::location::{
@@ -363,10 +363,9 @@ impl HomePage {
                             .gap(px(10.))
                             .text_size(FS_META)
                             .text_color(colors.muted)
-                            .children(
-                                folder
-                                    .map(|path| div().max_w(px(340.)).truncate().child(ltr(path))),
-                            )
+                            .children(folder.map(|path| {
+                                cut_text("path", ltr(&path), ltr(&path)).max_w(px(340.))
+                            }))
                             .child(date_of(&entry.meta.created_at, cx))
                             .children(remote.then(|| tag(kind, TagTone::Quiet, cx)))
                             .children(live),

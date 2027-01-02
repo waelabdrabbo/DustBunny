@@ -1,7 +1,7 @@
 use crate::components::{
-    Button, ButtonVariant, CleanupSummary, DeleteReview, EmptyState, Feedback, FeedbackTone, Hint,
-    Hinted as _, IconButton, Illustration, Message, ReviewGroup, ReviewItem, SearchField, Select,
-    SelectOption, SelectionBar, TagTone, TextButton, chip, chip_button, icon, illustration_at,
+    Button, ButtonVariant, CleanupSummary, DeleteReview, EmptyState, Feedback, FeedbackTone,
+    IconButton, Illustration, Message, ReviewGroup, ReviewItem, SearchField, Select, SelectOption,
+    SelectionBar, TagTone, TextButton, chip, chip_button, cut_text, icon, illustration_at,
     open_modal, progress_bar, reveal_label, selection_mark, selection_summary, tag, toolbar,
 };
 use crate::features::cleanup::{failures, item_count};
@@ -376,14 +376,9 @@ impl Projects {
                             .child(t(cx, "cleanup.scopeLabel")),
                     )
                     .child(
-                        div()
-                            .id("scope-path")
-                            .min_w_0()
-                            .truncate()
+                        cut_text("scope-path", ltr(compact_path(&home, 48)), ltr(&home))
                             .font_family(FONT_MONO)
-                            .text_color(colors.text_soft)
-                            .child(ltr(compact_path(&home, 48)))
-                            .hinted(Hint::value(ltr(&home)), None),
+                            .text_color(colors.text_soft),
                     )
             }))
             .child(
@@ -570,7 +565,8 @@ impl Projects {
     fn row(&self, item: &ProjectArtifact, cx: &mut Context<Self>) -> AnyElement {
         let (this, id) = (cx.weak_entity(), item.id.clone());
         let path = item.artifact_path.clone();
-        let mut meta = vec![ltr(compact_path(&path, 76)).into_any_element()];
+        let mut meta =
+            vec![cut_text("path", ltr(compact_path(&path, 76)), ltr(&path)).into_any_element()];
         if item.project_mtime > 0 {
             let when = ago(item.project_mtime, cx);
             meta.push(t_with(cx, "runtimes.modified", &[("when", &when)]).into_any_element());

@@ -4,7 +4,7 @@ use super::explorer::{Explorer, Line, LineKind, Pane, View, line_kind, row_bytes
 use super::inspector::row_glyph;
 use super::selection::{Pick, Selection};
 use crate::components::{
-    DisclosureChevron, LoadingShape, LoadingState, context_menu, control, dir_icon, icon,
+    DisclosureChevron, LoadingShape, LoadingState, context_menu, control, cut_text, dir_icon, icon,
     row_feedback,
 };
 use crate::format::{bytes, compact_path, count, ltr, parent_path, percent};
@@ -290,6 +290,10 @@ impl Explorer {
         };
         let twists = self.expression.is_empty() || self.pane == Pane::Types;
         let end = |text: SharedString| div().truncate().child(text);
+        let name: SharedString = match kind {
+            LineKind::Hidden => t(cx, "coverage.hiddenTitle"),
+            _ => row.name.clone().into(),
+        };
         let contents: Vec<_> = cells
             .iter()
             .map(|cell| {
@@ -304,16 +308,17 @@ impl Explorer {
                             LineKind::Extension => icon("stack-bold", px(14.), colors.muted),
                             _ => icon(row_glyph(row), px(14.), colors.muted),
                         })
-                        .child(div().min_w_0().truncate().child(match kind {
-                            LineKind::Hidden => t(cx, "coverage.hiddenTitle"),
-                            _ => row.name.clone().into(),
-                        })),
-                    Cell::Location => place.text_size(FS_MICRO).text_color(colors.muted).child(
-                        div()
-                            .min_w_0()
-                            .truncate()
-                            .child(ltr(compact_path(parent_path(&row.path), 48))),
-                    ),
+                        .child(cut_text("name", name.clone(), name.clone())),
+                    Cell::Location => {
+                        place
+                            .text_size(FS_MICRO)
+                            .text_color(colors.muted)
+                            .child(cut_text(
+                                "location",
+                                ltr(compact_path(parent_path(&row.path), 48)),
+                                ltr(parent_path(&row.path)),
+                            ))
+                    }
                     Cell::Size => place
                         .justify_end()
                         .gap(px(8.))
@@ -693,6 +698,10 @@ impl Explorer {
         let focus = nav.row(index, cx);
         let message = row_feedback(&self.rows, id.to_string().into(), cx);
         let held = row.clone();
+        let name: SharedString = match kind {
+            LineKind::Hidden => t(cx, "coverage.hiddenTitle"),
+            _ => row.name.clone().into(),
+        };
         let element = div()
             .id(("column-row", id))
             .debug_selector(move || format!("column-{place}-row-{index}"))
@@ -719,10 +728,7 @@ impl Explorer {
             })
             .when(self.is_carried(id), |this| this.opacity(0.55))
             .child(icon(glyph, px(14.), colors.muted))
-            .child(div().flex_1().min_w_0().truncate().child(match kind {
-                LineKind::Hidden => t(cx, "coverage.hiddenTitle"),
-                _ => row.name.clone().into(),
-            }))
+            .child(cut_text("name", name.clone(), name).flex_1())
             .child(div().flex_none().text_color(colors.muted).child(bytes(own)))
             .children(
                 line.expandable

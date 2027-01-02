@@ -16,7 +16,7 @@ use crate::shell::Shell;
 use crate::state::{Geometry, UiState};
 use crate::store::{Go, Store, store};
 use crate::{assets, chrome, i18n, theme};
-use dustbunny_core::settings::Settings;
+use dustbunny_core::settings::{ChartKind, Settings};
 use dustbunny_core::store::DataPaths;
 use dustbunny_core::system_status::ProcessEntry;
 use gpui::{AnyWindowHandle, App, AppContext as _, Entity, Global, Window, WindowOptions};
@@ -45,14 +45,30 @@ impl Global for Main {}
 type Then = Box<dyn FnOnce(&mut Window, &mut App)>;
 
 /// Prepares the app and opens the main window.
+/// Opens scans as a treemap for settings that still hold the old default. Only
+/// once, so a sunburst chosen later stays.
+fn adopt_treemap(settings: &mut Settings, paths: &DataPaths, cx: &mut App) {
+    if UiState::read(cx).treemap_adopted {
+        return;
+    }
+    UiState::change(cx, |state| state.treemap_adopted = true);
+    if settings.chart == ChartKind::Sunburst {
+        settings.chart = ChartKind::Treemap;
+        if let Err(err) = settings.save(&paths.settings_file) {
+            tracing::warn!(?err, "cannot save the opening view");
+        }
+    }
+}
+
 pub fn start(paths: DataPaths, launch: Launch, cx: &mut App) {
-    let settings = Settings::load_or_default(&paths.settings_file);
+    let mut settings = Settings::load_or_default(&paths.settings_file);
     gpui_component::init(cx);
     assets::load_fonts(cx);
     i18n::set_locale(settings.locale.as_deref(), cx);
     theme::set_theme(settings.theme, cx);
     menus::bind_keys(cx);
     UiState::install(&paths.root, cx);
+    adopt_treemap(&mut settings, &paths, cx);
     let state = match AppState::open(paths.root.clone()) {
         Ok(state) => state,
         Err(err) => {
@@ -742,6 +758,98 @@ pub(crate) mod tests {
         cx.simulate_click(filter, Modifiers::default());
         cx.simulate_input("zzzz");
         wait(&mut cx, |cx| cx.debug_bounds("side-empty").is_some());
+        std::fs::remove_dir_all(&paths.root).unwrap();
+    }
+
+    #[gpui::test]
+    fn scans_open_as_a_treemap_until_another_view_is_chosen(cx: &mut TestAppContext) {
+        let saved = Settings {
+            chart: ChartKind::Sunburst,
+            ..Settings::default()
+        };
+        let paths = launch("treemap", saved.clone(), cx);
+        let chart = || Settings::load(&paths.settings_file).unwrap().chart;
+        assert_eq!(chart(), ChartKind::Treemap);
+
+        saved.save(&paths.settings_file).unwrap();
+        cx.update(|cx| adopt_treemap(&mut saved.clone(), &paths, cx));
+        assert_eq!(chart(), ChartKind::Sunburst);
+        std::fs::remove_dir_all(&paths.root).unwrap();
+    }
+
+    /// Opens a finished scan of `files`, given by path and size.
+    fn open_scan(
+        name: &str,
+        files: &[(&str, usize)],
+        cx: &mut TestAppContext,
+    ) -> (DataPaths, VisualTestContext) {
+        use crate::services::state::{AppState, ScanView};
+        use crate::store::{Go, go};
+        use dustbunny_core::scan::{ScanRequest, prepare_scan, run_scan};
+
+        let paths = launch(name, Settings::default(), cx);
+        cx.executor().allow_parking();
+        cx.update(|cx| cx.set_reduce_motion(true));
+        let root = paths.root.join("files");
+        for (file, size) in files {
+            let file = root.join(file);
+            std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+            std::fs::write(file, vec![1; *size]).unwrap();
+        }
+        let window = cx.windows()[0];
+        let mut cx = VisualTestContext::from_window(window, cx);
+        let services = cx.update(|_, cx| crate::store::services(cx));
+        let state: &AppState = &services;
+        let prepared = std::sync::Arc::new(prepare_scan(ScanRequest::new(vec![root])).unwrap());
+        let view = std::sync::Arc::new(ScanView::active(prepared.clone()));
+        view.set_status(run_scan(&prepared, |_| {}).unwrap().status);
+        state.remember(view.clone());
+        let id = view.id.clone();
+        cx.update(|_, cx| go(Go::Scan { id, tab: None }, cx));
+        wait(&mut cx, |cx| cx.debug_bounds("chart-hint").is_some());
+        (paths, cx)
+    }
+
+    #[gpui::test]
+    fn the_chart_ignores_the_pointer_over_its_hint(cx: &mut TestAppContext) {
+        let (paths, mut cx) = open_scan("chart-hint", &[("a.bin", 500_000)], cx);
+        let hint = cx.debug_bounds("chart-hint").unwrap();
+        let above = hint.center() - gpui::point(px(0.), px(60.));
+        cx.simulate_mouse_move(above, None, Modifiers::default());
+        wait(&mut cx, |cx| cx.debug_bounds("chart-tooltip").is_some());
+        cx.simulate_mouse_move(hint.center(), None, Modifiers::default());
+        wait(&mut cx, |cx| cx.debug_bounds("chart-tooltip").is_none());
+        std::fs::remove_dir_all(&paths.root).unwrap();
+    }
+
+    #[gpui::test]
+    fn one_click_on_a_deep_file_opens_its_folder_and_selects_it(cx: &mut TestAppContext) {
+        let files = [("sub/a.bin", 900_000), ("sub/b.bin", 20_000)];
+        let (paths, mut cx) = open_scan("chart-click", &files, cx);
+        assert!(cx.debug_bounds("side-row-1").is_none());
+        click("chart-stage", &mut cx);
+        wait(&mut cx, |cx| cx.debug_bounds("side-selected-0").is_some());
+        assert!(cx.debug_bounds("side-row-1").is_some());
+        assert!(cx.debug_bounds("side-selected-1").is_none());
+        std::fs::remove_dir_all(&paths.root).unwrap();
+    }
+
+    #[gpui::test]
+    fn one_click_on_a_folder_s_remainder_opens_what_it_folds(cx: &mut TestAppContext) {
+        let names: Vec<_> = (0..300).map(|index| format!("sub/{index}.bin")).collect();
+        let files: Vec<_> = names.iter().map(|name| (name.as_str(), 5_000)).collect();
+        let (paths, mut cx) = open_scan("chart-more", &files, cx);
+        assert!(cx.debug_bounds("side-row-1").is_none());
+        let stage = cx.debug_bounds("chart-stage").unwrap().center();
+        cx.simulate_mouse_move(stage, None, Modifiers::default());
+        wait(&mut cx, |cx| cx.debug_bounds("chart-tooltip").is_some());
+        click("chart-stage", &mut cx);
+        wait(&mut cx, |cx| cx.debug_bounds("side-row-1").is_some());
+        assert!(cx.debug_bounds("chart-tooltip").is_none());
+        click("step-up", &mut cx);
+        wait(&mut cx, |cx| cx.debug_bounds("side-row-1").is_some());
+        click("step-up", &mut cx);
+        wait(&mut cx, |cx| cx.debug_bounds("side-row-1").is_none());
         std::fs::remove_dir_all(&paths.root).unwrap();
     }
 

@@ -5,10 +5,9 @@ use super::explorer::{ChartPrefs, Explorer, ExplorerEvent, Pane, View, is_list};
 use crate::charts::Metric;
 use crate::charts::lenses::{Lens, legend};
 use crate::components::{
-    EmptyState, FeedbackPlace, FeedbackTone, Hint, Hinted as _, IconButton, Illustration, MenuItem,
-    Message, PILL, SearchField, Segment, SegmentedControl, Select, SelectOption, SplitResizer,
-    control, error_state, field_label, inline_feedback, popover_button, reveal_label, row_menu,
-    sr_status,
+    EmptyState, FeedbackPlace, FeedbackTone, IconButton, Illustration, MenuItem, Message, PILL,
+    SearchField, Segment, SegmentedControl, Select, SelectOption, SplitResizer, control, cut_text,
+    error_state, field_label, inline_feedback, popover_button, reveal_label, row_menu, sr_status,
 };
 use crate::format::{bytes, count, percent, short_name};
 use crate::i18n::{t, t_count, t_with};
@@ -184,14 +183,10 @@ impl Explorer {
                 items.push(slash().into_any_element());
             }
             let label = single_line(&crumb.label);
-            let face = div()
-                .min_w_0()
-                .truncate()
-                .text_size(FS_META)
-                .child(label.clone());
+            let face = cut_text("name", label.clone(), label.clone()).text_size(FS_META);
             items.push(match crumb.open {
                 Some(open) => control(("crumb", index), None, cx)
-                    .accessibility_label(label.clone())
+                    .accessibility_label(label)
                     .min_w_0()
                     .max_w(px(CRUMB_MAX))
                     .px(px(8.))
@@ -201,7 +196,6 @@ impl Explorer {
                     .hover(|style| style.bg(colors.hover_overlay).text_color(colors.text))
                     .on_click(cx.listener(move |this, _, window, cx| open(this, window, cx)))
                     .child(face)
-                    .hinted(Hint::label(label), None)
                     .into_any_element(),
                 None => div()
                     .id(("crumb", index))
@@ -212,7 +206,6 @@ impl Explorer {
                     .py(px(4.))
                     .font_weight(FontWeight::MEDIUM)
                     .child(face)
-                    .hinted(Hint::label(label), None)
                     .into_any_element(),
             });
         }
@@ -262,8 +255,8 @@ impl Explorer {
             .as_ref()
             .is_some_and(|shown| !shown.children.is_empty());
         let views = [
-            (View::Sunburst, "chart.sunburst"),
             (View::Treemap, "chart.treemap"),
+            (View::Sunburst, "chart.sunburst"),
             (View::Table, "chart.tableView"),
             (View::Columns, "chart.columnsView"),
         ]
@@ -596,6 +589,8 @@ impl Explorer {
                 .justify_center()
                 .child(
                     div()
+                        .debug_selector(|| "chart-hint".into())
+                        .occlude()
                         .flex_row_dir(cx)
                         .items_center()
                         .gap(px(4.))
@@ -637,6 +632,7 @@ impl Explorer {
                 .justify_center()
                 .child(
                     div()
+                        .occlude()
                         .flex_row_dir(cx)
                         .flex_wrap()
                         .justify_center()

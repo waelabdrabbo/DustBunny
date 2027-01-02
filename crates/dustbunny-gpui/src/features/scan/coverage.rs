@@ -6,7 +6,7 @@ use crate::components::{
     Button, ButtonVariant, Collapse, ConfirmRequest, DIALOG_SM, DialogFrame, DisclosureChevron,
     Feedback, FeedbackPlace, FeedbackTone, FormField, Hint, Hinted as _, IconButton, Message,
     Modal, Notice, NoticeTone, NoticeVariant, SectionHeading, Select, SelectOption, Stat,
-    StatLayout, confirm, control, dialog_actions, dialog_body, dialog_content, icon,
+    StatLayout, confirm, control, cut_text, dialog_actions, dialog_body, dialog_content, icon,
     inline_feedback, open_modal, row_feedback, stat_list,
 };
 use crate::format::{bytes, count, date_of, duration, ltr, percent};
@@ -434,12 +434,8 @@ impl CoveragePanel {
                         .py(px(3.))
                         .text_size(FS_MICRO)
                         .child(
-                            div()
-                                .id("path")
-                                .truncate()
-                                .text_color(colors.text_soft)
-                                .child(ltr(&issue.display_path))
-                                .hinted(Hint::label(issue.display_path.clone()), None),
+                            cut_text("path", ltr(&issue.display_path), ltr(&issue.display_path))
+                                .text_color(colors.text_soft),
                         )
                         .children(message.map(|message| {
                             div().text_color(colors.muted).child(message.to_owned())

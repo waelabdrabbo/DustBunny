@@ -5,7 +5,7 @@ use crate::components::{
     Button, ButtonVariant, DialogFrame, DisclosureItem, EmptyState, Feedback, FeedbackPlace,
     FeedbackTone, Illustration, LoadingShape, LoadingState, Message, Modal, SearchField,
     SectionHeading, Segment, SegmentedControl, Select, SelectOption, Stat, StatLayout, TagTone,
-    TextButton, dialog_close, dialog_content, dialog_title, error_state, field_hint,
+    TextButton, cut_text, dialog_close, dialog_content, dialog_title, error_state, field_hint,
     inline_feedback, open_modal, reveal_label, stat_list, tag, toolbar,
 };
 use crate::format::{ago_of, bytes, compact_path, count, ltr};
@@ -569,10 +569,12 @@ impl CleanupHistory {
                     .flex_col()
                     .gap(px(2.))
                     .child(
-                        div()
-                            .truncate()
-                            .text_size(FS_BODY)
-                            .child(ltr(compact_path(&candidate.path, 72))),
+                        cut_text(
+                            "path",
+                            ltr(compact_path(&candidate.path, 72)),
+                            ltr(&candidate.path),
+                        )
+                        .text_size(FS_BODY),
                     )
                     .child(
                         div()
@@ -793,7 +795,7 @@ impl Render for CleanupHistory {
                     .child(dialog_close(false, cx)),
             );
         let scope = (!self.roots.is_empty()).then(|| {
-            let roots = ltr(compact_path(&self.roots.join(", "), 72));
+            let roots = self.roots.join(", ");
             div()
                 .flex_1()
                 .min_w_0()
@@ -803,11 +805,8 @@ impl Render for CleanupHistory {
                 .text_color(colors.muted)
                 .child(div().flex_none().child(t(cx, "cleanup.historyScope")))
                 .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .text_color(colors.text_soft)
-                        .child(roots),
+                    cut_text("scope", ltr(compact_path(&roots, 72)), ltr(&roots))
+                        .text_color(colors.text_soft),
                 )
         });
         let this = cx.weak_entity();

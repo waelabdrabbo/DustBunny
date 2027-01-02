@@ -202,8 +202,8 @@ pub fn install(cx: &mut App) {
                 chart
                     .then(|| {
                         [
-                            item("chart.sunburst", &ShowSunburst),
                             item("chart.treemap", &ShowTreemap),
+                            item("chart.sunburst", &ShowSunburst),
                         ]
                     })
                     .into_iter()

@@ -10,9 +10,9 @@ use crate::services::scan::LayoutNode;
 use crate::theme::{FS_BODY, FS_META, FS_MICRO, RADIUS_SM, is_light, tokens};
 use dustbunny_core::tree::NodeId;
 use gpui::{
-    Bounds, Context, CursorStyle, EventEmitter, FocusHandle, FontWeight, MouseButton,
-    MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, Role, SharedString,
-    Subscription, Window, canvas, div, prelude::*, px,
+    Bounds, Context, CursorStyle, EventEmitter, FocusHandle, FontWeight, HitboxBehavior,
+    MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point, Render, Role,
+    SharedString, Subscription, Window, canvas, deferred, div, prelude::*, px,
 };
 use std::collections::HashSet;
 use std::rc::Rc;
@@ -52,11 +52,18 @@ pub struct CarryItem {
 pub enum ChartEvent {
     Hover(Option<NodeId>),
     Select(Option<NodeId>),
+    /// Opens the folder a deeper file is in and selects the file there.
+    SelectIn {
+        folder: NodeId,
+        file: NodeId,
+    },
     /// Opens a folder as the new centre.
     Focus(NodeId),
     Reveal(NodeId),
     /// Opens the remainder as its own chart.
     Group,
+    /// Opens the remainder of a deeper folder.
+    GroupIn(NodeId),
     Up,
     CarryStart(CarryItem, Point<Pixels>),
     CarryMove(Point<Pixels>),
@@ -326,18 +333,34 @@ impl Chart {
             return;
         };
         let node = &mark.node;
-        if clicks == 2 {
-            if node.is_dir {
-                cx.emit(ChartEvent::Focus(node.id));
-            } else if is_entry(node) {
+        let is_file = is_entry(node) && !node.is_dir;
+        let opens = !is_file || mark.depth > 1;
+        if clicks == 1 && opens && self.hovered.take().is_some() {
+            cx.emit(ChartEvent::Hover(None));
+            cx.notify();
+        }
+        let input = self.input.as_ref();
+        if clicks > 1 {
+            // The first click may have put another shape under the pointer.
+            let picked = input.is_some_and(|input| input.selected.contains(&node.id));
+            if clicks == 2 && is_file && picked {
                 cx.emit(ChartEvent::Reveal(node.id));
             }
         } else if node.is_other {
-            if mark.depth == 1 && self.input.as_ref().is_some_and(|input| input.can_group) {
+            if let Some(folder) = mark.parent.as_ref().filter(|_| mark.depth > 1) {
+                cx.emit(ChartEvent::GroupIn(folder.node.id));
+            } else if input.is_some_and(|input| input.can_group) {
                 cx.emit(ChartEvent::Group);
             }
-        } else if is_entry(node) {
-            cx.emit(ChartEvent::Select(Some(mark.top_id())));
+        } else if is_file {
+            let folder = mark.parent.as_ref().filter(|_| mark.depth > 1);
+            cx.emit(match folder {
+                Some(folder) => ChartEvent::SelectIn {
+                    folder: folder.node.id,
+                    file: node.id,
+                },
+                None => ChartEvent::Select(Some(node.id)),
+            });
         } else {
             cx.emit(ChartEvent::Focus(node.id));
         }
@@ -361,7 +384,7 @@ impl Chart {
             short_name(&node.name).to_owned().into()
         };
         let colors = tokens(cx);
-        Some(
+        Some(deferred(
             div()
                 .debug_selector(|| "chart-tooltip".into())
                 .absolute()
@@ -395,7 +418,7 @@ impl Chart {
                         .text_color(colors.muted)
                         .child(percent(size as f64 / total as f64, 1)),
                 ),
-        )
+        ))
     }
 
     fn center_button(&self, cx: &mut Context<Self>) -> Option<impl IntoElement + use<>> {
@@ -467,15 +490,15 @@ impl Render for Chart {
             }))
             .child(
                 canvas(
-                    |_, _, _| {},
-                    move |bounds, _, window, cx| {
+                    |bounds, window, _| window.insert_hitbox(bounds, HitboxBehavior::Normal),
+                    move |bounds, hitbox, window, cx| {
                         let ops = this.update(cx, |this, cx| this.frame(bounds, window, cx));
                         paint(&ops, bounds, window, cx);
                         // The carry leaves the chart, so the window reports it.
                         let chart = this.downgrade();
-                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, _, cx| {
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                             if phase.bubble() {
-                                let inside = bounds.contains(&event.position);
+                                let inside = hitbox.is_hovered(window);
                                 let _ = chart.update(cx, |this, cx| {
                                     this.pointer_moved(event.position, inside, cx);
                                 });
@@ -555,7 +578,7 @@ mod tests {
     }
 
     #[gpui::test]
-    fn clicks_select_the_branch_open_the_remainder_and_go_up(cx: &mut TestAppContext) {
+    fn clicks_open_a_folder_or_the_remainder_and_go_up(cx: &mut TestAppContext) {
         let (_, log, cx) = open(Kind::Sunburst, cx);
         let none = Modifiers::default();
         cx.simulate_click(point(px(410.), px(40.)), none);
@@ -570,12 +593,49 @@ mod tests {
         assert_eq!(
             events,
             [
-                ChartEvent::Select(Some(2)),
+                ChartEvent::Focus(3),
                 ChartEvent::Group,
                 ChartEvent::Select(None),
                 ChartEvent::Up,
             ]
         );
+    }
+
+    #[gpui::test]
+    fn a_click_selects_a_file_where_it_is_and_a_second_one_reveals_it(cx: &mut TestAppContext) {
+        let (chart, log, cx) = open(Kind::Treemap, cx);
+        let deep = LayoutNode {
+            is_dir: false,
+            ..node(6, 600, vec![])
+        };
+        let mut click = |children, selected: &[NodeId], clicks| {
+            let input = chart.read_with(cx, |chart, _| chart.input.clone().unwrap());
+            chart.update(cx, |chart, cx| {
+                let input = ChartInput {
+                    focus: Rc::new(node(1, 600, children)),
+                    selected: Rc::new(selected.iter().copied().collect()),
+                    ..input
+                };
+                chart.set(input, cx);
+            });
+            cx.run_until_parked();
+            log.take();
+            chart.update(cx, |chart, cx| {
+                chart.clicked(point(px(400.), px(300.)), clicks, cx);
+            });
+            cx.run_until_parked();
+            log.take()
+        };
+        let nested = vec![node(2, 600, vec![deep.clone()])];
+        let rest = vec![node(2, 600, vec![other(600, 9)])];
+        assert_eq!(click(rest, &[], 1), [ChartEvent::GroupIn(2)]);
+        let select_in = ChartEvent::SelectIn { folder: 2, file: 6 };
+        assert_eq!(click(nested.clone(), &[], 1), [select_in]);
+        assert_eq!(click(nested, &[], 2), []);
+        let top = vec![deep];
+        assert_eq!(click(top.clone(), &[], 1), [ChartEvent::Select(Some(6))]);
+        assert_eq!(click(top.clone(), &[], 2), []);
+        assert_eq!(click(top, &[6], 2), [ChartEvent::Reveal(6)]);
     }
 
     #[gpui::test]

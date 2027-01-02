@@ -3,7 +3,7 @@ use super::review::RuntimeReview;
 use crate::components::{
     Button, ButtonVariant, EmptyState, Feedback, FeedbackTone, Hint, Hinted as _, IconButton,
     Illustration, LoadingShape, LoadingState, Message, Notice, NoticeTone, NoticeVariant,
-    SearchField, Segment, SegmentedControl, Select, SelectOption, SelectionBar, TagTone,
+    SearchField, Segment, SegmentedControl, Select, SelectOption, SelectionBar, TagTone, cut_text,
     reveal_label, row_feedback, selection_summary, spinner, tag, toolbar, toolbar_skeleton,
 };
 use crate::features::cleanup::item_count;
@@ -393,7 +393,7 @@ impl RuntimesPanel {
                         .flex_row_dir(cx)
                         .gap(px(6.))
                         .child("·")
-                        .child(div().min_w_0().truncate().child(ltr(location)))
+                        .child(cut_text("location", ltr(location), ltr(location)))
                 }))
                 .into_any_element()
         });

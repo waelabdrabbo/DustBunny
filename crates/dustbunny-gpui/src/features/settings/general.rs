@@ -308,8 +308,8 @@ impl SettingsDialog {
             t(cx, "settings.defaultChart"),
             settings(cx).chart,
             [
-                Segment::new(ChartKind::Sunburst, t(cx, "chart.sunburst")),
                 Segment::new(ChartKind::Treemap, t(cx, "chart.treemap")),
+                Segment::new(ChartKind::Sunburst, t(cx, "chart.sunburst")),
                 Segment::new(ChartKind::Table, t(cx, "chart.tableView")),
                 Segment::new(ChartKind::Columns, t(cx, "chart.columnsView")),
             ],

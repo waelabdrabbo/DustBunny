@@ -5,8 +5,8 @@ use super::removal::{failures, show_result};
 use crate::components::{
     Button, ButtonVariant, Checkbox, CleanupSummary, ConfirmRequest, EmptyState, Feedback,
     FeedbackPlace, FeedbackTone, FormField, IconButton, Illustration, Message, Notice, NoticeTone,
-    NoticeVariant, RowMarkSize, Select, SelectOption, TagTone, TextField, confirm, hover_actions,
-    icon, inline_feedback, row_mark, size_figure, spinner, tag,
+    NoticeVariant, RowMarkSize, Select, SelectOption, TagTone, TextField, confirm, cut_text,
+    hover_actions, icon, inline_feedback, row_mark, size_figure, spinner, tag,
 };
 use crate::format::{ago, bytes, compact_path, count, ltr};
 use crate::i18n::{t, t_with};
@@ -632,7 +632,15 @@ impl AutomationView {
                             )
                             .child(tag(t(cx, kind), tone, cx)),
                     )
-                    .child(detail(ltr(compact_path(&rule.folder, 72)), cx).truncate())
+                    .child(
+                        cut_text(
+                            "folder",
+                            ltr(compact_path(&rule.folder, 72)),
+                            ltr(&rule.folder),
+                        )
+                        .text_size(FS_MICRO)
+                        .text_color(tokens(cx).muted),
+                    )
                     .child(detail(summary, cx)),
             )
             .child(
@@ -682,7 +690,11 @@ impl AutomationView {
                     .px(px(8.))
                     .py(px(4.))
                     .text_size(FS_META)
-                    .child(div().min_w_0().truncate().child(item.name.clone()))
+                    .child(cut_text(
+                        SharedString::from(item.path.clone()),
+                        item.name.clone(),
+                        item.name.clone(),
+                    ))
                     .child(size_figure(bytes(item.bytes), Some(days), false, cx))
             }))
     }

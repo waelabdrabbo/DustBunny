@@ -894,7 +894,9 @@ impl DomainsView {
                             .text_size(FS_MICRO)
                             .text_color(colors.muted)
                             .child(item.detail.clone())
-                            .hinted(Hint::value(item.path.clone()), None),
+                            .when(item.detail != item.path, |this| {
+                                this.hinted(Hint::value(item.path.clone()), None)
+                            }),
                     ),
             )
             .child(

@@ -5,8 +5,8 @@ use super::automation::AutomationView;
 use super::domains::DomainsView;
 use super::panel::{CleanupPanel, ScanContext, stage};
 use crate::components::{
-    Button, ButtonVariant, EmptyState, Feedback, Hint, Hinted as _, Illustration, Segment,
-    SegmentedControl, TextButton, chip, illustration,
+    Button, ButtonVariant, EmptyState, Feedback, Illustration, Segment, SegmentedControl,
+    TextButton, chip, cut_text, illustration,
 };
 use crate::features::access::AccessNotice;
 use crate::features::scan::{is_read_only, scan_share};
@@ -509,14 +509,9 @@ impl CleanupPage {
                             .child(t(cx, "cleanup.scopeLabel")),
                     )
                     .child(
-                        div()
-                            .id("scope-path")
-                            .min_w_0()
-                            .truncate()
+                        cut_text("scope-path", ltr(compact_path(home, 48)), ltr(home))
                             .font_family(FONT_MONO)
-                            .text_color(colors.text_soft)
-                            .child(ltr(compact_path(home, 48)))
-                            .hinted(Hint::value(ltr(home)), None),
+                            .text_color(colors.text_soft),
                     )
             }))
             .child(

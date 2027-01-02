@@ -12,7 +12,7 @@ use crate::features::cleanup::panel::CleanupPanel;
 use crate::features::connections::open_origin;
 use crate::features::history::location::Live;
 use crate::features::history::panel::HistoryPanel;
-use crate::format::{ago_of, bytes, count};
+use crate::format::{bytes, count};
 use crate::i18n::{t, t_count, t_with};
 use crate::menus::{
     CopyPath, MoveToTrash, QuickLook, Reveal, ScanMenu, ShowSunburst, ShowTreemap, ToggleLive,
@@ -581,18 +581,6 @@ impl ScanPage {
                         .child(t(cx, "scan.saving"))
                         .into_any_element(),
                 );
-            }
-            let live = match self.live() {
-                Some(Live::Degraded) if !record => Some("scan.liveDegraded"),
-                Some(Live::Paused) if !record => Some("scan.livePausedStatus"),
-                Some(Live::OutOfSync) if !record => Some("scan.outOfSync"),
-                _ => None,
-            };
-            parts.extend(live.map(|key| div().child(t(cx, key)).into_any_element()));
-            if let Some(updated) = &summary.live.updated_at {
-                let time = ago_of(updated, cx);
-                let text = t_with(cx, "scan.lastUpdated", &[("time", &time)]);
-                parts.push(div().child(text).into_any_element());
             }
         }
         let tags = [

@@ -1,9 +1,9 @@
 use super::{
     Button, ButtonVariant, Collapse, ConfirmRequest, DIALOG_LG, DIALOG_SM, DialogFrame,
-    DisclosureChevron, FIGURE_WEIGHT, Feedback, Hint, Hinted as _, IconButton, InlineLoading,
-    JustifyDir as _, Message, Modal, PILL, Segment, SegmentedControl, Select, SelectOption,
-    TagTone, TextButton, confirm, control, dialog_actions, dialog_body, dialog_close,
-    dialog_content, dialog_title, field_label, icon, retry_action, safety_dot, sr_status, tag,
+    DisclosureChevron, FIGURE_WEIGHT, Feedback, IconButton, InlineLoading, JustifyDir as _,
+    Message, Modal, PILL, Segment, SegmentedControl, Select, SelectOption, TagTone, TextButton,
+    confirm, control, cut_text, dialog_actions, dialog_body, dialog_close, dialog_content,
+    dialog_title, field_label, icon, retry_action, safety_dot, sr_status, tag,
 };
 use crate::chrome::TITLEBAR_HEIGHT;
 use crate::format::{bytes, compact_path, count, ltr, parent_path, short_name};
@@ -148,14 +148,9 @@ pub fn review_path(item: &ReviewItem) -> impl IntoElement + use<> {
         .display
         .clone()
         .unwrap_or_else(|| ltr(&item.path).into());
-    div()
-        .id("path")
+    cut_text("path", shown, ltr(&item.path))
         .flex_1()
-        .min_w_0()
-        .truncate()
         .text_left()
-        .child(shown)
-        .hinted(Hint::value(ltr(&item.path)), None)
 }
 
 type RemoveHandler = Rc<dyn Fn(&SharedString, &mut Window, &mut App)>;
@@ -1174,7 +1169,11 @@ impl CleanupResult {
                     .py(px(4.))
                     .text_size(FS_MICRO)
                     .when(!failure.path.is_empty(), |this| {
-                        this.child(div().truncate().child(ltr(&failure.path)))
+                        this.child(cut_text(
+                            SharedString::from(failure.path.clone()),
+                            ltr(&failure.path),
+                            ltr(&failure.path),
+                        ))
                     })
                     .child(
                         div()
@@ -1455,10 +1454,8 @@ impl ExportDialog {
                     .min_w_0()
                     .child(t(cx, "export.successTitle"))
                     .child(
-                        div()
-                            .truncate()
-                            .text_color(colors.text)
-                            .child(ltr(&report.path)),
+                        cut_text("saved-path", ltr(&report.path), ltr(&report.path))
+                            .text_color(colors.text),
                     )
                     .child(div().text_size(FS_META).child(t_with(
                         cx,

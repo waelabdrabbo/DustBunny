@@ -5,8 +5,8 @@ use super::sparkline::sparkline;
 use crate::components::{
     Button, ButtonVariant, DialogFrame, EmptyState, Feedback, Illustration, JustifyDir as _,
     ListNav, LoadingShape, LoadingState, Modal, RowMarkSize, Segment, SegmentedControl, TagTone,
-    TextButton, context_menu, control, error_state, icon, live_mark, open_modal, row_feedback,
-    row_mark, row_menu, tag,
+    TextButton, context_menu, control, cut_text, error_state, icon, live_mark, open_modal,
+    row_feedback, row_mark, row_menu, tag,
 };
 use crate::format::{bytes, compact_path, count, date_of, ltr, percent, signed};
 use crate::i18n::{t, t_with};
@@ -472,13 +472,15 @@ fn place_names(entry: &HistoryEntry, mounted: &[VolumeInfo]) -> (String, String)
     (full.join(", "), shown.join(", "))
 }
 
-fn place_name(roots: &[String]) -> Div {
-    div()
-        .min_w_0()
-        .truncate()
-        .text_size(FS_BODY)
-        .font_weight(FontWeight::SEMIBOLD)
-        .child(ltr(compact_path(&roots.join(", "), 64)))
+fn place_name(roots: &[String]) -> gpui::Stateful<Div> {
+    let roots = roots.join(", ");
+    cut_text(
+        SharedString::from(format!("place-{roots}")),
+        ltr(compact_path(&roots, 64)),
+        ltr(&roots),
+    )
+    .text_size(FS_BODY)
+    .font_weight(FontWeight::SEMIBOLD)
 }
 
 fn grown_place(place: &LocationGrowth, window: &mut Window, cx: &mut App) -> Div {
@@ -526,12 +528,11 @@ fn grown_place(place: &LocationGrowth, window: &mut Window, cx: &mut App) -> Div
                 .ps(px(12.), cx)
                 .text_size(FS_META)
                 .text_color(colors.text_soft)
-                .child(
-                    div()
-                        .min_w_0()
-                        .truncate()
-                        .child(ltr(compact_path(&folder.path, 56))),
-                )
+                .child(cut_text(
+                    SharedString::from(folder.path.clone()),
+                    ltr(compact_path(&folder.path, 56)),
+                    ltr(&folder.path),
+                ))
                 .child(
                     div()
                         .flex_1()

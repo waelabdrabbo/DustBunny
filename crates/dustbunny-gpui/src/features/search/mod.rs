@@ -8,9 +8,9 @@ use crate::components::{
     Button, ButtonVariant, DIALOG_MD, DialogFrame, EmptyState, Feedback, FeedbackPlace, Hint,
     Hinted as _, IconButton, Illustration, InlineLoading, LiveState, MenuItem, Modal, Notice,
     NoticeTone, NoticeVariant, RowMarkSize, SearchField, Segment, SegmentedControl, TagTone,
-    TextButton, chip_button, context_menu, control, ease, form_error, icon, inline_feedback, kbd,
-    live_mark, open_overlay, progress_bar, retry_action, reveal_label, row_feedback, row_mark,
-    size_figure, spinner, tag,
+    TextButton, chip_button, context_menu, control, cut_text, ease, form_error, icon,
+    inline_feedback, kbd, live_mark, open_overlay, progress_bar, retry_action, reveal_label,
+    row_feedback, row_mark, size_figure, spinner, tag,
 };
 use crate::features::scan::scan_share;
 use crate::features::settings::{Section, index_is_stale, index_stamp};
@@ -905,13 +905,11 @@ impl SearchView {
                     .flex()
                     .flex_col()
                     .gap(px(1.))
-                    .child(div().truncate().text_size(FS_BODY).child(hit.name.clone()))
+                    .child(cut_text("name", hit.name.clone(), hit.name.clone()).text_size(FS_BODY))
                     .child(
-                        div()
-                            .truncate()
+                        cut_text("path", ltr(&hit.path), ltr(&hit.path))
                             .text_size(FS_MICRO)
-                            .text_color(muted)
-                            .child(ltr(&hit.path)),
+                            .text_color(muted),
                     ),
             )
             .child(size_figure(

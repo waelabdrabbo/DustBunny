@@ -1,7 +1,7 @@
 use crate::theme::{FS_BODY, FS_META, MOTION_FAST, RADIUS_SM, tokens, ui_font};
 use gpui::{
     AnyView, App, Bounds, Entity, FocusHandle, FontWeight, Global, Hsla, MouseButton, Pixels,
-    Render, SharedString, WeakEntity, Window, WindowId, div, prelude::*, px, relative,
+    Render, SharedString, StyledText, WeakEntity, Window, WindowId, div, prelude::*, px, relative,
 };
 use gpui_base::LogicalStyledExt as _;
 use gpui_base::{
@@ -122,6 +122,13 @@ struct Trigger {
     focused: bool,
 }
 
+/// What a hint sits under: its trigger, or the pointer's place along it.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Anchor {
+    Trigger,
+    Pointer,
+}
+
 impl TooltipLayer {
     pub fn new(window: &Window, cx: &mut Context<Self>) -> Self {
         TooltipDefaults::new()
@@ -155,10 +162,21 @@ impl TooltipLayer {
         }
     }
 
-    fn show(trigger: &Rc<Cell<Trigger>>, hint: Hint, window: &mut Window, cx: &mut App) {
+    fn show(
+        trigger: &Rc<Cell<Trigger>>,
+        hint: Hint,
+        anchor: Anchor,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
         Self::update(window, cx, |layer, window, cx| {
             layer.trigger = Some(Rc::downgrade(trigger));
-            let request = TooltipRequest::new(trigger.get().bounds, move |_, cx| -> AnyView {
+            let mut bounds = trigger.get().bounds;
+            if anchor == Anchor::Pointer {
+                bounds.origin.x = window.mouse_position().x;
+                bounds.size.width = px(0.);
+            }
+            let request = TooltipRequest::new(bounds, move |_, cx| -> AnyView {
                 cx.new(|_| hint.clone()).into()
             })
             .with_placement(Placement::Bottom)
@@ -169,14 +187,28 @@ impl TooltipLayer {
         });
     }
 
+    /// Keeps a hint that is up, or about to be, beside the pointer.
+    fn follow(trigger: &Rc<Cell<Trigger>>, hint: Hint, window: &mut Window, cx: &mut App) {
+        let mut current = false;
+        Self::update(window, cx, |layer, _, _| current = layer.is_for(trigger));
+        if current {
+            Self::show(trigger, hint, Anchor::Pointer, window, cx);
+        }
+    }
+
+    fn is_for(&self, trigger: &Rc<Cell<Trigger>>) -> bool {
+        self.trigger
+            .as_ref()
+            .is_some_and(|current| current.ptr_eq(&Rc::downgrade(trigger)))
+    }
+
     fn hide(trigger: &Rc<Cell<Trigger>>, at_once: bool, window: &mut Window, cx: &mut App) {
         Self::update(window, cx, |layer, window, cx| {
-            if !layer
-                .trigger
-                .as_ref()
-                .is_some_and(|current| current.ptr_eq(&Rc::downgrade(trigger)))
-            {
+            if !layer.is_for(trigger) {
                 return;
+            }
+            if at_once {
+                layer.trigger = None;
             }
             layer.overlay.update(cx, |overlay, cx| {
                 if at_once {
@@ -205,6 +237,17 @@ impl Render for TooltipLayer {
 pub trait Hinted: StatefulInteractiveElement + ParentElement + Sized {
     /// Explains the element on hover, and on keyboard focus of `focus`.
     fn hinted(self, hint: Hint, focus: Option<&FocusHandle>) -> Self {
+        self.hinted_if(hint, focus, Anchor::Trigger, || true)
+    }
+
+    /// As `hinted`, when `needed` holds as the pointer arrives.
+    fn hinted_if(
+        self,
+        hint: Hint,
+        focus: Option<&FocusHandle>,
+        anchor: Anchor,
+        needed: impl Fn() -> bool + 'static,
+    ) -> Self {
         let trigger = Rc::new(Cell::new(None::<Rc<Cell<Trigger>>>));
         let current = move |trigger: &Cell<Option<Rc<Cell<Trigger>>>>| {
             let held = trigger.take();
@@ -212,7 +255,9 @@ pub trait Hinted: StatefulInteractiveElement + ParentElement + Sized {
             held
         };
         let focus = focus.cloned();
-        let (painted, hovered, pressed) = (trigger.clone(), trigger.clone(), trigger);
+        let (painted, hovered) = (trigger.clone(), trigger.clone());
+        let (moved, pressed) = (trigger.clone(), trigger);
+        let moved_hint = hint.clone();
         let focus_hint = hint.clone();
         self.on_prepaint(move |bounds, window, cx| {
             let state = window.with_global_id("hint".into(), |id, window| {
@@ -229,7 +274,7 @@ pub trait Hinted: StatefulInteractiveElement + ParentElement + Sized {
             if last.focused != focused {
                 window.defer(cx, move |window, cx| {
                     if focused {
-                        TooltipLayer::show(&state, focus_hint, window, cx);
+                        TooltipLayer::show(&state, focus_hint, Anchor::Trigger, window, cx);
                     } else {
                         TooltipLayer::hide(&state, true, window, cx);
                     }
@@ -244,10 +289,18 @@ pub trait Hinted: StatefulInteractiveElement + ParentElement + Sized {
             let Some(state) = current(&hovered) else {
                 return;
             };
-            if *over {
-                TooltipLayer::show(&state, hint.clone(), window, cx);
+            if *over && needed() {
+                TooltipLayer::show(&state, hint.clone(), anchor, window, cx);
             } else {
                 TooltipLayer::hide(&state, false, window, cx);
+            }
+        })
+        .on_mouse_move(move |event, window, cx| {
+            if anchor == Anchor::Pointer
+                && !event.dragging()
+                && let Some(state) = current(&moved)
+            {
+                TooltipLayer::follow(&state, moved_hint.clone(), window, cx);
             }
         })
         .capture_any_mouse_down(move |event, window, cx| {
@@ -261,6 +314,24 @@ pub trait Hinted: StatefulInteractiveElement + ParentElement + Sized {
 }
 
 impl<E: StatefulInteractiveElement + ParentElement + Sized> Hinted for E {}
+
+/// One line of text. Hovering it gives the whole of `full`, unless all of that
+/// is already on screen.
+pub fn cut_text(
+    id: impl Into<gpui::ElementId>,
+    shown: impl Into<SharedString>,
+    full: impl Into<SharedString>,
+) -> gpui::Stateful<gpui::Div> {
+    let full = full.into();
+    let text = StyledText::new(shown);
+    let (layout, whole) = (text.layout().clone(), full.clone());
+    div().id(id).min_w_0().truncate().child(text).hinted_if(
+        Hint::value(full),
+        None,
+        Anchor::Pointer,
+        move || layout.text() != *whole,
+    )
+}
 
 /// Text that explains itself on hover and keyboard focus.
 pub fn hinted_text(
@@ -282,4 +353,79 @@ pub fn hinted_text(
         .focus_visible(|style| style.shadow(ring))
         .hinted(hint, Some(&focus))
         .child(text)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::{Modifiers, TestAppContext};
+
+    struct Paths(Entity<TooltipLayer>);
+
+    impl Render for Paths {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let path = "C:/Users/someone/a/long/way/down/file.log";
+            let line = |id: &'static str, width, shown: &'static str| {
+                cut_text(id, shown, path)
+                    .debug_selector(move || id.into())
+                    .w(px(width))
+            };
+            div()
+                .size_full()
+                .child(line("whole", 900., path))
+                .child(line("cut", 80., path))
+                .child(line("shortened", 900., "C:/…/file.log"))
+                .child(self.0.clone())
+        }
+    }
+
+    fn open(cx: &mut TestAppContext) -> &mut gpui::VisualTestContext {
+        cx.update(|cx| {
+            gpui_component::init(cx);
+            crate::i18n::set_locale(Some("en"), cx);
+            crate::theme::set_theme(dustbunny_core::settings::Theme::Dark, cx);
+        });
+        cx.add_window_view(|window, cx| Paths(cx.new(|cx| TooltipLayer::new(window, cx))))
+            .1
+    }
+
+    #[gpui::test]
+    fn text_explains_itself_only_when_some_of_it_is_missing(cx: &mut TestAppContext) {
+        let cx = open(cx);
+        for (line, explained) in [("whole", false), ("cut", true), ("shortened", true)] {
+            cx.simulate_mouse_move(gpui::point(px(5.), px(500.)), None, Modifiers::default());
+            cx.executor().advance_clock(Duration::from_secs(2));
+            cx.run_until_parked();
+            let at = cx.debug_bounds(line).unwrap().center();
+            cx.simulate_mouse_move(at, None, Modifiers::default());
+            cx.executor().advance_clock(Duration::from_secs(2));
+            cx.run_until_parked();
+            assert_eq!(cx.debug_bounds("hint").is_some(), explained, "{line}");
+        }
+    }
+
+    #[gpui::test]
+    fn a_long_line_explains_itself_beside_the_pointer(cx: &mut TestAppContext) {
+        let cx = open(cx);
+        let line = cx.debug_bounds("shortened").unwrap();
+        for x in [400., 700.] {
+            let at = gpui::point(px(x), line.center().y);
+            cx.simulate_mouse_move(at, None, Modifiers::default());
+            cx.executor().advance_clock(Duration::from_secs(2));
+            cx.run_until_parked();
+            let hint = cx.debug_bounds("hint").unwrap();
+            assert!((hint.center().x - at.x).abs() < px(2.), "{hint:?}");
+            assert!(hint.top() >= line.bottom());
+        }
+        let at = gpui::point(px(700.), line.center().y);
+        cx.simulate_click(at, Modifiers::default());
+        cx.simulate_mouse_move(
+            at - gpui::point(px(50.), px(0.)),
+            None,
+            Modifiers::default(),
+        );
+        cx.executor().advance_clock(Duration::from_secs(2));
+        cx.run_until_parked();
+        assert!(cx.debug_bounds("hint").is_none());
+    }
 }

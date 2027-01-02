@@ -6,7 +6,7 @@ use crate::components::{
     Button, ButtonVariant, Checkbox, CleanupFailure, CleanupSummary, ConfirmRequest, EmptyState,
     Feedback, FeedbackPlace, FeedbackTone, IconButton, Illustration, LoadingShape, LoadingState,
     Message, RowMarkSize, SearchField, SectionHeading, SelectionBar, TagTone, bouncing_list,
-    confirm, control, icon, inline_feedback, row_feedback, row_mark, selection_mark,
+    confirm, control, cut_text, icon, inline_feedback, row_feedback, row_mark, selection_mark,
     selection_summary, size_figure, tag, toolbar, toolbar_skeleton,
 };
 use crate::format::{ago, bytes, compact_path, count, ltr};
@@ -568,10 +568,7 @@ impl TrashPane {
         let external = entry
             .is_external
             .then(|| tag(entry.volume_name.clone(), TagTone::Quiet, cx).into_any_element());
-        let from = entry
-            .original_path
-            .as_ref()
-            .map(|path| ltr(compact_path(path, 72)));
+        let from = entry.original_path.as_ref().cloned();
         let deleted = entry.deleted_at.map(|at| ago(at, cx).into());
         div()
             .child(
@@ -706,15 +703,13 @@ fn copy(name: SharedString, mark: Option<AnyElement>, path: Option<String>, cx: 
                 .items_center()
                 .gap(px(6.))
                 .text_size(FS_META)
-                .child(div().min_w_0().truncate().child(name))
+                .child(cut_text("name", name.clone(), name))
                 .children(mark),
         )
         .children(path.map(|path| {
-            div()
-                .truncate()
+            cut_text("path", ltr(compact_path(&path, 72)), ltr(&path))
                 .text_size(FS_MICRO)
                 .text_color(tokens(cx).muted)
-                .child(path)
         }))
 }
 

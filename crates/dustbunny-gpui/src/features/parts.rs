@@ -4,7 +4,7 @@
 use super::cleanup::show_result;
 use crate::components::{
     Checkbox, CleanupSummary, Collapse, DeleteReview, DisclosureChevron, Feedback, FeedbackPlace,
-    Hint, Hinted as _, IconButton, control, hover_actions, icon, inline_feedback, spinner,
+    IconButton, control, cut_text, hover_actions, icon, inline_feedback, spinner,
 };
 use crate::format::ltr;
 use crate::theme::{CONTROL_SM, FS_BODY, FS_META, FS_MICRO, RADIUS_MD, RADIUS_SM, tokens};
@@ -540,12 +540,11 @@ pub fn all_check(check: Check, cx: &App) -> impl IntoElement + use<> {
 
 /// A path cut to fit, with the whole of it on hover.
 pub fn path_text(path: &str, max: usize) -> Stateful<Div> {
-    div()
-        .id("path")
-        .min_w_0()
-        .truncate()
-        .child(ltr(crate::format::compact_path(path, max)))
-        .hinted(Hint::value(ltr(path)), None)
+    cut_text(
+        "path",
+        ltr(crate::format::compact_path(path, max)),
+        ltr(path),
+    )
 }
 
 /// Marks an open review as running. Its own click is still being handled when

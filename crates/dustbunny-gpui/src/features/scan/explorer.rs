@@ -140,6 +140,35 @@ pub fn line_kind(id: NodeId) -> LineKind {
     }
 }
 
+/// What a click deep in the chart wants once the folder it is in has loaded.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Awaited {
+    Select(NodeId),
+    Group { folder: NodeId, frame: Frame },
+}
+
+/// The entries a folder's chart folds into its last shape.
+fn remainder(folder: &LayoutNode) -> Option<Frame> {
+    let more = folder.children.iter().find(|child| child.is_other)?;
+    let real = folder
+        .children
+        .iter()
+        .filter(|child| !child.is_other && line_kind(child.id) != LineKind::Hidden);
+    Some(Frame {
+        offset: real.count(),
+        count: more.other_count,
+        allocated: more.allocated,
+        size: more.size,
+    })
+}
+
+fn find_node(node: &LayoutNode, id: NodeId) -> Option<&LayoutNode> {
+    if node.id == id {
+        return Some(node);
+    }
+    node.children.iter().find_map(|child| find_node(child, id))
+}
+
 /// One row of whichever list is showing.
 #[derive(Clone)]
 pub struct Line {
@@ -242,6 +271,7 @@ pub struct Explorer {
     pub(super) focus_column: Option<usize>,
 
     pub(super) selection: Selection,
+    pub(super) awaited: Option<Awaited>,
     pub(super) hovered: Option<NodeId>,
     pub(super) nav: ListNav,
     pub(super) column_nav: Vec<ListNav>,
@@ -427,6 +457,7 @@ impl Explorer {
             column: 0,
             focus_column: None,
             selection: Selection::default(),
+            awaited: None,
             hovered: None,
             nav: ListNav::default(),
             column_nav: Vec::new(),
@@ -810,6 +841,16 @@ impl Explorer {
                 key.0 = self.focus;
             }
         }
+        if let (Some(Awaited::Group { folder, frame }), Some(here)) =
+            (self.awaited, self.focus_id())
+            && !self.layout.is_loading()
+        {
+            self.awaited = None;
+            if folder == here {
+                self.page.data = None;
+                self.groups.push(frame);
+            }
+        }
         self.answered(cx);
     }
 
@@ -871,6 +912,7 @@ impl Explorer {
     pub(super) fn moved(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         self.name_filter(window, cx);
         self.selection = Selection::default();
+        self.awaited = None;
         self.hovered = None;
         self.expanded.clear();
         self.trail.clear();
@@ -943,23 +985,11 @@ impl Explorer {
             cx.notify();
             return;
         }
-        let Some(shown) = &self.shown else {
+        let Some(mut frame) = self.shown.as_deref().and_then(remainder) else {
             return;
         };
-        let Some(more) = shown.children.iter().find(|child| child.is_other) else {
-            return;
-        };
-        let real = shown
-            .children
-            .iter()
-            .filter(|child| !child.is_other && line_kind(child.id) != LineKind::Hidden);
-        let offset = self.groups.last().map_or(0, |frame| frame.offset) + real.count();
-        self.groups.push(Frame {
-            offset,
-            count: more.other_count,
-            allocated: more.allocated,
-            size: more.size,
-        });
+        frame.offset += self.groups.last().map_or(0, |frame| frame.offset);
+        self.groups.push(frame);
         self.moved(window, cx);
     }
 
@@ -1165,6 +1195,11 @@ impl Explorer {
             _ => self.side_lines(cx),
         });
         let order = self.order();
+        if let Some(Awaited::Select(file)) = self.awaited
+            && order.contains(&file)
+        {
+            self.select(Some(file));
+        }
         self.selection.prune(&order);
         self.draw(cx);
     }
@@ -1188,7 +1223,8 @@ impl Explorer {
             hovered: self.hovered,
             caption: self.caption(&focus, cx),
             can_go_up: self.can_step_up(),
-            can_group: self.ext.is_none() && self.expression.is_empty(),
+            can_group: self.ext.is_none()
+                && (self.expression.is_empty() || self.pane == Pane::Items),
             can_carry: !locked,
             focus,
         };
@@ -1507,6 +1543,14 @@ impl Explorer {
             .map(|line| line.row.clone())
     }
 
+    fn select(&mut self, id: Option<NodeId>) {
+        self.awaited = None;
+        self.selection = id.map(Selection::one).unwrap_or_default();
+        if let Some(index) = self.lines.iter().position(|line| Some(line.row.id) == id) {
+            self.list_scroll.scroll_to_item(index);
+        }
+    }
+
     fn chart_event(&mut self, event: &ChartEvent, window: &mut Window, cx: &mut Context<Self>) {
         match event.clone() {
             ChartEvent::Hover(id) => {
@@ -1514,12 +1558,24 @@ impl Explorer {
                 cx.notify();
             }
             ChartEvent::Select(id) => {
-                self.selection = id.map(Selection::one).unwrap_or_default();
-                if let Some(index) = self.lines.iter().position(|line| Some(line.row.id) == id) {
-                    self.list_scroll.scroll_to_item(index);
-                }
+                self.select(id);
                 self.draw(cx);
                 cx.notify();
+            }
+            ChartEvent::SelectIn { folder, file } => {
+                self.open(folder, window, cx);
+                self.awaited = Some(Awaited::Select(file));
+            }
+            ChartEvent::GroupIn(folder) => {
+                let plain =
+                    self.pane == Pane::Items && self.ext.is_none() && self.expression.is_empty();
+                let shown = self.shown.as_deref().filter(|_| plain);
+                let frame = shown
+                    .and_then(|shown| find_node(shown, folder))
+                    .and_then(remainder)
+                    .filter(|frame| frame.offset > 0);
+                self.open(folder, window, cx);
+                self.awaited = frame.map(|frame| Awaited::Group { folder, frame });
             }
             ChartEvent::Focus(id) => self.open(id, window, cx),
             ChartEvent::Reveal(id) => self.reveal_id(id, cx),

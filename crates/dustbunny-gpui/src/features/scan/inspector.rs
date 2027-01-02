@@ -7,8 +7,8 @@ use super::selection::{Pick, Selection};
 use crate::charts::lenses::type_color;
 use crate::components::{
     Button, ButtonVariant, EmptyState, Hint, Hinted as _, Illustration, LoadingShape, LoadingState,
-    RowMarkSize, SearchField, TextButton, context_menu, control, dir_icon, icon, row_feedback,
-    row_mark, size_figure,
+    RowMarkSize, SearchField, TextButton, context_menu, control, cut_text, dir_icon, icon,
+    row_feedback, row_mark, size_figure,
 };
 use crate::format::{bytes, compact_path, count, ltr, percent};
 use crate::i18n::{t, t_count, t_with};
@@ -114,6 +114,7 @@ impl Explorer {
         if matches!(line_kind(id), LineKind::Hidden | LineKind::More) {
             return;
         }
+        self.awaited = None;
         let order = self.order();
         self.selection.pick(&order, id, pick);
         self.draw(cx);
@@ -491,8 +492,15 @@ impl Explorer {
             )
             .into_any_element(),
         };
+        let name: SharedString = match kind {
+            LineKind::Hidden => t(cx, "coverage.hiddenTitle"),
+            _ => row.name.clone().into(),
+        };
         let note = match (&self.ext, kind) {
-            (Some(_), _) => Some(SharedString::from(ltr(compact_path(&row.path, 48)))),
+            (Some(_), _) => Some((
+                ltr(compact_path(&row.path, 48)).into(),
+                ltr(&row.path).into(),
+            )),
             (_, LineKind::Extension) => self.entry(id).map(|entry| {
                 let files = t_count(
                     cx,
@@ -501,7 +509,8 @@ impl Explorer {
                     &[("formatted", &count(entry.files))],
                 );
                 let kind = t(cx, &format!("types.{}", entry.file_type.as_str()));
-                format!("{kind} · {files}").into()
+                let note = SharedString::from(format!("{kind} · {files}"));
+                (note.clone(), note)
             }),
             _ => None,
         };
@@ -531,20 +540,18 @@ impl Explorer {
             .child(mark)
             .child(
                 div()
+                    .when(selected, |name| {
+                        name.debug_selector(move || format!("side-selected-{index}"))
+                    })
                     .flex_1()
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .child(div().truncate().text_size(FS_META).child(match kind {
-                        LineKind::Hidden => t(cx, "coverage.hiddenTitle"),
-                        _ => row.name.clone().into(),
-                    }))
-                    .children(note.map(|note| {
-                        div()
-                            .truncate()
+                    .child(cut_text("name", name.clone(), name).text_size(FS_META))
+                    .children(note.map(|(note, full)| {
+                        cut_text("note", note, full)
                             .text_size(FS_MICRO)
                             .text_color(colors.muted)
-                            .child(note)
                     })),
             )
             .child(div().flex_none().min_w(px(52.)).child(size_figure(

@@ -1,8 +1,8 @@
 use crate::components::{
     Button, ButtonVariant, CleanupSummary, DeleteReview, EmptyState, Feedback, FeedbackTone,
     IconButton, Illustration, LoadingShape, LoadingState, Message, Notice, NoticeTone,
-    NoticeVariant, ReviewGroup, ReviewItem, SearchField, SelectionBar, TagTone, icon, open_modal,
-    reveal_label, selection_mark, selection_summary, tag, toolbar, toolbar_skeleton,
+    NoticeVariant, ReviewGroup, ReviewItem, SearchField, SelectionBar, TagTone, cut_text, icon,
+    open_modal, reveal_label, selection_mark, selection_summary, tag, toolbar, toolbar_skeleton,
 };
 use crate::features::cleanup::{failures, item_count};
 use crate::features::parts::{
@@ -322,7 +322,7 @@ impl Leftovers {
                     &[("formatted", &count(total))],
                 )))
                 .child("·")
-                .child(div().min_w_0().truncate().child(ltr(&group.id)))
+                .child(cut_text("id", ltr(&group.id), ltr(&group.id)))
                 .into_any_element(),
         ))
         .rows(rows)

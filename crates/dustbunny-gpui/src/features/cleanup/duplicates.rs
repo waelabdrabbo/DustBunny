@@ -6,9 +6,9 @@ use crate::components::{
     Button, ButtonVariant, Checkbox, Collapse, ConfirmRequest, DIALOG_LG, DIALOG_SM, DialogFrame,
     DisclosureChevron, EmptyState, Feedback, Hint, Hinted as _, IconButton, Illustration, Message,
     Modal, Notice, NoticeTone, NoticeVariant, RowMarkSize, Select, SelectOption, Switch, TagTone,
-    TextButton, bouncing_list, confirm, context_menu, control, dialog_actions, dialog_body,
-    dialog_content, icon, open_modal, outcome_tone, progress_bar, reveal_label, row_feedback,
-    row_mark, size_figure, spinner, tag,
+    TextButton, bouncing_list, confirm, context_menu, control, cut_text, dialog_actions,
+    dialog_body, dialog_content, icon, open_modal, outcome_tone, progress_bar, reveal_label,
+    row_feedback, row_mark, size_figure, spinner, tag,
 };
 use crate::features::parts::picture;
 use crate::features::scan::preview_paths;
@@ -1087,7 +1087,7 @@ impl CleanupPanel {
                             .flex_row_dir(cx)
                             .items_center()
                             .gap(px(8.))
-                            .child(div().min_w_0().truncate().text_size(FS_META).child(name))
+                            .child(cut_text("name", name.clone(), name).text_size(FS_META))
                             .child(tag(
                                 t_with(cx, "cleanup.groupCopies", &[("count", &copies)]),
                                 TagTone::Quiet,
@@ -1212,11 +1212,8 @@ impl CleanupPanel {
                                     .items_center()
                                     .gap(px(8.))
                                     .child(
-                                        div()
-                                            .min_w_0()
-                                            .truncate()
-                                            .text_size(FS_META)
-                                            .child(member.name.clone()),
+                                        cut_text("name", member.name.clone(), member.name.clone())
+                                            .text_size(FS_META),
                                     )
                                     .when(member.kept, |this| {
                                         this.child(tag(badge, TagTone::Live, cx))
@@ -1231,13 +1228,13 @@ impl CleanupPanel {
                                     })),
                             )
                             .child(
-                                div()
-                                    .id("path")
-                                    .truncate()
-                                    .text_size(FS_MICRO)
-                                    .text_color(colors.muted)
-                                    .child(ltr(compact_path(&member.path, 72)))
-                                    .hinted(Hint::value(ltr(&member.path)), None),
+                                cut_text(
+                                    "path",
+                                    ltr(compact_path(&member.path, 72)),
+                                    ltr(&member.path),
+                                )
+                                .text_size(FS_MICRO)
+                                .text_color(colors.muted),
                             ),
                     )
                     .child(size_figure(
